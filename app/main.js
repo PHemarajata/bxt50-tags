@@ -3,7 +3,66 @@ import { AppLogic } from './logic.js';
 import { view } from './view.js';
 import CONFIG from '../config.js';
 
+// Thai copy for the connection error. Shown on the login screen when the Apps Script cannot be reached.
+const CONN_ERR = {
+  checking: 'กำลังตรวจสอบการเชื่อมต่อฐานข้อมูล… กรุณารอสักครู่แล้วลองอีกครั้ง',
+  bad: 'เชื่อมต่อฐานข้อมูลไม่ได้ ตอนนี้จึงยังเข้าใช้งานไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วกด "ตรวจสอบอีกครั้ง" หากยังไม่ได้ กรุณาแจ้งสำนักงานนิติฯ',
+  old: 'สคริปต์ฐานข้อมูลเป็นเวอร์ชันเก่า ตอนนี้จึงยังเข้าใช้งานไม่ได้ กรุณาแจ้งสำนักงานนิติฯ ให้ deploy สคริปต์เวอร์ชันใหม่',
+  none: 'ยังไม่ได้ตั้งค่าที่อยู่ฐานข้อมูล (scriptUrl ใน config.js) กรุณาแจ้งสำนักงานนิติฯ',
+};
+const SCRIPT_TEXT = {
+  bad: 'ฐานข้อมูลไม่ตอบสนอง',
+  old: 'สคริปต์เป็นเวอร์ชันเก่า — ต้อง deploy เวอร์ชันใหม่',
+  none: 'ยังไม่ได้ตั้งค่าฐานข้อมูล',
+};
+
 class App extends AppLogic {
+  // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
+  // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
+  // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
+  demoOn() { return this.guideDemo() || this.props.demoData === true; }
+  demo() { return this.demoOn() && this.state.script !== 'ok'; }
+
+  componentDidMount() {
+    super.componentDidMount();
+    // A session saved by an earlier demo visit has no token. Drop it rather than show the scan screen with no data.
+    const u = this.state.user;
+    if (u && !u.token && !this.demoOn()) this.logout();
+  }
+
+  async load() {
+    if (!this.demoOn() && this.state.script !== 'ok' && !(this.state.user && this.state.user.token)) {
+      this.setState({ tags: [], vios: [], sync: 'locked' });
+      return;
+    }
+    return super.load();
+  }
+
+  async login() {
+    if (this.demoOn() || this.state.script === 'ok') return super.login();
+    if (!/^\d{4}$/.test(this.state.pin)) return super.login();
+    // Not connected: check once more, then sign in for real or explain why not. Never fall back to test PINs.
+    this.setState({ loggingIn: true, pinError: '' });
+    await this.pingScript();
+    if (this.state.script === 'ok') { this.setState({ loggingIn: false }); return super.login(); }
+    this.setState({ loggingIn: false, pin: '', pinError: 'เข้าใช้งานไม่ได้ในขณะนี้ เพราะเชื่อมต่อฐานข้อมูลไม่ได้' });
+  }
+
+  renderVals() {
+    const v = super.renderVals();
+    if (this.demoOn()) return v;
+    const s = this.state.script || 'none';
+    const down = s !== 'ok';
+    return {
+      ...v,
+      demoLogin: false,
+      demoChips: false,
+      connError: v.isLogin && down && s !== 'checking' ? (CONN_ERR[s] || CONN_ERR.bad) : false,
+      scriptText: SCRIPT_TEXT[s] || v.scriptText,
+      pinError: v.pinError && String(v.pinError).replace(' — ใช้ PIN ทดลองไปก่อน', ' — กรุณาแจ้งสำนักงานนิติฯ ให้ deploy สคริปต์เวอร์ชันใหม่'),
+    };
+  }
+
   componentDidUpdate(prevProps, prevState) {
     super.componentDidUpdate(prevProps, prevState);
     // Start each new screen at the top (a tag result opened from low on the page used to open scrolled down).
