@@ -19,6 +19,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `ds/` | Design system tokens and the JetBrains Mono font, copied unchanged. |
 | `assets/` | Brixton logo and the pet artwork (resized WebP copies of the design system cuts). |
 | `vendor/` | React 18.3.1, htm, qrcode-generator and jsQR, pinned and stored here so the app never depends on an outside server staying up. |
+| `register/apps-script.gs` | The Apps Script backend that reads and writes the Google Sheet. For now a placeholder that documents the 14 actions the app calls and the sheet tabs. Paste the live script here so backend changes are versioned. Keep the write key in Script Properties, not in this file. |
 | `demo/tags-demo.csv` | Seven sample serials with no personal data, used only in demo mode. |
 | `guide/` | The Thai user guide (A4, three sections: office, committee, guard). Served at `/guide/`. |
 
