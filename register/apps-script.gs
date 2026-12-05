@@ -477,7 +477,8 @@ function checkUnitFields(u, heldSides) {
   if (u.common_fee_status && ['ชำระปกติ', ARREARS].indexOf(u.common_fee_status) < 0) return 'สถานะค่าส่วนกลางไม่ถูกต้อง';
   if (u.juristic_priority && PRIORITIES.indexOf(u.juristic_priority) < 0) return 'งานด่วนนิติฯ ต้องเลือกจากรายการ';
   if (!has('owner_company') && !(has('owner_first_name') && has('owner_last_name'))) return 'ต้องมีชื่อและนามสกุลเจ้าของ หรือชื่อนิติบุคคล';
-  for (const k of ['owner_phone', 'owner_phone_2', 'tenant_phone', 'tenant_phone_2']) if (!phoneOk(u[k])) return 'เบอร์โทร ' + k + ' ต้องเป็นตัวเลข 9 หรือ 10 หลัก ขึ้นต้นด้วย 0 (1 ช่องต่อ 1 เบอร์)';
+  const PH = { owner_phone: 'เจ้าของ', owner_phone_2: 'เจ้าของ 2', tenant_phone: 'ผู้เช่า', tenant_phone_2: 'ผู้เช่า 2' };
+  for (const k of Object.keys(PH)) if (!phoneOk(u[k])) return 'โทรศัพท์' + PH[k] + ' ต้องเป็นตัวเลข 9 หรือ 10 หลัก ขึ้นต้นด้วย 0 (1 ช่องต่อ 1 เบอร์)';
   if (heldSides.indexOf(TENANT) >= 0) {
     if (u.resident_type !== TENANT) return 'ห้องนี้มีป้ายผู้เช่าอยู่ ผู้อยู่อาศัยต้องเป็น ' + TENANT;
     if (!has('tenant_first_name') || !has('tenant_last_name')) return 'ผู้เช่ามีรถ ต้องมีชื่อและนามสกุลผู้เช่า';

@@ -281,15 +281,20 @@ ${when(v.isRecord, () => html`
       ${when(v.noVios, () => html`<div style="font-size:14px;color:#5B6B85">— ไม่มีรายการ</div>`)}
     </div>`)}
 
-  ${when(v.canEdit, () => html`
+  ${when(v.canEditTag || v.canReport, () => html`
     <div style="display:flex;gap:8px">
+      ${when(v.canEditTag, () => html`
       <button onClick=${v.openEdit} style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border:0;border-radius:4px;padding:13px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">
         ${I('file-text', 18, { color: '#fff', stroke: 2 })}${v.editBtnLabel}
-      </button>
+      </button>`)}
+      ${when(v.canReport, () => html`
       <button onClick=${v.openVio} style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:13px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">
         ${I('triangle-alert', 18, { stroke: 2 })}บันทึกการกระทำผิด
-      </button>
-    </div>
+      </button>`)}
+    </div>`)}
+  ${when(v.deskNote, () => html`
+    <div style="font-size:13px;color:#5B6B85;text-align:center">${v.deskNote}</div>`)}
+  ${when(v.canEdit, () => html`
     <a href=${v.sheetRowUrl} target="_blank" rel="noopener" style="align-self:center;font-size:12px;color:#5B6B85;text-decoration:underline">เปิดแถวนี้ใน Google Sheets</a>`)}
 </div>`)}
 
@@ -411,6 +416,21 @@ ${when(v.isEdit, () => html`
         ${I('cctv', 18, { color: '#fff', stroke: 2 })}${v.photoBtn}
         <input type="file" accept="image/*" capture="environment" onChange=${v.onPhoto} style="display:none" />
       </label>
+    </div>`)}
+  ${when(v.isVioNew, () => html`
+    <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #E8762B;border-radius:4px;padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#5B6B85">PHOTOS</div>
+      <div style="font-size:13px;font-weight:700;color:${v.vioPhotoColor}">${v.vioPhotoNote}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+        ${each(v.vioPhotos, p => html`
+          <div style="position:relative"><img src=${p.src} alt="รูปเหตุการณ์" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.16)" />
+            <button onClick=${p.remove} aria-label="ลบรูป" style="position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:99px;border:0;background:rgba(12,35,64,.8);color:#fff;font-size:16px;cursor:pointer">×</button></div>`)}
+      </div>
+      ${when(v.canAddVioPhoto, () => html`
+      <label style="display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;box-sizing:border-box">
+        ${I('cctv', 18, { color: '#fff', stroke: 2 })}ถ่ายรูปเพิ่ม
+        <input type="file" accept="image/*" capture="environment" multiple onChange=${v.onVioPhoto} style="display:none" />
+      </label>`)}
     </div>`)}
   <div style="background:#0C2340;border-left:6px solid #E8762B;border-radius:5px;padding:14px;display:flex;flex-direction:column;gap:12px;color:#fff">
     <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">

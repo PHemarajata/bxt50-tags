@@ -1,9 +1,11 @@
 // Starts the app: the logic (unchanged from Claude Design) plus the screens in view.js.
 import { AppLogic } from './logic.js';
 import { view } from './view.js';
+import { withRegistry } from './registry.js';
 import CONFIG from '../config.js';
 
-class App extends AppLogic {
+// withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
+class App extends withRegistry(AppLogic) {
   componentDidUpdate(prevProps, prevState) {
     super.componentDidUpdate(prevProps, prevState);
     // Start each new screen at the top (a tag result opened from low on the page used to open scrolled down).
