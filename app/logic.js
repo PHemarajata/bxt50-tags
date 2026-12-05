@@ -2,6 +2,8 @@
 // Tag scanner app logic: state, Apps Script calls, PIN login, QR scanning, saving.
 // Carried over UNCHANGED from "Tag Scanner App.dc.html" in the Claude Design project
 // (version of 15 Oct 2026, 17:14). Everything below the line is the original code.
+// One text-only change since: on 5 Dec 2026 the word บัตร (tag) became ป้าย everywhere, at P's request.
+// The word คูปอง is kept for future single-use parking coupons, so never use it for tags.
 //
 // It expects two globals, set up in app/main.js before this file loads:
 //   React    – React 18.3.1 (vendor/react-18.3.1.min.js)
@@ -27,7 +29,7 @@ const DEMO = {
   CR001: { tag_status: 'ใช้งาน', issue_date: '1 ส.ค. 69', expiry_date: '15 พ.ย. 69', lease_end: '15 พ.ย. 69', room_no: '807', address_no: '3/88', resident_name: 'Anna Keller', phone: '092-111-2233', line_id: 'anna.k', plate: 'ขค 4455', plate_province: 'กรุงเทพมหานคร', make: 'Honda', model: 'City', colour: 'แดง', fuel: 'น้ำมัน', vehicle_no: '1' },
   CR002: { tag_status: 'ใช้งาน', issue_date: '1 มี.ค. 69', expiry_date: '30 ก.ย. 69', lease_end: '30 ก.ย. 69', room_no: '1511', address_no: '3/150', resident_name: 'วิภา สุขสม', phone: '086-900-1122', plate: '3ขฉ 2020', plate_province: 'ปทุมธานี', make: 'MG', model: 'ZS EV', colour: 'น้ำเงิน', fuel: 'ไฟฟ้า', vehicle_no: '1' },
   MO001: { tag_status: 'ใช้งาน', issue_date: '5 ต.ค. 69', room_no: '305', address_no: '3/22', resident_name: 'ปกรณ์ มั่นคง', phone: '089-333-4444', plate: '1กท 998', plate_province: 'กรุงเทพมหานคร', make: 'Kawasaki', model: 'Z900', colour: 'เขียว', fuel: 'น้ำมัน', vehicle_no: '1', big_bike_ok: 'ใช่' },
-  MR001: { tag_status: 'สูญหาย', issue_date: '1 ก.ค. 69', expiry_date: '30 มิ.ย. 70', room_no: '612', address_no: '3/61', resident_name: 'ณัฐ พงษ์ศรี', phone: '095-777-8899', plate: 'งจ 1212', plate_province: 'กรุงเทพมหานคร', make: 'Honda', model: 'PCX', colour: 'ดำ', fuel: 'น้ำมัน', vehicle_no: '1', notes: 'แจ้งหาย 10 ต.ค. 69 ออกบัตรใหม่ MR002' },
+  MR001: { tag_status: 'สูญหาย', issue_date: '1 ก.ค. 69', expiry_date: '30 มิ.ย. 70', room_no: '612', address_no: '3/61', resident_name: 'ณัฐ พงษ์ศรี', phone: '095-777-8899', plate: 'งจ 1212', plate_province: 'กรุงเทพมหานคร', make: 'Honda', model: 'PCX', colour: 'ดำ', fuel: 'น้ำมัน', vehicle_no: '1', notes: 'แจ้งหาย 10 ต.ค. 69 ออกป้ายใหม่ MR002' },
 };
 const DEMO_VIO = [
   { violation_id: 'V0001', serial: 'CO002', datetime: '12 ก.ย. 69 21:40', type: 'จอดรถในช่องจอด EV โดยไม่ได้ชาร์จ', reported_by: 'รปภ. สมศักดิ์', resolved: 'ใช่', notes: '' },
@@ -76,11 +78,11 @@ const LISTS = {
   violation_type: ['จอดในที่คนพิการเกินเวลาที่กำหนด', 'จอดในที่คนพิการโดยไม่ได้รับอนุญาต', 'ขับยานพาหนะย้อนศร', 'จอดรถในที่ห้ามจอด', 'จอดรถกีดขวางผู้อื่น', 'จอดรถในช่องจอด EV โดยไม่ได้ชาร์จ', 'จอดรถในช่อง EV ค้างไว้เกิน 15 นาทีหลังชาร์จหยุด', 'อื่น ๆ (โปรดระบุ)'],
 };
 const TAG_FIELDS = [
-  { sec: 'STATUS', k: 'tag_status', label: 'สถานะบัตร', sel: 'tag_status', def: 'ยังไม่ออก' },
-  { sec: 'STATUS', k: 'issue_date', label: 'วันที่ออกบัตร', ph: '15 ม.ค. 70', mono: true },
-  { sec: 'STATUS', k: 'expiry_date', label: 'วันหมดอายุบัตร (ผู้เช่า)', ph: '31 ธ.ค. 70', mono: true },
-  { sec: 'STATUS', k: 'issued_by', label: 'ผู้ออกบัตร' },
-  { sec: 'STATUS', k: 'previous_serial', label: 'เลขบัตรเดิม', ph: 'CO012', mono: true },
+  { sec: 'STATUS', k: 'tag_status', label: 'สถานะป้าย', sel: 'tag_status', def: 'ยังไม่ออก' },
+  { sec: 'STATUS', k: 'issue_date', label: 'วันที่ออกป้าย', ph: '15 ม.ค. 70', mono: true },
+  { sec: 'STATUS', k: 'expiry_date', label: 'วันหมดอายุป้าย (ผู้เช่า)', ph: '31 ธ.ค. 70', mono: true },
+  { sec: 'STATUS', k: 'issued_by', label: 'ผู้ออกป้าย' },
+  { sec: 'STATUS', k: 'previous_serial', label: 'เลขป้ายเดิม', ph: 'CO012', mono: true },
   { sec: 'RESIDENT', k: 'room_no', label: 'เลขห้อง', mono: true, mode: 'numeric' },
   { sec: 'RESIDENT', k: 'address_no', label: 'บ้านเลขที่', ph: '3/121', mono: true },
   { sec: 'RESIDENT', k: 'resident_name', label: 'ชื่อ-สกุล' },
@@ -188,21 +190,21 @@ class Component extends DCLogic {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const yr = +(this.props.tagYear ?? 2570) - 543;
     const s = r.tag_status;
-    if (!s || s === 'ยังไม่ออก') return { text: 'ยังไม่ออกบัตร', color: '#5B6B85', bg: '#E9ECF2', sub: 'เลขนี้ยังไม่ได้ลงทะเบียนกับรถคันใด', ok: false };
-    if (s === 'สูญหาย') return { text: 'แจ้งหาย', color: '#B3261E', bg: '#FDECEA', sub: 'บัตรนี้ถูกแจ้งหายแล้ว หากพบบนรถ กรุณาแจ้งสำนักงานนิติฯ', ok: false };
-    if (s === 'ยกเลิก' || s === 'คืนแล้ว') return { text: s === 'ยกเลิก' ? 'ยกเลิกแล้ว' : 'คืนบัตรแล้ว', color: '#B3261E', bg: '#FDECEA', sub: 'บัตรนี้ไม่มีสิทธิ์จอดในโครงการ', ok: false };
+    if (!s || s === 'ยังไม่ออก') return { text: 'ยังไม่ออกป้าย', color: '#5B6B85', bg: '#E9ECF2', sub: 'เลขนี้ยังไม่ได้ลงทะเบียนกับรถคันใด', ok: false };
+    if (s === 'สูญหาย') return { text: 'แจ้งหาย', color: '#B3261E', bg: '#FDECEA', sub: 'ป้ายนี้ถูกแจ้งหายแล้ว หากพบบนรถ กรุณาแจ้งสำนักงานนิติฯ', ok: false };
+    if (s === 'ยกเลิก' || s === 'คืนแล้ว') return { text: s === 'ยกเลิก' ? 'ยกเลิกแล้ว' : 'คืนป้ายแล้ว', color: '#B3261E', bg: '#FDECEA', sub: 'ป้ายนี้ไม่มีสิทธิ์จอดในโครงการ', ok: false };
     const exp = parseThaiDate(r.expiry_date) || new Date(yr, 11, 31);
     const days = Math.round((exp - today) / 86400000);
     const expText = `${exp.getDate()} ${TH_MONTHS[exp.getMonth()]} ${exp.getFullYear() + 543}`;
-    if (days < 0) return { text: 'บัตรหมดอายุ', color: '#B3261E', bg: '#FDECEA', sub: `บัตรหมดอายุเมื่อ ${expText} (${-days} วันที่แล้ว)`, ok: false };
-    if (days <= 30) return { text: 'บัตรใกล้หมดอายุ', color: '#9A5B00', bg: '#FFF3DC', sub: `บัตรหมดอายุ ${expText} (อีก ${days} วัน)`, ok: true };
-    return { text: 'บัตรใช้ได้', color: '#1B7F3B', bg: '#E4F4E8', sub: `บัตรใช้ได้ถึง ${expText}`, ok: true };
+    if (days < 0) return { text: 'ป้ายหมดอายุ', color: '#B3261E', bg: '#FDECEA', sub: `ป้ายหมดอายุเมื่อ ${expText} (${-days} วันที่แล้ว)`, ok: false };
+    if (days <= 30) return { text: 'ป้ายใกล้หมดอายุ', color: '#9A5B00', bg: '#FFF3DC', sub: `ป้ายหมดอายุ ${expText} (อีก ${days} วัน)`, ok: true };
+    return { text: 'ป้ายใช้ได้', color: '#1B7F3B', bg: '#E4F4E8', sub: `ป้ายใช้ได้ถึง ${expText}`, ok: true };
   }
   go(serial) {
     serial = (serial || '').toUpperCase().replace(/\s+/g, '');
     const m = serial.match(/\b([CM][OR]\d{3})\b/);
     serial = m ? m[1] : serial;
-    if (!this.record(serial)) { const msg = `ไม่พบเลขบัตร ${serial} ในทะเบียน`; if (this.state.lookupError !== msg) this.setState({ lookupError: msg }); return false; }
+    if (!this.record(serial)) { const msg = `ไม่พบเลขป้าย ${serial} ในทะเบียน`; if (this.state.lookupError !== msg) this.setState({ lookupError: msg }); return false; }
     this.stopCam();
     this.setState({ serial, screen: 'record', lookupError: '', manual: '' });
     if (this.state.script === 'ok') this.post({ action: 'log', serial, detail: 'role=' + this.state.role }).catch(() => {});
@@ -218,13 +220,13 @@ class Component extends DCLogic {
     const inv = ref === this.inviteVideoRef;
     const fail = msg => { this.stopCam(); this.setState(inv ? { invCam: false, pinError: msg } : { cam: 'off', camMsg: msg }); };
     const native = 'BarcodeDetector' in window;
-    if (!native && !window.jsQR) return fail(inv ? 'โหลดตัวสแกนไม่สำเร็จ — กรุณาพิมพ์รหัสเชิญ' : 'โหลดตัวสแกนไม่สำเร็จ — กรุณาพิมพ์เลขบัตรด้านล่าง');
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fail(inv ? 'เบราว์เซอร์นี้เปิดกล้องไม่ได้ — กรุณาพิมพ์รหัสเชิญ' : 'เบราว์เซอร์นี้เปิดกล้องไม่ได้ — กรุณาพิมพ์เลขบัตรด้านล่าง');
+    if (!native && !window.jsQR) return fail(inv ? 'โหลดตัวสแกนไม่สำเร็จ — กรุณาพิมพ์รหัสเชิญ' : 'โหลดตัวสแกนไม่สำเร็จ — กรุณาพิมพ์เลขป้ายด้านล่าง');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fail(inv ? 'เบราว์เซอร์นี้เปิดกล้องไม่ได้ — กรุณาพิมพ์รหัสเชิญ' : 'เบราว์เซอร์นี้เปิดกล้องไม่ได้ — กรุณาพิมพ์เลขป้ายด้านล่าง');
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       v.setAttribute('playsinline', ''); v.muted = true;
       v.srcObject = this.stream; await v.play();
-      if (!inv) this.setState({ cam: 'on', camMsg: 'เล็ง QR บนบัตรให้อยู่ในกรอบ' });
+      if (!inv) this.setState({ cam: 'on', camMsg: 'เล็ง QR บนป้ายให้อยู่ในกรอบ' });
       let det = null;
       if (native) { try { det = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { det = null; } }
       const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -248,7 +250,7 @@ class Component extends DCLogic {
         this.raf = requestAnimationFrame(tick);
       };
       this.raf = requestAnimationFrame(tick);
-    } catch (e) { fail('เปิดกล้องไม่ได้ — อนุญาตการใช้กล้องในการตั้งค่าเบราว์เซอร์ แล้วลองอีกครั้ง หรือ' + (inv ? 'พิมพ์รหัสเชิญแทน' : 'พิมพ์เลขบัตรแทน')); }
+    } catch (e) { fail('เปิดกล้องไม่ได้ — อนุญาตการใช้กล้องในการตั้งค่าเบราว์เซอร์ แล้วลองอีกครั้ง หรือ' + (inv ? 'พิมพ์รหัสเชิญแทน' : 'พิมพ์เลขป้ายแทน')); }
   }
   stopCam() {
     cancelAnimationFrame(this.raf);
@@ -366,7 +368,7 @@ class Component extends DCLogic {
     let qr = '';
     try { const q = window.qrcode(0, 'M'); q.addData(link); q.make(); qr = q.createDataURL(6, 2); } catch (e) {}
     const roleTh = ({ office: 'สำนักงานนิติฯ', committee: 'กรรมการ', guard: 'รปภ.' })[j.role] || j.role;
-    const text = 'คำเชิญใช้งานแอปบัตรจอดรถ Brixton Phahol 50\nสำหรับ: ' + j.name + ' (' + roleTh + ')\nเปิดลิงก์แล้วตั้ง PIN 4 หลักด้วยตนเอง:\n' + link + '\nรหัสเชิญ: ' + j.code + ' · ใช้ได้ถึง ' + j.expires + '\nโปรดอย่าส่งต่อ';
+    const text = 'คำเชิญใช้งานแอปป้ายจอดรถ Brixton Phahol 50\nสำหรับ: ' + j.name + ' (' + roleTh + ')\nเปิดลิงก์แล้วตั้ง PIN 4 หลักด้วยตนเอง:\n' + link + '\nรหัสเชิญ: ' + j.code + ' · ใช้ได้ถึง ' + j.expires + '\nโปรดอย่าส่งต่อ';
     return { name: j.name, roleTh, code: j.code, expires: j.expires, link, qr, text, kind: reset ? 'PIN RESET' : 'INVITE' };
   }
   submitUser() {
@@ -410,7 +412,7 @@ class Component extends DCLogic {
     if (S.editKind === 'tag' && S.registering) {
       const miss = [['plate', 'ทะเบียนรถ'], ['room_no', 'เลขห้อง'], ['phone', 'โทรศัพท์']].filter(([k]) => !(S.form[k] || '').trim()).map(x => x[1]);
       if (!S.newPhoto) miss.push('รูปรถ');
-      if ((this.record(S.serial).tag_type || '')[1] === 'R' && !(S.form.expiry_date || '').trim()) miss.push('วันหมดอายุบัตร (ผู้เช่า)');
+      if ((this.record(S.serial).tag_type || '')[1] === 'R' && !(S.form.expiry_date || '').trim()) miss.push('วันหมดอายุป้าย (ผู้เช่า)');
       if (miss.length) { this.setState({ saveMsg: { bg: '#FFF3DC', fg: '#9A5B00', text: 'กรุณากรอก: ' + miss.join(', ') } }); return; }
     }
     if (!S.confirmChecked) { this.setState({ saveMsg: { bg: '#FFF3DC', fg: '#9A5B00', text: 'กรุณาติ๊กยืนยันความถูกต้องของข้อมูล' } }); return; }
@@ -432,7 +434,7 @@ class Component extends DCLogic {
   renderVals() {
     const v = this.renderVals0();
     if (!this.guideDemo()) return v;
-    return { ...v, demoLogin: false, demoChips: false, scriptColor: '#1B7F3B', scriptText: 'เชื่อมต่อฐานข้อมูลแล้ว · ผู้ใช้ 4 คน · บันทึกการเข้าใช้', syncColor: '#1B7F3B', syncText: 'ทะเบียนโหลดผ่านสคริปต์ (ชีตเป็นส่วนตัว) · 270 บัตร<br>'.replace('<br>', ''), noEndpoint: false };
+    return { ...v, demoLogin: false, demoChips: false, scriptColor: '#1B7F3B', scriptText: 'เชื่อมต่อฐานข้อมูลแล้ว · ผู้ใช้ 4 คน · บันทึกการเข้าใช้', syncColor: '#1B7F3B', syncText: 'ทะเบียนโหลดผ่านสคริปต์ (ชีตเป็นส่วนตัว) · 270 ป้าย<br>'.replace('<br>', ''), noEndpoint: false };
   }
   renderVals0() {
     const S = this.state, role = S.role;
@@ -447,7 +449,7 @@ class Component extends DCLogic {
       return { serial: r.serial, line: [r.plate, r.room_no && 'ห้อง ' + r.room_no, r.resident_name].filter(Boolean).join(' · ') || '—', color: st.color, statusText: st.text, open: () => this.go(r.serial) };
     });
     const demoChips = this.demo() && isScan ? Object.keys(DEMO).map(s => ({ serial: s, go: () => this.go(s) })) : false;
-    const syncMap = { loading: ['#9A5B00', 'กำลังโหลดทะเบียน…'], live: ['#1B7F3B', `ทะเบียนโหลดผ่านสคริปต์ (ชีตเป็นส่วนตัว) · ${S.tags.length} บัตร`], locked: ['#5B6B85', 'ยังไม่โหลดทะเบียน'], local: ['#9A5B00', 'โหมดทดลอง — ข้อมูลตัวอย่างในเครื่อง'], error: ['#B3261E', 'โหลดทะเบียนไม่สำเร็จ'] };
+    const syncMap = { loading: ['#9A5B00', 'กำลังโหลดทะเบียน…'], live: ['#1B7F3B', `ทะเบียนโหลดผ่านสคริปต์ (ชีตเป็นส่วนตัว) · ${S.tags.length} ป้าย`], locked: ['#5B6B85', 'ยังไม่โหลดทะเบียน'], local: ['#9A5B00', 'โหมดทดลอง — ข้อมูลตัวอย่างในเครื่อง'], error: ['#B3261E', 'โหลดทะเบียนไม่สำเร็จ'] };
     const video = React.createElement('video', { ref: this.videoRef, playsInline: true, muted: true, style: { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: S.cam === 'on' ? 'block' : 'none' } });
     const scanLine = React.createElement('div', { style: { position: 'absolute', left: '18%', right: '18%', height: 2, background: '#E8762B', boxShadow: '0 0 12px #E8762B', animation: 'bxScan 2.4s ease-in-out infinite' } });
 
@@ -465,7 +467,7 @@ class Component extends DCLogic {
         F('room_no', 'เลขห้อง', 'door-open', { mono: true });
         if (full) { F('address_no', 'บ้านเลขที่', 'building-2', { mono: true }); F('resident_name', 'ชื่อ-สกุล', 'users'); }
         F('phone', 'โทรศัพท์', 'phone', { mono: true, tel: true });
-        if (full) { F('phone_2', 'โทรศัพท์สำรอง', 'phone', { mono: true, tel: true }); F('line_id', 'LINE ID', 'message-circle', { mono: true }); F('issue_date', 'วันที่ออกบัตร', 'calendar-days', { mono: true }); F('expiry_date', 'วันหมดอายุบัตร', 'clock', { mono: true }); F('lease_end', 'สิ้นสุดสัญญาเช่า', 'calendar-days', { mono: true }); F('issued_by', 'ผู้ออกบัตร', 'file-check'); F('previous_serial', 'เลขบัตรเดิม', 'arrow-up-down', { mono: true }); F('notes', 'หมายเหตุ', 'clipboard-list'); }
+        if (full) { F('phone_2', 'โทรศัพท์สำรอง', 'phone', { mono: true, tel: true }); F('line_id', 'LINE ID', 'message-circle', { mono: true }); F('issue_date', 'วันที่ออกป้าย', 'calendar-days', { mono: true }); F('expiry_date', 'วันหมดอายุป้าย', 'clock', { mono: true }); F('lease_end', 'สิ้นสุดสัญญาเช่า', 'calendar-days', { mono: true }); F('issued_by', 'ผู้ออกป้าย', 'file-check'); F('previous_serial', 'เลขป้ายเดิม', 'arrow-up-down', { mono: true }); F('notes', 'หมายเหตุ', 'clipboard-list'); }
         if (rec.vehicle_no === '2') {
           const pt = parseThaiDate(rec.second_vehicle_fee_paid_through);
           const over = !pt || pt < new Date();
@@ -537,8 +539,8 @@ class Component extends DCLogic {
       setInviteCode: e => this.setState({ inviteCode: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6), pinError: '' }),
       setRPin: e => this.setState({ rPin: e.target.value.replace(/\D/g, '').slice(0, 4), pinError: '' }), setRPin2: e => this.setState({ rPin2: e.target.value.replace(/\D/g, '').slice(0, 4), pinError: '' }),
       openUsers: () => this.openUsers(), isGuard: role === 'guard',
-      isEdit, sections, editEyebrow: S.editKind === 'tag' ? 'EDIT TAG' : 'NEW VIOLATION', editTitle: S.editKind === 'tag' ? (S.registering ? 'ลงทะเบียนรถใหม่' : 'แก้ไขข้อมูลบัตร') : 'บันทึกการกระทำผิด',
-      editBtnLabel: (!rec.tag_status || rec.tag_status === 'ยังไม่ออก') ? 'ลงทะเบียนรถกับบัตรนี้' : 'แก้ไขข้อมูลบัตร',
+      isEdit, sections, editEyebrow: S.editKind === 'tag' ? 'EDIT TAG' : 'NEW VIOLATION', editTitle: S.editKind === 'tag' ? (S.registering ? 'ลงทะเบียนรถใหม่' : 'แก้ไขข้อมูลป้าย') : 'บันทึกการกระทำผิด',
+      editBtnLabel: (!rec.tag_status || rec.tag_status === 'ยังไม่ออก') ? 'ลงทะเบียนรถกับป้ายนี้' : 'แก้ไขข้อมูลป้าย',
       isTagEdit: isEdit && S.editKind === 'tag', photoPreview: S.newPhoto || (S.photos || {})[S.serial] || false, photoBtn: (S.newPhoto || (S.photos || {})[S.serial]) ? 'ถ่ายใหม่' : 'ถ่ายรูปรถ', photoReq: S.registering ? 'จำเป็น · ' : '',
       photoLoading: !!S.photoLoading && !photoUrl,
       onPhoto: async e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return; try { this.setState({ newPhoto: await shrinkPhoto(f), saveMsg: null }); } catch (err) { this.setState({ saveMsg: { bg: '#FDECEA', fg: '#B3261E', text: 'อ่านรูปไม่ได้' } }); } },
