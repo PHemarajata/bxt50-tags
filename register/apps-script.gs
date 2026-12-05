@@ -440,7 +440,8 @@ function newTagRow(col, width, serial, fields) {
 }
 
 // ── One-time import from the office registry (v7 layout) ──
-const REG_HEAD = { address_no: 'บ้านเลขที่', room_no: 'ยูนิตที่', resident_type: 'สถานะผู้อยู่อาศัย', fee: 'สถานะค่าส่วนกลาง', serial: 'นัมเบอร์คูปอง', status: 'สถานะสติ๊กเกอร์', name: 'ชื่อ-นามสกุล', phone: 'เบอร์โทรศัพท์', plate1: 'ทะเบียนรถยนต์', plate2: 'ทะเบียนมอเตอร์ไซค์', rent: 'ค่าเช่าจอด', rent_start: 'วันเริ่มสัญญาเช่าจอด', notes: 'หมายเหตุ', or_serial: 'เลขบัตรส้ม' };
+// The tag number column is called เลขป้าย from now on. The last spelling in its list only reads v7's old header.
+const REG_HEAD = { address_no: 'บ้านเลขที่', room_no: 'ยูนิตที่', resident_type: 'สถานะผู้อยู่อาศัย', fee: 'สถานะค่าส่วนกลาง', serial: ['เลขป้าย', 'นัมเบอร์ป้าย', 'นัมเบอร์คูปอง'], status: 'สถานะสติ๊กเกอร์', name: 'ชื่อ-นามสกุล', phone: 'เบอร์โทรศัพท์', plate1: 'ทะเบียนรถยนต์', plate2: 'ทะเบียนมอเตอร์ไซค์', rent: 'ค่าเช่าจอด', rent_start: 'วันเริ่มสัญญาเช่าจอด', notes: 'หมายเหตุ', or_serial: 'เลขบัตรส้ม' };
 const REG_STATUS = { 'อัปเดตแล้ว (ปี 69)': 'ใช้งาน', 'รอดำเนินการ / ยังไม่รับ': 'รอรับ', 'หมดอายุ / ระงับสิทธิ์': 'หมดอายุ', 'ยกเลิก / คืนสติ๊กเกอร์แล้ว': 'ยกเลิก' };
 function importRegistryPreview() { importRegistry(false); }
 function importRegistryApply() {
@@ -454,8 +455,8 @@ function importRegistry(apply) {
   const all = reg.getDataRange().getDisplayValues();
   const hr = all.findIndex(r => r.some(c => String(c).trim() === 'ยูนิตที่')); if (hr < 0) return ui.alert('Could not find the header row (no ยูนิตที่ column).');
   const head = all[hr].map(c => String(c).replace(/\s+/g, ' ').trim()); const ci = {};
-  Object.keys(REG_HEAD).forEach(k => { ci[k] = head.findIndex(h => h.indexOf(REG_HEAD[k]) === 0); });
-  const missing = Object.keys(ci).filter(k => ci[k] < 0); if (missing.length) return ui.alert('Registry columns not found: ' + missing.map(k => REG_HEAD[k]).join(', '));
+  Object.keys(REG_HEAD).forEach(k => { ci[k] = head.findIndex(h => [].concat(REG_HEAD[k]).some(x => h.indexOf(x) === 0)); });
+  const missing = Object.keys(ci).filter(k => ci[k] < 0); if (missing.length) return ui.alert('Registry columns not found: ' + missing.map(k => [].concat(REG_HEAD[k])[0]).join(', '));
   const g = (r, k) => String(r[ci[k]] || '').trim();
   const rows = all.slice(hr + 1).filter(r => /^\d+$/.test(g(r, 'room_no')));
 
