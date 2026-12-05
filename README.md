@@ -53,7 +53,8 @@ To add a pose, copy the cut from the design system (`assets/artwork/cast/<pet>/<
 ## Demo and training
 
 - Open `?demo=1` (for example https://phemarajata.github.io/bxt50-tags/?demo=1) for the training mode used in the user guide screenshots. It never contacts the Apps Script.
-- If the Apps Script cannot be reached, the app falls back to demo mode with PIN 1111 (guard), 2222 (office) and 3333 (committee) on sample data.
+- If the Apps Script cannot be reached, the live site shows a connection error on the sign-in screen and does not let anyone sign in. It no longer falls back to sample data.
+- Demo mode (PIN 1111 guard, 2222 office, 3333 committee, sample records) runs only with `?demo=1` or with `demoData: true` in `config.js`. Leave `demoData` false on the live site.
 
 ## User guide
 
