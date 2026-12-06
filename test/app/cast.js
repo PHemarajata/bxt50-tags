@@ -6,8 +6,9 @@
 //
 // Review of 6 December 2026: all 103 cuts in the design system were checked by eye and by script.
 // Left out: toom/hero (see-through chest, ears and tail cut off at the edge), makuea-mangkood/hello
-// (the orange cat's face is missing), meow/notice (see-through board), jeed/head-* and toom/head-wink
-// (blocky keyline or a stray line under the chin). The cuts shipped in assets/cast/ were cleaned with
+// (the orange cat's face is missing), meow/notice (see-through board), khaitoon/parcel (stray blob),
+// and every head-only cut (head-*): they end in a ragged neck with white blobs, and khaitoon/head-surprised
+// shows a third ear. The cuts shipped in assets/cast/ were cleaned with
 // the same steps for every pet: loose specks and ghost pixels removed, keyline corners rounded, 220 px tall.
 // Mali & Khanom were retired on 9 October 2026 and are not used here.
 
@@ -26,17 +27,17 @@ export const CAST = [
 export const SCREENS = ['login', 'scan', 'recordOk', 'recordBad', 'history', 'users', 'edit'];
 
 // The pose each pet uses on each screen, picked by hand so every pet has a pose that fits every screen:
-// a wave or a front view to welcome, a head or a peek in the small slot under the scanner, a warm pose
-// for a valid tag, a surprised face, a raised paw or a blank sign for a tag with a problem, a notice for
+// a wave or a front view to welcome, a peek or a small full-body pose under the scanner, a warm pose
+// for a valid tag, a raised paw, a notice, a blank sign or a pet turning away for a tag with a problem, a notice for
 // history, a standing pose for the user list and a cleaning or repair pose for the edit form.
 export const POSES = {
-  "khaitoon":         { login: 'hello', scan: 'head-happy', recordOk: 'hero', recordBad: 'head-surprised', history: 'notice', users: 'hero', edit: 'clean' },
-  "jeed":             { login: 'hello', scan: 'hello', recordOk: 'hero', recordBad: 'notice', history: 'notice', users: 'hero', edit: 'clean' },
-  "makuea-mangkood":  { login: 'front', scan: 'peek', recordOk: 'love', recordBad: 'head-surprised', history: 'sign', users: 'hero', edit: 'clean' },
+  "khaitoon":         { login: 'hello', scan: 'hello', recordOk: 'hero', recordBad: 'notice', history: 'notice', users: 'hero', edit: 'clean' },
+  "jeed":             { login: 'hello', scan: 'parcel', recordOk: 'hero', recordBad: 'notice', history: 'notice', users: 'hero', edit: 'clean' },
+  "makuea-mangkood":  { login: 'front', scan: 'peek', recordOk: 'love', recordBad: 'sign', history: 'sign', users: 'hero', edit: 'clean' },
   "jujee":            { login: 'hello', scan: 'peek', recordOk: 'love', recordBad: 'sign', history: 'sign', users: 'hero', edit: 'clean' },
-  "raptor":           { login: 'front', scan: 'head-happy', recordOk: 'front', recordBad: 'head-surprised', history: 'side', users: 'hero', edit: 'repair' },
-  "toom":             { login: 'side', scan: 'head-happy', recordOk: 'play', recordBad: 'head-surprised', history: 'walk', users: 'side', edit: 'walk' },
-  "meow":             { login: 'hello', scan: 'head-happy', recordOk: 'sit', recordBad: 'stop', history: 'sign', users: 'hero', edit: 'clean' },
+  "raptor":           { login: 'front', scan: 'side', recordOk: 'front', recordBad: 'back', history: 'clean', users: 'hero', edit: 'repair' },
+  "toom":             { login: 'side', scan: 'walk', recordOk: 'play', recordBad: 'back', history: 'roll', users: 'side', edit: 'walk' },
+  "meow":             { login: 'hello', scan: 'sit', recordOk: 'sit', recordBad: 'stop', history: 'sign', users: 'hero', edit: 'clean' },
 };
 
 /** One pet per screen for line-up number `seq`. Screen i gets pet (seq + i) mod 7, so the seven screens
