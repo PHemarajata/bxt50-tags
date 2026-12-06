@@ -56,7 +56,7 @@ The import from the office workbook (v7 layout) is described at the top of the i
 
 ## The committee pets
 
-Each screen shows one pet, and the seven screens always show all seven pets. The line-up moves on by one each time a person opens a new screen or a new tag, so every pet takes a turn on every screen. The phone remembers where it stopped. Each pet has a pose picked for each screen in `POSES` in `app/cast.js`: a wave or front view on sign-in, a head or a peek under the scanner, a warm pose for a valid tag, a surprised face, raised paw or blank sign for a tag with a problem, a notice for history, a standing pose for the user list, and a cleaning or repair pose for the edit form.
+Each screen shows one pet, and the seven screens always show all seven pets. The line-up moves on by one each time a person opens a new screen or a new tag, so every pet takes a turn on every screen. The phone remembers where it stopped. Each pet has a pose picked for each screen in `POSES` in `app/cast.js`: a wave or front view on sign-in, a peek or a small full-body pose under the scanner, a warm pose for a valid tag, a raised paw, notice, blank sign or a pet turning away for a tag with a problem, a notice for history, a standing pose for the user list, and a cleaning or repair pose for the edit form.
 
 | Pet | Owner |
 | --- | --- |
