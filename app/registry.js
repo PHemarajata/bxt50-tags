@@ -74,11 +74,10 @@ export function withRegistry(Base) {
         const phoneLabel = 'โทรศัพท์' + (rec.phone_of ? ' (' + rec.phone_of + ')' : '');
         const mono = "'JetBrains Mono',monospace";
         const at = rows.findIndex(r => r.label === phoneLabel);
-        if (at < 0) rows.push({ label: phoneLabel, icon: 'phone', value: 'ไม่มีเบอร์ในทะเบียน · แจ้งสำนักงานนิติฯ', font: 'inherit', tel: false });
-        if (rec.phone_2 && !rows.some(r => r.label === 'โทรศัพท์สำรอง')) {
-          const row2 = { label: 'โทรศัพท์สำรอง', icon: 'phone', value: rec.phone_2, font: mono, tel: 'tel:' + rec.phone_2.replace(/[^\d+]/g, '') };
-          if (at < 0) rows.push(row2); else rows.splice(at + 1, 0, row2);
-        }
+        const room = rows.findIndex(r => r.label === 'เลขห้อง');
+        let pos = at >= 0 ? at : room >= 0 ? room + 1 : rows.length;
+        if (at < 0) rows.splice(pos, 0, { label: phoneLabel, icon: 'phone', value: 'ไม่มีเบอร์ในทะเบียน · แจ้งสำนักงานนิติฯ', font: 'inherit', tel: false });
+        if (rec.phone_2 && !rows.some(r => r.label === 'โทรศัพท์สำรอง')) rows.splice(pos + 1, 0, { label: 'โทรศัพท์สำรอง', icon: 'phone', value: rec.phone_2, font: mono, tel: 'tel:' + rec.phone_2.replace(/[^\d+]/g, '') });
       }
       let feeFlag = v.feeFlag;
       if (feeFlag && !rec.second_vehicle_fee_paid_through) feeFlag = false;
