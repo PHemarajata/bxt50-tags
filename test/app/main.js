@@ -2,10 +2,13 @@
 import { AppLogic } from './logic.js';
 import { view } from './view.js';
 import { withRegistry } from './registry.js';
+import { withNav } from './nav.js';
 import CONFIG from '../config.js';
 
 // withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
-class App extends withRegistry(AppLogic) {
+// withNav adds the rescan button, keeps the browser back button inside the app, and switches the camera off
+// when the page is hidden (app/nav.js).
+class App extends withNav(withRegistry(AppLogic)) {
   componentDidUpdate(prevProps, prevState) {
     super.componentDidUpdate(prevProps, prevState);
     // Start each new screen at the top (a tag result opened from low on the page used to open scrolled down).

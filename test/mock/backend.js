@@ -64,7 +64,7 @@
   // ── On-screen test banner, reset button and key box ──
   function el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   function banner() {
-    const b = el('<div style="position:sticky;top:0;z-index:9999;background:#7A1FA2;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between">' +
+    const b = el('<div style="position:relative;z-index:9999;background:#7A1FA2;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between">' +
       '<span>ระบบทดสอบ · ข้อมูลไม่ใช่ของจริง และไม่เชื่อมกับ Google Sheet จริง</span>' +
       '<button type="button" style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">เริ่มข้อมูลใหม่</button></div>');
     b.querySelector('button').onclick = () => {

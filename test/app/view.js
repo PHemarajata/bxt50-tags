@@ -296,6 +296,10 @@ ${when(v.isRecord, () => html`
     <div style="font-size:13px;color:#5B6B85;text-align:center">${v.deskNote}</div>`)}
   ${when(v.canEdit, () => html`
     <a href=${v.sheetRowUrl} target="_blank" rel="noopener" style="align-self:center;font-size:12px;color:#5B6B85;text-decoration:underline">เปิดแถวนี้ใน Google Sheets</a>`)}
+  ${when(v.rescan, () => html`
+    <button onClick=${v.rescan} style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));margin-top:4px;display:flex;align-items:center;justify-content:center;gap:10px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:16px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-shadow:0 6px 20px rgba(12,35,64,.25)">
+      ${I('qr-code', 22, { color: '#fff', stroke: 2 })}สแกนป้ายถัดไป
+    </button>`)}
 </div>`)}
 
 ${when(v.isHistory, () => html`
