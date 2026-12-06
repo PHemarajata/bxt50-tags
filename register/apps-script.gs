@@ -663,6 +663,7 @@ function planRegistry() {
   const review = readRegTab('Review', 'ยูนิตที่', { room_no: 'ยูนิตที่', address_no: 'บ้านเลขที่', serial: 'เลขสติ๊กเกอร์', question: 'ประเด็น', action: 'สิ่งที่ขอ', answer: 'ผลการตรวจสอบ' });
 
   const P = { units: [], tags: [], plates: [], items: [], problems: [], info: [] };
+  const pendingOR = [];
   const count = {}; rows.forEach(r => [g(r, 'serial'), g(r, 'or_serial')].forEach(x => { x = x.toUpperCase().replace(/\s+/g, ''); if (x) count[x] = (count[x] || 0) + 1; }));
   const byRoom = {};
   rows.forEach(r => {
@@ -742,8 +743,10 @@ function planRegistry() {
     // Second vehicle (orange tag) and the rental note
     const paysRent = !!g(r, 'rent');
     if (paysRent) {
-      if (!/^(CO|MO)/.test(serial)) flag('ออกป้ายคันแรก', 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ไม่มีป้าย CO หรือ MO สำหรับรถคันแรก ต้องออกป้ายคันแรกและบันทึกเลขป้ายส้ม' + (arrears ? ' (ต้องชำระค่าส่วนกลางก่อน)' : ''));
-      if (!orSerial) item('ยืนยันรถและป้ายส้ม', 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ยังไม่มีเลขป้ายส้มในทะเบียน');
+      if (!/^(CO|MO)/.test(serial)) flag('ออกป้ายคันแรก', arrears ? 'มีป้ายส้มแต่ไม่มีป้าย CO หรือ MO และค้างชำระค่าส่วนกลาง ยังออกป้ายคันแรกไม่ได้จนกว่าจะชำระ ป้ายส้มถูกระงับไว้' : 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ไม่มีป้าย CO หรือ MO สำหรับรถคันแรก ต้องออกป้ายคันแรก');
+      // Orange tags in use today carry no QR and no number. The import gives each one the next OR serial,
+      // so it can be looked up by plate now and reissued with a QR later (P, 6 Dec 2026).
+      if (!orSerial) pendingOR.push({ house, room, status: arrears || /^(CO|MO)/.test(serial) ? 'ใช้งาน' : 'รอรับ', rent: g(r, 'rent').replace(/,/g, ''), start: g(r, 'rent_start'), pf: plateFields(p2) });
       if (g(r, 'rent_start') && !/\d/.test(g(r, 'rent_start'))) flag('หาวันเริ่มเช่า', 'วันเริ่มเช่าจอดเขียนว่า "' + g(r, 'rent_start') + '" ไม่มีวันที่และปี');
     } else if (rentNote.yes) {
       if (tenantUnit) flag('แจ้งเจ้าของเรื่องกติกา', 'ห้องผู้เช่ามีหมายเหตุว่าใช้สิทธิ์คันที่ 2 ซึ่งกติกาไม่อนุญาต แจ้งเจ้าของว่าผู้เช่ามีรถได้ 1 คัน และเจ้าของกับผู้เช่าอยู่ห้องเดียวกันพร้อมกันไม่ได้');
@@ -757,12 +760,25 @@ function planRegistry() {
 
     // Plates that match the unit's current tag are not "on file without a tag".
     // A listed extra plate that is the same as a plate now on this unit's tag is not kept twice.
-    const current = [p1, orSerial ? p2 : null].filter(x => x && !x.raw).map(x => x.plate_letters + x.plate_number);
+    const current = [p1, orSerial || paysRent ? p2 : null].filter(x => x && !x.raw).map(x => x.plate_letters + x.plate_number);
     plates.filter(x => x.plate_state === 'สติ๊กเกอร์เก่า' || current.indexOf(x.plate_letters + x.plate_number) < 0).forEach(x => P.plates.push(x));
     u.juristic_priority = PRIORITIES.find(x => pri.indexOf(x) >= 0) || '';
     u.notes = serial ? '' : notesLeft.join(' | ');
     if (notesLeft.length) P.info.push([house, 'หมายเหตุที่แยกเป็นช่องไม่ได้ เก็บไว้ใน notes: "' + notesLeft.join(' | ') + '"']);
     P.units.push(u); byRoom[room] = u;
+  });
+
+  // Serials for orange tags that have none: after the highest OR in the registry or in Tags.
+  // Blank OR rows already in Tags are used first.
+  const tagRows = readTab('Tags');
+  const freeOR = tagRows.filter(t => /^OR\d{3}$/.test(t.serial) && !t.room_no && !isHeld(t.tag_status) && !count[t.serial]).map(t => t.serial).sort();
+  let orMax = Object.keys(count).concat(tagRows.map(t => t.serial)).reduce((m, x) => { const k = /^OR(\d{3})$/.exec(x); return k ? Math.max(m, +k[1]) : m; }, 0);
+  pendingOR.forEach(o => {
+    // A rerun keeps the serial the unit already got.
+    const had = tagRows.find(t => /^OR\d{3}$/.test(t.serial) && t.room_no === o.room && !count[t.serial]);
+    const sn = had ? had.serial : freeOR.shift() || 'OR' + ('00' + (++orMax)).slice(-3);
+    P.tags.push({ serial: sn, fields: Object.assign({ room_no: o.room, address_no: o.house, tag_status: o.status, vehicle_no: '2', parking_rent_baht: o.rent, parking_rent_start: o.start, plate_temporary: '' }, o.pf, { notes: '' }) });
+    P.info.push([o.house, 'ป้ายส้มเดิมไม่มี QR และไม่มีเลข ออกเลข ' + sn + ' ให้ (' + o.status + ')']);
   });
 
   // The review tab, when present, supplies the open questions for the juristic office.
