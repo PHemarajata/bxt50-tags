@@ -12,6 +12,9 @@ class App extends withRegistry(AppLogic) {
     const S = this.state;
     if (prevState.screen !== S.screen || prevState.serial !== S.serial || prevState.role !== S.role) window.scrollTo(0, 0);
   }
+  // Wait for the script check to reach this.state before load() reads it. Without this, a phone that reopens the
+  // app with a saved sign-in loads before the check lands, and shows the sample list instead of the register.
+  async pingScript() { await super.pingScript(); await new Promise(r => this.setState({}, r)); }
   render() { return view(this.renderVals()); }
 }
 
