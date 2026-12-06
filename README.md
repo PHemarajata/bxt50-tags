@@ -10,7 +10,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | --- | --- |
 | `index.html` | The page GitHub Pages serves. Loads everything below. |
 | `config.js` | Settings: Apps Script URL, write key, tag year, demo mode, invite address. |
-| `app/logic.js` | All app behaviour (sign-in, PIN lockout, scanning, Apps Script calls, saving). Copied unchanged from the Claude Design file of 15 Oct 2026. |
+| `app/logic.js` | All app behaviour (sign-in, PIN lockout, scanning, Apps Script calls, saving). Copied unchanged from the Claude Design file of 15 Oct 2026. The only change since is wording: บัตร became ป้าย (5 Dec 2026). |
 | `app/view.js` | The screens, written as HTML-like templates. Edit here to change wording or layout. |
 | `app/cast.js` | Which committee pet appears on which screen. |
 | `app/icons.js` | The icons the app uses, from the design system's icon set. |
@@ -34,7 +34,7 @@ Common changes:
 
 - **Apps Script redeployed with a new URL:** change `scriptUrl` in `config.js`.
 - **New tag year:** change `tagYear` in `config.js` (co-owner tags expire on 31 December of that BE year).
-- **Wording on a screen:** find the Thai text in `app/view.js` and edit it there.
+- **Wording on a screen:** find the Thai text in `app/view.js` and edit it there. Call a parking tag ป้าย, never บัตร or คูปอง (คูปอง is kept for future single-use parking coupons).
 - **Behaviour (statuses, required fields, violation types, roles):** these live in `app/logic.js`, near the top (`LISTS`, `TAG_FIELDS`, `VIO_FIELDS`) and in `status()`.
 
 ## The committee pets
