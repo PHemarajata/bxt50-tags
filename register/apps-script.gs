@@ -667,7 +667,7 @@ function planRegistry() {
   const review = readRegTab('Review', 'ยูนิตที่', { room_no: 'ยูนิตที่', address_no: 'บ้านเลขที่', serial: 'เลขสติ๊กเกอร์', question: 'ประเด็น', action: 'สิ่งที่ขอ', answer: 'ผลการตรวจสอบ' });
 
   const P = { units: [], tags: [], plates: [], items: [], problems: [], info: [] };
-  const pendingOR = [];
+  const pendingOR = [], pendingFirst = [];
   const count = {}; rows.forEach(r => [g(r, 'serial'), g(r, 'or_serial')].forEach(x => { x = x.toUpperCase().replace(/\s+/g, ''); if (x) count[x] = (count[x] || 0) + 1; }));
   const byRoom = {};
   rows.forEach(r => {
@@ -696,7 +696,7 @@ function planRegistry() {
     phoneText.forEach(t => { if (notCollected(t)) status = serial ? 'รอรับ' : status; else notesLeft.push(t); });
 
     // Notes (column P), split on |
-    const plates = [], rentNote = { yes: false };
+    const plates = [], rentNote = { yes: false }; let firstMoto = false;
     const addPlates = (txt, cls, state, removed) => txt.split(/,/).map(x => x.trim()).filter(x => x && x !== '-').forEach(x => {
       const sp = splitPlate(x) || {}; plates.push({ room_no: room, plate_letters: sp.plate_letters || '', plate_number: sp.plate_number || '', plate_province: '', vehicle_class: cls, plate_state: state, source: REG_SOURCE, removed_on: removed || '' });
       if (sp.raw) P.problems.push([house, 'ทะเบียน "' + x + '" แยกหมวดและเลขไม่ได้ (บันทึกใน Plates โดยว่างไว้)']);
@@ -705,7 +705,7 @@ function planRegistry() {
       let m;
       if (/^ห้องโครงการ/.test(t)) u.developer_owned = 'ใช่';
       else if (/ใช้สิทธิ์คันที่ 2 เช่าจอดมอเตอร์ไซค์/.test(t)) rentNote.yes = true;
-      else if (/^ใช้สิทธิ์คันที่ 1 เป็นรถมอเตอร์ไซค์/.test(t)) { /* MO or MR already says this */ }
+      else if (/^ใช้สิทธิ์คันที่ 1 เป็นรถมอเตอร์ไซค์/.test(t)) firstMoto = true;
       else if ((m = t.match(/^ข้อมูลเดิมมีทะเบียนรถยนต์เกินสิทธิ์:\s*(.*)$/))) addPlates(m[1], 'รถยนต์', 'เกินสิทธิ์');
       else if ((m = t.match(/^ข้อมูลเดิมมีทะเบียนมอเตอร์ไซค์เพิ่ม:\s*(.*)$/))) addPlates(m[1], 'จักรยานยนต์', 'เกินสิทธิ์');
       else if ((m = t.match(/^นำ\s*(.+?)\s*ออกจากระบบแล้ว\s*\(([^)]*)\)/))) addPlates(m[1], '', 'ถอดออกแล้ว', m[2]);
@@ -737,7 +737,13 @@ function planRegistry() {
       P.tags.push({ serial, fields: Object.assign({ room_no: room, address_no: house, tag_status: status, vehicle_no: '1', plate_temporary: temporary }, plateFields(p1), { notes: notesLeft.join(' | ') }) });
       if (arrears && isHeld(status)) P.info.push([house, 'ค้างชำระค่าส่วนกลาง ถือ ' + serial + ' · บันทึกไว้ และแอปแสดงว่าระงับสิทธิ์']);
     } else if (!serial) {
-      if (g(r, 'plate1') && g(r, 'plate1') !== '-') {
+      if (p1 && !p1.raw && !arrears && !rawStatus) {
+        // Column L is the unit's first-vehicle entitlement (P, 6 Dec 2026). With no new tag yet, the import gives
+        // it the next blank CO/MO/CR/MR serial, active, so guards find it by plate. The office still hands over the sticker.
+        // A unit that rents an orange tag but never had a first tag gets รอรับ: it must collect both before parking (P, 5 Dec 2026).
+        pendingFirst.push({ house, room, moto: firstMoto, tenant: tenantUnit, pf: plateFields(p1), temporary, note: notesLeft.join(' | '), wait: !!g(r, 'rent') });
+        flag('แจ้งมารับป้ายใหม่', 'ทะเบียนคันที่ 1 ใช้งานแล้ว แต่ยังใช้สติ๊กเกอร์เก่า แจ้งให้มารับป้ายใหม่ตามเลขที่ระบบออกให้');
+      } else if (g(r, 'plate1') && g(r, 'plate1') !== '-') {
         addPlates(g(r, 'plate1'), '', 'สติ๊กเกอร์เก่า');
         if (!arrears) flag('แจ้งมารับป้ายใหม่', 'มีทะเบียนรถแต่ไม่มีป้ายใหม่ (น่าจะเป็นสติ๊กเกอร์เก่าจากนิติฯ ชุดแรก) ตรวจว่ายังใช้งานอยู่หรือไม่ และแจ้งให้มารับป้ายใหม่เพื่อจอดต่อ');
         else item('แจ้งมารับป้ายใหม่', 'มีทะเบียนรถแต่ไม่มีป้ายใหม่ และค้างชำระค่าส่วนกลาง ต้องชำระก่อนรับป้าย');
@@ -773,8 +779,20 @@ function planRegistry() {
   });
 
   // Serials for orange tags that have none: after the highest OR in the registry or in Tags.
-  // Blank OR rows already in Tags are used first.
   const tagRows = readTab('Tags');
+  // First-vehicle plates (column L) that have no new tag: the next blank serial of the right type.
+  const pool = {};
+  tagRows.filter(t => /^(CO|MO|CR|MR)\d{3}$/.test(t.serial) && !t.room_no && !isHeld(t.tag_status) && !count[t.serial]).map(t => t.serial).sort().forEach(sn => (pool[sn.slice(0, 2)] = pool[sn.slice(0, 2)] || []).push(sn));
+  pendingFirst.forEach(o => {
+    const ty = (o.moto ? 'M' : 'C') + (o.tenant ? 'R' : 'O');
+    const had = tagRows.find(t => t.serial.slice(0, 2) === ty && t.room_no === o.room && String(t.vehicle_no) !== '2' && !count[t.serial]);
+    const sn = had ? had.serial : (pool[ty] || []).shift();
+    if (!sn) { P.problems.push([o.house, 'ไม่มีเลข ' + ty + ' ว่างในแท็บ Tags สำหรับทะเบียนคันที่ 1 ' + o.pf.plate]); return; }
+    P.tags.push({ serial: sn, fields: Object.assign({ room_no: o.room, address_no: o.house, tag_status: o.wait ? 'รอรับ' : 'ใช้งาน', vehicle_no: '1', plate_temporary: o.temporary }, o.pf, { notes: o.note }) });
+    P.info.push([o.house, 'ทะเบียนคันที่ 1 ' + o.pf.plate + ' ยังไม่มีป้ายใหม่ ออกเลข ' + sn + (o.wait ? ' (รอรับ: ต้องมารับป้ายคันแรกและป้ายส้มก่อนจอด)' : ' (ใช้งาน)')]);
+  });
+
+  // Blank OR rows already in Tags are used first.
   const freeOR = tagRows.filter(t => /^OR\d{3}$/.test(t.serial) && !t.room_no && !isHeld(t.tag_status) && !count[t.serial]).map(t => t.serial).sort();
   let orMax = Object.keys(count).concat(tagRows.map(t => t.serial)).reduce((m, x) => { const k = /^OR(\d{3})$/.exec(x); return k ? Math.max(m, +k[1]) : m; }, 0);
   pendingOR.forEach(o => {
