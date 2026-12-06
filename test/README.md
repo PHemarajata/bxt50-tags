@@ -1,0 +1,39 @@
+# Test system (not the live app)
+
+This folder is a separate copy of the app for trying the whole flow on a phone. It is served at
+https://phemarajata.github.io/bxt50-tags/test/ and the desktop office page at `/test/office/`.
+
+It never contacts the live Apps Script or the live Google Sheet. `config.js` points at `https://test.invalid/`,
+and `mock/backend.js` catches those calls and runs the real Apps Script code (`mock/apps-script.gs`, a copy of
+`register/apps-script.gs` from the registry build of 5 Dec 2026) inside the browser, with `mock/gas-shim.js`
+standing in for SpreadsheetApp, CacheService, DriveApp and the rest. Each phone keeps its own copy of the test
+data. The purple bar at the top has a button that starts the data over.
+
+The app and office page here are a snapshot of draft PR 6 (registry desk), with one fix in `app/main.js`: the app
+waits for the script check before loading, so reopening it with a saved sign-in shows the register instead of the
+sample list. The live app has the same problem and needs the same fix.
+
+## Test data
+
+Built from the v7 registry with the real import code: 258 units, 99 issued tags, the plates on file and the
+follow-up items. Owner and tenant names and every phone number are replaced with test values. Plates and unit
+numbers are real, so `mock/seed.enc` is encrypted (AES-GCM). It opens only with the key at the end of the link
+given to P (`#k=...`). The key is not in this repository. Never commit the workbook, `seed.json` or the key.
+
+Test cases added on top of the real data: orange tags OR001 to OR004, a lost tag, a cancelled tag, tenant tags
+that are valid, near expiry and expired, spare tags to issue (CO100, OR004), and three violations with test photos.
+
+Test PINs: 1111 guard, 2222 juristic office, 3333 committee.
+
+## Rebuilding
+
+From a folder holding the workbook and three test photos (`out/photo1.jpg` to `photo3.jpg`):
+
+    python3 tools/xlsx2json.py v7.xlsx out/v7.json
+    TAGS_CSV=../demo/tags-demo.csv WRITE_KEY=bxt50-test-only node tools/build-seed.js mock/apps-script.gs out/v7.json out/raw.json
+    WRITE_KEY=bxt50-test-only node tools/make-test.js mock/apps-script.gs out/raw.json out/v7.json out/seed.json out/cases.json
+    node tools/encrypt.js out/seed.json mock/seed.enc out/test-key.txt
+    node tools/qr-sheet.js out/cases.json ../vendor/qrcode-generator-1.4.4.min.js qr
+
+`make-test.js` stops with a count of any real name or phone left in the data. It must say 0 for both.
+The QR codes hold only the tag number (for example `CO076`), which is what the scanner looks for.
