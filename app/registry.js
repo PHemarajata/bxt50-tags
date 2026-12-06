@@ -69,6 +69,17 @@ export function withRegistry(Base) {
       // second-vehicle flag to the rent actually recorded.
       const rows = (v.rows || []).map(r => r.label === 'โทรศัพท์' && rec.phone_of ? { ...r, label: 'โทรศัพท์ (' + rec.phone_of + ')' }
         : r.label === 'รถ' && isOR ? { ...r, icon: 'bike' } : r);
+      // Every role sees the phone numbers on file, and is told plainly when there is none (P, 6 Dec 2026).
+      if (v.isRecord && rec.serial) {
+        const phoneLabel = 'โทรศัพท์' + (rec.phone_of ? ' (' + rec.phone_of + ')' : '');
+        const mono = "'JetBrains Mono',monospace";
+        const at = rows.findIndex(r => r.label === phoneLabel);
+        if (at < 0) rows.push({ label: phoneLabel, icon: 'phone', value: 'ไม่มีเบอร์ในทะเบียน · แจ้งสำนักงานนิติฯ', font: 'inherit', tel: false });
+        if (rec.phone_2 && !rows.some(r => r.label === 'โทรศัพท์สำรอง')) {
+          const row2 = { label: 'โทรศัพท์สำรอง', icon: 'phone', value: rec.phone_2, font: mono, tel: 'tel:' + rec.phone_2.replace(/[^\d+]/g, '') };
+          if (at < 0) rows.push(row2); else rows.splice(at + 1, 0, row2);
+        }
+      }
       let feeFlag = v.feeFlag;
       if (feeFlag && !rec.second_vehicle_fee_paid_through) feeFlag = false;
       if (feeFlag) feeFlag = { ...feeFlag, text: feeFlag.text.replace('รถคันที่ 2', isOR ? 'ป้ายส้ม' : 'รถคันที่ 2').replace('ค่าธรรมเนียม', 'ค่าเช่าจอด') };

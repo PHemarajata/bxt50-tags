@@ -329,7 +329,7 @@ function redeem(b) {
   return { ok: true, name: t.name, role: t.role, user_id: finalId };
 }
 
-const GUARD_HIDDEN = ['common_fee_status', 'resident_type', 'juristic_priority', 'parking_rent_baht', 'parking_rent_start', 'resident_name', 'line_id', 'phone_2', 'address_no', 'notes', 'lease_end', 'previous_serial', 'issued_by', 'updated_by', 'updated_at'];
+const GUARD_HIDDEN = ['common_fee_status', 'resident_type', 'juristic_priority', 'parking_rent_baht', 'parking_rent_start', 'resident_name', 'line_id', 'address_no', 'notes', 'lease_end', 'previous_serial', 'issued_by', 'updated_by', 'updated_at'];
 function readTab(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
