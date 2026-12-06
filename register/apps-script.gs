@@ -329,7 +329,7 @@ function redeem(b) {
   return { ok: true, name: t.name, role: t.role, user_id: finalId };
 }
 
-const GUARD_HIDDEN = ['common_fee_status', 'resident_type', 'juristic_priority', 'parking_rent_baht', 'parking_rent_start', 'resident_name', 'line_id', 'phone_2', 'address_no', 'notes', 'lease_end', 'previous_serial', 'issued_by', 'updated_by', 'updated_at'];
+const GUARD_HIDDEN = ['common_fee_status', 'resident_type', 'juristic_priority', 'parking_rent_baht', 'parking_rent_start', 'resident_name', 'phone', 'phone_2', 'phone_of', 'line_id', 'notes', 'lease_end', 'previous_serial', 'issued_by', 'updated_by', 'updated_at'];
 function readTab(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
@@ -341,12 +341,16 @@ function getData(s) {
   // Join each tag to its unit. A unit in arrears suspends every tag it holds. Guards get only the flag.
   const units = unitMap();
   tags.forEach(t => joinUnit(t, units[t.room_no]));
+  // Every unit, so a search by unit or house number shows a status even when the unit holds no tag.
+  // Guards get only the unit, the house number and whether parking is suspended (never why, never names or phones).
+  const unitList = Object.keys(units).map(k => { const u = units[k]; const o = { room_no: u.room_no, address_no: u.address_no, parking_suspended: u.common_fee_status === ARREARS ? 'ใช่' : '' };
+    if (s.role !== 'guard') { o.common_fee_status = u.common_fee_status; o.resident_type = u.resident_type; } return o; });
   if (s.role === 'guard') {
     tags = tags.map(t => { GUARD_HIDDEN.forEach(k => delete t[k]); return t; });
     vios = vios.map(v => ({ serial: v.serial }));
   }
   logAccess(s, 'load_register', '', tags.length + ' tags');
-  return { ok: true, tags, vios };
+  return { ok: true, tags, vios, units: unitList };
 }
 
 function locked() { return !!CacheService.getScriptCache().get('lock'); }
