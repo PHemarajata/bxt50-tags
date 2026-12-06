@@ -9,6 +9,8 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | Path | What it is |
 | --- | --- |
 | `index.html` | The page GitHub Pages serves. Loads everything below. |
+| `manifest.webmanifest` | Name, colors and icons used when someone adds the app to a phone home screen. |
+| `sw.js` | Service worker. Keeps only the app's own files on the phone, never register data. Offline, it shows `offline.html`. |
 | `config.js` | Settings: Apps Script URL, write key, tag year, demo mode, invite address. |
 | `app/logic.js` | All app behaviour (sign-in, PIN lockout, scanning, Apps Script calls, saving). Copied unchanged from the Claude Design file of 15 Oct 2026. |
 | `app/view.js` | The screens, written as HTML-like templates. Edit here to change wording or layout. |
@@ -17,6 +19,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `app/main.js`, `app/runtime.js` | Start-up code. Rarely needs changes. |
 | `app/app.css` | A few app-wide styles. |
 | `ds/` | Design system tokens and the JetBrains Mono font, copied unchanged. |
+| `assets/icons/` | Home screen icons: จู๋จี๋ holding a sign with a QR code and a car, on navy. |
 | `assets/` | Brixton logo and the pet artwork (resized WebP copies of the design system cuts). |
 | `vendor/` | React 18.3.1, htm, qrcode-generator and jsQR, pinned and stored here so the app never depends on an outside server staying up. |
 | `demo/tags-demo.csv` | Seven sample serials with no personal data, used only in demo mode. |
@@ -36,6 +39,14 @@ Common changes:
 - **New tag year:** change `tagYear` in `config.js` (co-owner tags expire on 31 December of that BE year).
 - **Wording on a screen:** find the Thai text in `app/view.js` and edit it there.
 - **Behaviour (statuses, required fields, violation types, roles):** these live in `app/logic.js`, near the top (`LISTS`, `TAG_FIELDS`, `VIO_FIELDS`) and in `status()`.
+
+## Adding the app to a phone home screen
+
+On Android (Chrome), open the site, tap the ⋮ menu, then "Add to Home screen" or "Install app". On iPhone (Safari), tap Share, then "Add to Home Screen". The app then opens full screen from its own icon.
+
+On iPhone the home screen app keeps its own sign-in, separate from Safari, so staff sign in with their PIN once more after adding it. Invite links still open in Safari, which is fine because the PIN works in both.
+
+The app needs the internet to check tags. With no signal it shows a "no internet" page with a retry button rather than opening, so nobody checks a real tag against the sample data. If you change the list of files in `sw.js`, raise `VERSION` at the top of that file.
 
 ## The committee pets
 
