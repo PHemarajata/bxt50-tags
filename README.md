@@ -56,7 +56,7 @@ The import from the office workbook (v7 layout) is described at the top of the i
 
 ## The committee pets
 
-Each screen shows one pet, and no pet appears twice on the same day. The line-up changes every day. The choice follows the design system's rotation rules (`pickCast`): the sign-in screen gets a pet that waves hello, the scanner gets one peeking over the camera card, a valid tag and a problem tag each get their own pet, and history, user management and the edit form get one each.
+Each screen shows one pet, and the seven screens always show all seven pets. The line-up moves on by one each time a person opens a new screen or a new tag, so every pet takes a turn on every screen. The phone remembers where it stopped. Each pet has a pose picked for each screen in `POSES` in `app/cast.js`: a wave or front view on sign-in, a head or a peek under the scanner, a warm pose for a valid tag, a surprised face, raised paw or blank sign for a tag with a problem, a notice for history, a standing pose for the user list, and a cleaning or repair pose for the edit form.
 
 | Pet | Owner |
 | --- | --- |
@@ -65,7 +65,7 @@ Each screen shows one pet, and no pet appears twice on the same day. The line-up
 | Raptor | khun Eye |
 | จู๋จี๋, เหมียว | P |
 
-To add a pose, copy the cut from the design system (`assets/artwork/cast/<pet>/<pose>.png`), save it as WebP in `assets/cast/<pet>/`, and add the pose name to `SHIPPED` in `app/cast.js`. Mali and Khanom were retired on 9 October 2026 and are not used.
+To add or swap a pose, copy the cut from the design system (`assets/artwork/cast/<pet>/<pose>.png`), run `python3 tools/clean-cast.py <cut>.png assets/cast/<pet>/<pose>.webp 220` (removes loose specks, rounds the keyline, saves WebP), and set it in `POSES`. Cuts left out after the 6 December 2026 review are listed at the top of `app/cast.js`. Mali and Khanom were retired on 9 October 2026 and are not used.
 
 ## Demo and training
 
