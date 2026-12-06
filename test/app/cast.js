@@ -31,7 +31,7 @@ export const PURPOSE = {
 const SHIPPED = {
   'khaitoon':        ['hello', 'hero', 'notice'],
   'jeed':            ['hello', 'hero', 'notice'],
-  'makuea-mangkood': ['hello', 'hero', 'front', 'peek', 'sign'],
+  'makuea-mangkood': ['hero', 'front', 'peek', 'sign'],   // hello retired 6 Dec 2026: the cut lost the orange cat's face
   'jujee':           ['hello', 'hero', 'front', 'peek', 'sign'],
   'raptor':          ['hero', 'front', 'repair'],
   'toom':            ['hero'],
@@ -79,15 +79,29 @@ export const SCREENS = [
   ['edit', 'maintenance'],
 ];
 
-/** One pet per screen for the given day. The line-up changes every day (Bangkok date). */
-export function castForDay(date = new Date()) {
-  const bkk = new Date(date.getTime() + 7 * 3600000);
-  const seq = Math.floor(bkk.getTime() / 86400000);
-  const used = [], out = {};
-  for (const [screen, purpose] of SCREENS) {
-    const p = pickCast(purpose, seq, used);
-    used.push(p.key);
-    out[screen] = { ...p, src: `assets/cast/${p.key}/${p.pose}.webp` };
-  }
+/** One pet per screen for line-up number `seq`. Screen i gets pet (seq + i) mod 7, so all seven
+ *  pets are on screen at once across the app, and each new line-up moves every pet one screen on.
+ *  Each pet uses its best pose for that screen's purpose, else a plain neutral pose. */
+export function castFor(seq = 0) {
+  const out = {};
+  SCREENS.forEach(([screen, purpose], i) => {
+    const c = CAST[(seq + i) % CAST.length];
+    const pose = (PURPOSE[purpose] || []).find(p => hasPose(c.key, p))
+      || PURPOSE.neutral.find(p => hasPose(c.key, p)) || SHIPPED[c.key][0];
+    out[screen] = { key: c.key, pose, th: c.th, name: `${c.key}-${pose}`, src: `assets/cast/${c.key}/${pose}.webp` };
+  });
   return out;
+}
+
+// The line-up moves on each time a person opens a new screen or a new tag record,
+// and the count is kept on the phone so the next visit carries on where this one stopped.
+const SEQ_KEY = 'bxt-cast-seq';
+let seq = Number((() => { try { return localStorage.getItem(SEQ_KEY); } catch { return 0; } })()) || 0;
+let lastPage = null;
+export function castForPage(page) {
+  if (page !== lastPage) {
+    if (lastPage !== null) { seq = (seq + 1) % 7000; try { localStorage.setItem(SEQ_KEY, String(seq)); } catch {} }
+    lastPage = page;
+  }
+  return castFor(seq);
 }
