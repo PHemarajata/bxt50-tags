@@ -65,7 +65,7 @@ export function withOffense(Base) {
 
     async openChecks() {
       this.stopCam && this.stopCam();
-      this.setState({ screen: 'checks', checks: null, checkFilter: 'all', checkPhotos: {} });
+      this.setState({ screen: 'checks', checks: null, checkFilter: 'all', checkPhotos: {}, rm: null, rmDone: '' });
       try { const j = await this.post({ action: 'plateChecks' }); this.setState({ checks: j && j.ok ? j.checks : [], checksErr: j && j.ok ? '' : 'โหลดไม่สำเร็จ' }); }
       catch (e) { this.setState({ checks: [], checksErr: 'โหลดไม่สำเร็จ' }); }
     }
@@ -138,7 +138,7 @@ export function withOffense(Base) {
         list: shown.map(c => {
           const isBad = c.result === 'ไม่ตรง', ps = (S.checkPhotos || {});
           return {
-            serial: c.serial, datetime: c.datetime, color: isBad ? '#B3261E' : '#1B7F3B', result: isBad ? '✗ ทะเบียนไม่ตรง' : '✓ ทะเบียนตรง',
+            checkId: c.check_id, violationId: c.violation_id || '', serial: c.serial, datetime: c.datetime, color: isBad ? '#B3261E' : '#1B7F3B', result: isBad ? '✗ ทะเบียนไม่ตรง' : '✓ ทะเบียนตรง',
             unit: ['ห้อง ' + (c.room_no || '—'), c.address_no && 'บ้านเลขที่ ' + c.address_no].filter(Boolean).join(' · '),
             registered: c.registered_plate || 'ไม่มีในระบบ', seen: isBad ? (c.seen_plate || 'ดูในรูป') : false,
             by: 'ตรวจโดย ' + (c.checked_by || '—') + (c.violation_id ? ' · ' + c.violation_id : ''),

@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '16 (11 ธ.ค. 69)';
+  const BUILD = '17 (11 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -29,25 +29,57 @@
   const load = (name, def) => { try { return JSON.parse(localStorage.getItem(name)) || def; } catch (e) { return def; } };
   const save = (name, v) => { try { localStorage.setItem(name, JSON.stringify(v)); return true; } catch (e) { return false; } };
 
+  // Photos live in IndexedDB, not localStorage. Phone browsers give localStorage only about 5 MB, which a handful of
+  // photos fill, and build 16 and earlier then dropped every photo without a word.
+  const idb = (() => {
+    let dbp = null;
+    const open = () => dbp = dbp || new Promise((res, rej) => { const r = indexedDB.open(PREFIX + 'photos', 1); r.onupgradeneeded = () => r.result.createObjectStore('files'); r.onsuccess = () => res(r.result); r.onerror = () => { dbp = null; rej(r.error); }; });
+    const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction('files', mode), st = t.objectStore('files'); const out = fn(st); t.oncomplete = () => res(out && out.result); t.onerror = t.onabort = () => rej(t.error); }));
+    return {
+      all: () => open().then(db => new Promise((res, rej) => { const out = {}, r = db.transaction('files').objectStore('files').openCursor(); r.onsuccess = () => { const c = r.result; if (c) { out[c.key] = c.value; c.continue(); } else res(out); }; r.onerror = () => rej(r.error); })),
+      put: entries => tx('readwrite', st => { entries.forEach(([k, v]) => st.put(v, k)); }),
+      del: keys => tx('readwrite', st => { keys.forEach(k => st.delete(k)); }),
+      clear: () => tx('readwrite', st => { st.clear(); }),
+    };
+  })();
+  let stored = new Set(), photoWarn = false;
+
   let env = null, starting = null;
   async function start() {
     const key = localStorage.getItem('key');
     if (!key) throw new Error('nokey');
     const [seedBlob, src] = await Promise.all([fetch(here + 'seed.enc', { cache: 'no-cache' }).then(r => r.json()), fetch(here + 'apps-script.gs', { cache: 'no-cache' }).then(r => r.text())]);
-    let state = load('state', null), files = load('files', null);
+    let state = load('state', null), files = null;
     if (!state || state.seed !== seedBlob.id) {
       const seed = await decrypt(seedBlob, key);
-      state = { seed: seedBlob.id, sheets: seed.state.sheets }; files = seed.files;
-      localStorage.removeItem('cache');
+      state = { seed: seedBlob.id, sheets: seed.state.sheets }; files = seed.files || {};
+      localStorage.removeItem('cache'); localStorage.removeItem('files');
+      try { await idb.clear(); } catch (e) {}
+    } else {
+      try { files = await idb.all(); } catch (e) { files = {}; photoWarn = true; }
+      stored = new Set(Object.keys(files));
+      // Move photos an older build kept in localStorage.
+      const old = load('files', null);
+      if (old) { Object.keys(old).forEach(id => { if (!files[id]) files[id] = old[id]; }); }
     }
-    env = GasShim.loadScript(src, { state, files: files || {}, cache: load('cache', {}), props: { WRITE_KEY: 'bxt50-test-only', PHOTO_FOLDER_ID: 'test' } });
-    env.seedId = seedBlob.id; persist();
+    env = GasShim.loadScript(src, { state, files, cache: load('cache', {}), props: { WRITE_KEY: 'bxt50-test-only', PHOTO_FOLDER_ID: 'test' } });
+    env.seedId = seedBlob.id; await persist();
+    if (!photoWarn) localStorage.removeItem('files');
   }
-  function persist() {
+  async function persist() {
     const access = env.ss.getSheetByName('Access');
     if (access && access.data.length > 402) access.data.splice(2, access.data.length - 402);
     save('state', { seed: env.seedId, sheets: env.ss.toJSON().sheets }); save('cache', env.cache);
-    if (!save('files', env.files)) save('files', {});
+    const ids = Object.keys(env.files), add = ids.filter(id => !stored.has(id)), gone = [...stored].filter(id => !env.files[id]);
+    try {
+      if (add.length) await idb.put(add.map(id => [id, env.files[id]]));
+      if (gone.length) await idb.del(gone);
+      stored = new Set(ids);
+    } catch (e) { photoWarn = true; warnPhotos(); }
+  }
+  function warnPhotos() {
+    const b = document.getElementById('bxt-test-banner'); if (!b || b.dataset.warned) return; b.dataset.warned = '1';
+    b.insertAdjacentHTML('afterend', '<div style="background:#B3261E;color:#fff;font:600 13px system-ui;padding:6px 10px">เก็บรูปในเครื่องนี้ไม่ได้ รูปที่ถ่ายอาจหายเมื่อเปิดแอปใหม่</div>');
   }
   const json = obj => new Response(JSON.stringify(obj), { headers: { 'Content-Type': 'application/json' } });
 
@@ -59,21 +91,21 @@
     await new Promise(r => setTimeout(r, 150)); // a little delay, like a real network call
     if (!opts || (opts.method || 'GET') === 'GET') return json(JSON.parse(env.api.doGet().getContent()));
     const res = JSON.parse(env.api.doPost({ postData: { contents: opts.body } }).getContent());
-    persist();
+    await persist();
     return json(res);
   };
 
   // ── On-screen test banner, reset button and key box ──
   function el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   function banner() {
-    const b = el('<div style="position:relative;z-index:9999;background:#7A1FA2;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between">' +
+    const b = el('<div id="bxt-test-banner" style="position:relative;z-index:9999;background:#7A1FA2;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between">' +
       '<span>ระบบทดสอบ · ข้อมูลไม่ใช่ของจริง และไม่เชื่อมกับ Google Sheet จริง · <b>รุ่น ' + BUILD + '</b></span>' +
       '<button type="button" style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">เริ่มข้อมูลใหม่</button></div>');
     b.querySelector('button').onclick = () => {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.querySelector('button').textContent = 'แตะอีกครั้งเพื่อล้างข้อมูลทดสอบ'; setTimeout(() => { b.dataset.armed = ''; b.querySelector('button').textContent = 'เริ่มข้อมูลใหม่'; }, 4000); return; }
       ['state', 'cache', 'files', 'bxt-tag-session', 'bxt-desk-session'].forEach(x => localStorage.removeItem(x));
       Object.keys(sessionStorage).forEach(x => { if (x.indexOf(PREFIX) === 0) sessionStorage.removeItem(x); });
-      location.reload();
+      idb.clear().catch(() => {}).then(() => location.reload());
     };
     document.body.prepend(b);
   }
