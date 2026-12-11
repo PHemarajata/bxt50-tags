@@ -19,6 +19,8 @@ async function shrink(file) {
   return c.toDataURL('image/jpeg', 0.72);
 }
 
+import { buildScanWorkbook } from './export.js';
+
 const NAVY = '#0C2340', ORANGE = '#E8762B', GREEN = '#1B7F3B', RED = '#B3261E', GREY = '#5B6B85';
 // A valid ป้าย with a plate mismatch or an offense is not a clean pass, so it gets its own amber label.
 const resultOf = (result, issue) => result === 'ผ่าน' && issue ? ['ป้ายใช้ได้ · มีเรื่องแจ้ง', '#9A5B00', '#FFF3DC'] : (RESULT[result] || [result, GREY, '#EEF1F6']);
@@ -100,6 +102,33 @@ export function withScans(Base) {
       catch (e) { if (!auto && e && e.name !== 'AbortError') this.saveReport(); }
     }
 
+    // Excel line list. Building takes a moment, so sharing is a second tap (phones only open the share sheet from a tap).
+    async buildExport() {
+      const today = (this.state.exportRange || 'today') === 'today';
+      this.setState({ exp: { busy: true, msg: 'กำลังรวบรวมข้อมูลและรูป…' } });
+      try {
+        const j = await this.post({ action: 'scanExport', today });
+        if (!j || !j.ok) throw new Error('load');
+        if (!j.rows.length) { this.setState({ exp: { msg: today ? 'วันนี้ยังไม่มีการสแกน' : 'ยังไม่มีการสแกน' } }); return; }
+        this.setState({ exp: { busy: true, msg: 'กำลังสร้างไฟล์ Excel ' + j.rows.length + ' รายการ…' } });
+        const d = new Date(), pad = n => ('0' + n).slice(-2), stamp = (d.getFullYear() + 543) + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+        const name = 'scans-' + (today ? stamp : 'all-' + stamp) + '.xlsx';
+        const blob = await buildScanWorkbook(j.rows, name);
+        const file = new File([blob], name, { type: blob.type });
+        const canShare = !!(navigator.canShare && navigator.share && navigator.canShare({ files: [file] }));
+        this.setState({ exp: { file, name, canShare, msg: 'ไฟล์พร้อมแล้ว: ' + name + ' · ' + j.rows.length + ' รายการ · ' + Math.max(1, Math.round(blob.size / 1024)) + ' KB' } });
+      } catch (e) { this.setState({ exp: { msg: 'สร้างไฟล์ไม่สำเร็จ ' + (e.message === 'lib' ? '(โหลดตัวสร้าง Excel ไม่ได้ ตรวจอินเทอร์เน็ต)' : ''), err: true } }); }
+    }
+    async shareExport() {
+      const x = this.state.exp || {}; if (!x.file) return;
+      try { await navigator.share({ files: [x.file], title: x.name }); } catch (e) { if (e && e.name !== 'AbortError') this.saveExport(); }
+    }
+    saveExport() {
+      const x = this.state.exp || {}; if (!x.file) return;
+      const url = URL.createObjectURL(x.file); const a = document.createElement('a'); a.href = url; a.download = x.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
     // Replaces every photo of one violation with the ones picked (camera roll or camera), then redraws the report.
     async replacePhotos(id, e) {
       const files = Array.from(e.target.files || []).slice(0, 6); e.target.value = '';
@@ -135,6 +164,12 @@ export function withScans(Base) {
             by: (x.source || '') + ' · ' + (x.scanned_by || ''), tags: issues.join(' · '), hasTags: issues.length > 0, plateOk: x.plate_result === 'ตรง' ? '✓ ทะเบียนตรง' : false, open: () => this.openReport(x.scan_id) };
         }),
       } : false;
+      const ex = S.exp || {}, range = S.exportRange || 'today';
+      const exportView = isScans ? {
+        ranges: [['today', 'เฉพาะวันนี้'], ['all', 'ทั้งหมด']].map(([id, label]) => ({ label, pick: () => this.setState({ exportRange: id, exp: null }), bg: range === id ? NAVY : '#fff', fg: range === id ? '#fff' : NAVY })),
+        build: () => this.buildExport(), busy: !!ex.busy, notBusy: !ex.busy, msg: ex.msg || false, msgColor: ex.err ? RED : ex.file ? GREEN : GREY,
+        ready: !!ex.file, canShare: !!ex.canShare, share: () => this.shareExport(), save: () => this.saveExport(),
+      } : false;
       const reportView = isReport ? {
         loading: !S.reportImg && !S.reportErr, error: S.reportErr || false, img: S.reportImg || false,
         saved: S.reportSaved || false, canShare: !!S.reportCanShare,
@@ -144,7 +179,7 @@ export function withScans(Base) {
           return { id: x.violation_id, type: x.type, count: x.photo_count, pick: e => this.replacePhotos(x.violation_id, e), msg: m ? m[0] : false, msgColor: m ? m[1] : '' }; }) : [],
         share: () => this.shareReport(false), back: () => this.openScans(),
       } : false;
-      return { ...v, isScans, isReport, scansView, reportView, openScans: () => this.openScans() };
+      return { ...v, isScans, isReport, scansView, reportView, exportView, openScans: () => this.openScans() };
     }
   };
 }
