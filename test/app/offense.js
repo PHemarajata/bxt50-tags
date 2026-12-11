@@ -119,8 +119,8 @@ export function withOffense(Base) {
       const n = (S.vioPhotos || []).length;
       const quickForm = q ? {
         label: q.label,
-        photoNote: n >= 2 ? 'มีรูปครบแล้ว ' + n + ' รูป' : q.first + ' · ' + q.next,
-        photoColor: n >= 2 ? '#1B7F3B' : '#B3261E',
+        photoNote: n >= 2 ? 'มีรูปแล้ว ' + n + ' รูป' : n === 1 ? q.first + ' บันทึกได้เลย · แนะนำ: ' + q.next.replace('ถ่ายเพิ่มอีกอย่างน้อย 1 รูป ', 'ถ่ายอีก 1 รูป ') : 'ต้องมีรูปอย่างน้อย 1 รูป',
+        photoColor: n >= 2 ? '#1B7F3B' : n === 1 ? '#9A5B00' : '#B3261E',
         plate: !!q.plate,
         registered: q.registered || 'ไม่มีทะเบียนในระบบ',
         seenPlate: S.seenPlate || '',

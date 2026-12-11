@@ -8,6 +8,17 @@
 // on screen, so it can be pressed and held to keep it in Photos, or shared.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Same resizing as the other photos: longest side 1280 px, JPEG quality 0.72.
+async function shrink(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) { bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }); }
+  const s = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.72);
+}
+
 const NAVY = '#0C2340', ORANGE = '#E8762B', GREEN = '#1B7F3B', RED = '#B3261E', GREY = '#5B6B85';
 // A valid ป้าย with a plate mismatch or an offense is not a clean pass, so it gets its own amber label.
 const resultOf = (result, issue) => result === 'ผ่าน' && issue ? ['ป้ายใช้ได้ · มีเรื่องแจ้ง', '#9A5B00', '#FFF3DC'] : (RESULT[result] || [result, GREY, '#EEF1F6']);
@@ -57,8 +68,8 @@ export function withScans(Base) {
       catch (e) { this.setState({ scans: [], scansErr: 'โหลดไม่สำเร็จ' }); }
     }
 
-    async openReport(scanId) {
-      this.setState({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: '' });
+    async openReport(scanId, keepMsg) {
+      this.setState(st => ({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: '', vioMsg: keepMsg ? st.vioMsg : {} }));
       try {
         const j = await this.post({ action: 'scanReport', scan_id: scanId });
         if (!j || !j.ok) throw new Error('load');
@@ -89,6 +100,22 @@ export function withScans(Base) {
       catch (e) { if (!auto && e && e.name !== 'AbortError') this.saveReport(); }
     }
 
+    // Replaces every photo of one violation with the ones picked (camera roll or camera), then redraws the report.
+    async replacePhotos(id, e) {
+      const files = Array.from(e.target.files || []).slice(0, 6); e.target.value = '';
+      if (!files.length) return;
+      const set = msg => this.setState(st => ({ vioMsg: { ...(st.vioMsg || {}), [id]: msg } }));
+      set(['กำลังอัปโหลด ' + files.length + ' รูป…', '#5B6B85']);
+      try {
+        const photos = []; for (const f of files) photos.push((await shrink(f)).split(',')[1]);
+        const j = await this.post({ action: 'replaceVioPhotos', violation_id: id, photos_b64: photos });
+        if (!j || !j.ok) throw new Error((j && j.error) || 'save');
+        const scanId = this.state.report && this.state.report.scan.scan_id;
+        await this.openReport(scanId, true);
+        set(['เปลี่ยนรูปแล้ว ' + j.count + ' รูป และสร้างรายงานใหม่แล้ว', '#1B7F3B']);
+      } catch (err) { set(['เปลี่ยนรูปไม่สำเร็จ ' + (err.message || ''), '#B3261E']); }
+    }
+
     renderVals() {
       const v = super.renderVals();
       const S = this.state;
@@ -113,6 +140,8 @@ export function withScans(Base) {
         saved: S.reportSaved || false, canShare: !!S.reportCanShare,
         hint: S.reportCanShare ? 'แตะ "บันทึกลงรูปภาพ" แล้วเลือก "บันทึกรูปภาพ" (Save Image) หรือกดค้างที่รูปแล้วเลือก "บันทึกไปยังรูปภาพ"' : 'กดค้างที่รูปแล้วเลือก "บันทึกไปยังรูปภาพ" หรือแตะ "บันทึกเป็นไฟล์"',
         save: () => this.saveReport(),
+        vios: S.report && (S.role === 'guard' || S.role === 'office') ? (S.report.violations || []).map(x => { const m = (S.vioMsg || {})[x.violation_id];
+          return { id: x.violation_id, type: x.type, count: x.photo_count, pick: e => this.replacePhotos(x.violation_id, e), msg: m ? m[0] : false, msgColor: m ? m[1] : '' }; }) : [],
         share: () => this.shareReport(false), back: () => this.openScans(),
       } : false;
       return { ...v, isScans, isReport, scansView, reportView, openScans: () => this.openScans() };

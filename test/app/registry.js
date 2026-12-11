@@ -12,7 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { LISTS } from './logic.js';
 
-const MIN_PHOTOS = 2, MAX_PHOTOS = 6;
+const MIN_PHOTOS = 1, MAX_PHOTOS = 6, GOOD_PHOTOS = 2; // P, 11 Dec 2026: 1 photo required, 2 preferred
 const WAIT_FG = '#8A6A00', WAIT_BG = '#FFF1B8'; // รอรับ is yellow (committee, 6 Dec 2026)
 const yes = v => /^(ใช่|yes|y|true|1)$/i.test((v || '').trim());
 const OFF = ['', 'ยังไม่ออก', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'];
@@ -58,7 +58,7 @@ export function withRegistry(Base) {
     async post(body) {
       if (body && body.action === 'addViolation') {
         const photos = (this.state.vioPhotos || []).map(p => p.split(',')[1]);
-        if (photos.length < MIN_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_PHOTOS + ' รูปต่อเหตุการณ์' };
+        if (photos.length < MIN_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_PHOTOS + ' รูป' };
         body = { ...body, photos_b64: photos };
       }
       const j = await super.post(body);
@@ -140,8 +140,8 @@ export function withRegistry(Base) {
         deskNote: role === 'office' ? 'ออกป้ายหรือแก้ไขข้อมูลป้าย ทำได้ที่หน้าสำนักงานบนคอมพิวเตอร์ (office/)' : false,
         deskUrl: 'office/',
         isVioNew, vioPhotos: photos.map((src, i) => ({ src, remove: () => this.setState({ vioPhotos: (this.state.vioPhotos || []).filter((_, j) => j !== i) }) })),
-        vioPhotoNote: 'ถ่ายรูปเหตุการณ์อย่างน้อย ' + MIN_PHOTOS + ' รูป ให้เห็นรถ ทะเบียน และจุดที่ทำผิด · มีแล้ว ' + photos.length + ' รูป',
-        vioPhotoColor: needMore ? '#B3261E' : '#1B7F3B',
+        vioPhotoNote: (photos.length < MIN_PHOTOS ? 'ต้องมีรูปอย่างน้อย 1 รูป' : photos.length < GOOD_PHOTOS ? 'มีรูปแล้ว 1 รูป บันทึกได้เลย (แนะนำ 2 รูป ให้เห็นรถ ทะเบียน และจุดที่ทำผิด)' : 'มีรูปแล้ว ' + photos.length + ' รูป'),
+        vioPhotoColor: needMore ? '#B3261E' : photos.length < GOOD_PHOTOS ? '#9A5B00' : '#1B7F3B',
         canAddVioPhoto: photos.length < MAX_PHOTOS,
         onVioPhoto: async e => {
           const files = Array.from((e.target.files) || []); e.target.value = '';

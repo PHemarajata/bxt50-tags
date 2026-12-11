@@ -31,7 +31,8 @@ Test PINs: 1111 guard, 2222 juristic office, 3333 committee.
 After a scan, guards and the office get a card with the plate on file for that ป้าย. "ตรงกัน" saves nothing.
 "ไม่ตรง ถ่ายรูป" opens the camera, then the violation form with the type set to ทะเบียนรถไม่ตรงกับที่ลงทะเบียน, the photo
 attached and a box for the plate seen. The note saved reads "ทะเบียนที่ลงไว้ ... · ทะเบียนที่พบ ...". Three more
-one-tap offenses sit under it. Every report still needs 2 photos. Add more types in `OFFENSES` in `app/offense.js`.
+one-tap offenses sit under it. Every report needs at least 1 photo, and the form suggests a second (P, 11 Dec 2026). Photos can come from the camera or the
+camera roll, and a saved report's photos can be replaced from its scan report screen. Add more types in `OFFENSES` in `app/offense.js`.
 The committee sees none of this.
 
 Every plate check is saved in a PlateChecks tab, matches included. A mismatch row also points to its violation and photos.
@@ -45,6 +46,10 @@ that moment. Plate checks and violations made from that screen carry its scan_id
 Tapping one draws a one-page report image (`app/scans.js`). Phones that can share files open the share sheet at once
 ("Save Image" puts it in Photos), others download it as a file. The screen shows the real PNG, so pressing and holding it
 also offers "Save to Photos", with buttons for both ways.
+
+## Version
+
+The purple bar shows `BUILD` from `mock/backend.js`. Raise it with every change so an old cached build is easy to spot.
 
 ## Flashlight
 
