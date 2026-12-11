@@ -4,13 +4,17 @@ import { view } from './view.js';
 import { withRegistry } from './registry.js';
 import { withNav } from './nav.js';
 import { withOffense } from './offense.js';
+import { withScans } from './scans.js';
+import { withLight } from './light.js';
 import CONFIG from '../config.js';
 
 // withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
 // withNav adds the rescan button, keeps the browser back button inside the app, and switches the camera off
 // when the page is hidden (app/nav.js).
 // withOffense adds the plate check and one-tap offense reports on the record screen (app/offense.js).
-class App extends withNav(withOffense(withRegistry(AppLogic))) {
+// withScans saves every scan and makes a report image for each one (app/scans.js).
+// withLight adds the flashlight mode on the scan screen (app/light.js).
+class App extends withNav(withLight(withScans(withOffense(withRegistry(AppLogic))))) {
   componentDidUpdate(prevProps, prevState) {
     super.componentDidUpdate(prevProps, prevState);
     // Start each new screen at the top (a tag result opened from low on the page used to open scrolled down).

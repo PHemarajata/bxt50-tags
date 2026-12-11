@@ -58,10 +58,25 @@ const S_BACK = "align-self:flex-start;background:transparent;border:0;padding:4p
 const S_ERR = "color:#B3261E;font-size:13px;font-weight:700";
 
 export function view(v) {
-  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks'].find(k => v[k]) + ':' + (v.rec?.serial || '');
+  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
   return html`
 <div style="max-width:430px;margin:0 auto;min-height:100vh;background:#EEF1F6;display:flex;flex-direction:column;position:relative;box-shadow:0 0 0 1px rgba(12,35,64,.12)">
+${when(v.lightBar, () => html`
+  <div style="position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:9000;display:flex;align-items:center;gap:10px;background:#E8762B;color:#fff;border-radius:99px;padding:8px 8px 8px 16px;font-weight:800;font-size:14px;box-shadow:0 6px 20px rgba(12,35,64,.3);white-space:nowrap">
+    ${I('zap', 18, { color: '#fff', stroke: 2 })}${v.lightBar.text}
+    <button onClick=${v.lightBar.off} style="background:#fff;color:#0C2340;border:0;border-radius:99px;padding:6px 14px;font-weight:800;font-size:14px;cursor:pointer;min-height:36px">ปิดไฟ</button>
+  </div>`)}
+${when(v.lightScreen, () => html`
+  <div style="position:fixed;inset:0;z-index:9500;background:#fff;display:flex;flex-direction:column;justify-content:flex-end;padding:20px 20px calc(20px + env(safe-area-inset-bottom));gap:10px">
+    <div style="font-size:13px;color:#5B6B85;text-align:center">${v.lightScreen.note}</div>
+    <div style="display:flex;gap:8px">
+      <input value=${v.lightScreen.manual} onChange=${v.lightScreen.setManual} onKeyDown=${v.lightScreen.keyDown} placeholder="พิมพ์เลขป้าย เช่น CO001" style="flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-size:18px;padding:10px 12px;border:2px solid #0C2340;border-radius:4px;background:#fff;color:#0C2340;min-height:52px;text-transform:uppercase" />
+      <button onClick=${v.lightScreen.lookup} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:0 18px;font-weight:800;cursor:pointer;min-height:52px">ค้นหา</button>
+    </div>
+    ${when(v.lookupError, () => html`<div style="color:#B3261E;font-size:14px;font-weight:700">${v.lookupError}</div>`)}
+    <button onClick=${v.lightScreen.off} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">ปิดไฟหน้าจอ</button>
+  </div>`)}
 
 <div style="background:#0C2340;color:#fff;padding:14px 18px 12px;display:flex;align-items:center;gap:12px">
   <img src="assets/brixton-logo.png" alt="Brixton" style="height:34px;width:auto;flex-shrink:0;filter:brightness(0) invert(1)" />
@@ -160,6 +175,10 @@ ${when(v.isScan, () => html`
         </button>`)}
     </div>
   </div>
+  ${when(v.lightBtn, () => html`
+    <button onClick=${v.lightBtn} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#FFF3DC;color:#0C2340;border:1px solid #E8762B;border-radius:4px;padding:11px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">
+      ${I('zap', 18, { stroke: 2 })}เปิดไฟฉาย (ปิดกล้องสแกน แล้วพิมพ์เลขป้าย)
+    </button>`)}
   ${when(cast.scan.pose !== 'peek', () => html`<div style="display:flex;justify-content:flex-end;margin-top:-6px"><${Pet} p=${cast.scan} height=${64} /></div>`)}
   <div style="display:flex;gap:8px">
     <input value=${v.manual} onChange=${v.setManual} onKeyDown=${v.manualKey} placeholder="หรือพิมพ์เลขป้าย เช่น CO001" style="flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-size:16px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:48px;text-transform:uppercase" />
@@ -183,6 +202,10 @@ ${when(v.isScan, () => html`
       <span style="flex:1">${v.welcome}</span>
       <button onClick=${v.closeWelcome} style="background:transparent;border:0;color:#145A2B;font-size:18px;cursor:pointer;min-width:32px;min-height:32px">×</button>
     </div>`)}
+  ${when(v.isScan, () => html`
+    <button onClick=${v.openScans} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #0C2340;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
+      ${I('qr-code', 18, { stroke: 2 })}รายการสแกนทั้งหมด
+    </button>`)}
   ${when(v.isScan, () => html`
     <button onClick=${v.openChecks} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #1B7F3B;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
       ${I('id-card', 18, { stroke: 2 })}รายการตรวจทะเบียนรถทั้งหมด
@@ -335,6 +358,52 @@ ${when(v.isRecord, () => html`
     <button onClick=${v.rescan} style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));margin-top:4px;display:flex;align-items:center;justify-content:center;gap:10px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:16px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-shadow:0 6px 20px rgba(12,35,64,.25)">
       ${I('qr-code', 22, { color: '#fff', stroke: 2 })}สแกนป้ายถัดไป
     </button>`)}
+</div>`)}
+
+${when(v.isScans, () => html`
+<div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
+  <button onClick=${v.back} style=${S_BACK}>← กลับ</button>
+  <div style="display:flex;align-items:flex-end;gap:12px">
+    <div style="flex:1;min-width:0">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.14em;color:#E8762B">SCANS</div>
+      <div style="font-size:22px;font-weight:800;color:#0C2340">รายการ<span style="color:#E8762B">สแกนทั้งหมด</span></div>
+      <div style="font-size:13px;color:#5B6B85">${v.scansView.summary}</div>
+    </div>
+    <${Pet} p=${cast.history} height=${76} />
+  </div>
+  <div style="font-size:13px;color:#13233B">แตะรายการเพื่อดูรายงาน ระบบจะบันทึกรูปรายงานลงเครื่องให้ทันที</div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+    ${each(v.scansView.filters, f => html`
+      <button onClick=${f.pick} style="background:${f.bg};color:${f.fg};border:1px solid #0C2340;border-radius:99px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${f.label}</button>`)}
+  </div>
+  ${when(v.scansView.loading, () => html`<div style="font-size:14px;color:#5B6B85">กำลังโหลด…</div>`)}
+  ${when(v.scansView.error, () => html`<div style=${S_ERR}>${v.scansView.error}</div>`)}
+  ${each(v.scansView.list, x => html`
+    <button onClick=${x.open} style="border:1px solid rgba(12,35,64,.12);border-left:5px solid ${x.color};background:#fff;border-radius:4px;padding:11px 12px;display:flex;flex-direction:column;gap:4px;text-align:left;cursor:pointer;box-shadow:0 4px 16px rgba(12,35,64,.06)">
+      <div style="display:flex;justify-content:space-between;gap:8px;width:100%"><span style="font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;color:#0C2340">${x.serial}</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5B6B85">${x.datetime}</span></div>
+      <div style="font-weight:800;color:${x.color};font-size:15px">${x.result}</div>
+      <div style="font-size:13px;color:#13233B">${x.unit}</div>
+      ${when(x.hasTags, () => html`<div style="font-size:13px;font-weight:700;color:#B3261E">${x.tags}</div>`)}
+      ${when(x.plateOk, () => html`<div style="font-size:13px;font-weight:700;color:#1B7F3B">${x.plateOk}</div>`)}
+      <div style="font-size:12px;color:#5B6B85">${x.by}</div>
+    </button>`)}
+  ${when(v.scansView.empty, () => html`<div style="font-size:14px;color:#5B6B85">— ยังไม่มีรายการ</div>`)}
+</div>`)}
+
+${when(v.isReport, () => html`
+<div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
+  <button onClick=${v.reportView.back} style=${S_BACK}>← กลับไปรายการสแกน</button>
+  ${when(v.reportView.loading, () => html`<div style="font-size:14px;color:#5B6B85">กำลังสร้างรายงาน…</div>`)}
+  ${when(v.reportView.error, () => html`<div style=${S_ERR}>${v.reportView.error}</div>`)}
+  ${when(v.reportView.saved, () => html`
+    <div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.reportView.saved}</div>`)}
+  ${when(v.reportView.img, () => html`
+    <img src=${v.reportView.img} alt="รายงานการสแกน" style="width:100%;border-radius:4px;border:1px solid rgba(12,35,64,.16);background:#fff" />
+    <div style="display:flex;gap:8px">
+      <button onClick=${v.reportView.save} style="flex:1;background:#0C2340;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">บันทึกรูปอีกครั้ง</button>
+      ${when(v.reportView.canShare, () => html`
+      <button onClick=${v.reportView.share} style="flex:1;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">แชร์รูป</button>`)}
+    </div>`)}
 </div>`)}
 
 ${when(v.isChecks, () => html`
