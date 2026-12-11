@@ -42,8 +42,9 @@ side is in `mock/apps-script.gs` (actions plateCheck, plateChecks, checkPhoto) a
 
 Every tag opened from the scan screen, and every number not found, is saved in a Scans tab with the result shown at
 that moment. Plate checks and violations made from that screen carry its scan_id. "รายการสแกนทั้งหมด" lists the scans.
-Tapping one draws a one-page report image (`app/scans.js`) and downloads it to the phone at once. The image stays on
-screen too, so it can be pressed and held to keep in Photos, or shared.
+Tapping one draws a one-page report image (`app/scans.js`). Phones that can share files open the share sheet at once
+("Save Image" puts it in Photos), others download it as a file. The screen shows the real PNG, so pressing and holding it
+also offers "Save to Photos", with buttons for both ways.
 
 ## Flashlight
 
