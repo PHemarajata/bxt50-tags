@@ -398,12 +398,14 @@ ${when(v.isReport, () => html`
   ${when(v.reportView.saved, () => html`
     <div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.reportView.saved}</div>`)}
   ${when(v.reportView.img, () => html`
-    <img src=${v.reportView.img} alt="รายงานการสแกน" style="width:100%;border-radius:4px;border:1px solid rgba(12,35,64,.16);background:#fff" />
-    <div style="display:flex;gap:8px">
-      <button onClick=${v.reportView.save} style="flex:1;background:#0C2340;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">บันทึกรูปอีกครั้ง</button>
+    <div style="display:flex;flex-direction:column;gap:8px">
       ${when(v.reportView.canShare, () => html`
-      <button onClick=${v.reportView.share} style="flex:1;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">แชร์รูป</button>`)}
-    </div>`)}
+      <button onClick=${v.reportView.share} style="background:#1B7F3B;color:#fff;border:0;border-radius:4px;padding:14px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">บันทึกลงรูปภาพ</button>`)}
+      <button onClick=${v.reportView.save} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">บันทึกเป็นไฟล์</button>
+      <div style="font-size:13px;color:#5B6B85">${v.reportView.hint}</div>
+    </div>
+    <img src=${v.reportView.img} alt="รายงานการสแกน" style="width:100%;border-radius:4px;border:1px solid rgba(12,35,64,.16);background:#fff;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto" />
+  `)}
 </div>`)}
 
 ${when(v.isChecks, () => html`

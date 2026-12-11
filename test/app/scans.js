@@ -58,28 +58,35 @@ export function withScans(Base) {
     }
 
     async openReport(scanId) {
-      this.setState({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: false });
+      this.setState({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: '' });
       try {
         const j = await this.post({ action: 'scanReport', scan_id: scanId });
         if (!j || !j.ok) throw new Error('load');
         const blob = await drawReport(j);
-        const url = URL.createObjectURL(blob);
+        // A data URL, not a blob URL, so pressing and holding the image on an iPhone offers "Save to Photos".
+        const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
         const name = 'scan-' + j.scan.scan_id + '-' + j.scan.serial + '.png';
-        this.setState({ report: j, reportImg: url, reportBlob: blob, reportName: name }, () => this.saveReport());
+        const file = new File([blob], name, { type: 'image/png' });
+        const canShare = !!(navigator.canShare && navigator.share && navigator.canShare({ files: [file] }));
+        this.setState({ report: j, reportImg: url, reportFile: file, reportName: name, reportCanShare: canShare }, () => {
+          // Phones that can share files get the share sheet straight away ("Save Image" puts it in Photos).
+          // If the phone blocks it because the tap was too long ago, the button below does the same.
+          if (canShare) this.shareReport(true); else this.saveReport();
+        });
       } catch (e) { this.setState({ reportErr: 'สร้างรายงานไม่สำเร็จ' }); }
     }
 
-    // Saves the image to the phone (Downloads on Android, Files > Downloads on iPhone).
+    // Saves the image as a file (Downloads on Android and computers, Files > Downloads on iPhone).
     saveReport() {
       const S = this.state; if (!S.reportImg) return;
       const a = document.createElement('a'); a.href = S.reportImg; a.download = S.reportName; document.body.appendChild(a); a.click(); a.remove();
-      this.setState({ reportSaved: true });
+      this.setState({ reportSaved: 'บันทึกเป็นไฟล์แล้ว (' + S.reportName + ')' });
     }
 
-    async shareReport() {
-      const S = this.state; if (!S.reportBlob) return;
-      const file = new File([S.reportBlob], S.reportName, { type: 'image/png' });
-      try { await navigator.share({ files: [file], title: S.reportName }); } catch (e) {}
+    async shareReport(auto) {
+      const S = this.state; if (!S.reportFile) return;
+      try { await navigator.share({ files: [S.reportFile] }); this.setState({ reportSaved: 'ส่งรูปรายงานแล้ว' }); }
+      catch (e) { if (!auto && e && e.name !== 'AbortError') this.saveReport(); }
     }
 
     renderVals() {
@@ -103,9 +110,10 @@ export function withScans(Base) {
       } : false;
       const reportView = isReport ? {
         loading: !S.reportImg && !S.reportErr, error: S.reportErr || false, img: S.reportImg || false,
-        saved: S.reportSaved ? 'บันทึกรูปรายงานลงเครื่องแล้ว (' + (S.reportName || '') + ') · กดค้างที่รูปเพื่อเก็บลงคลังภาพ' : false,
-        save: () => this.saveReport(), canShare: !!(navigator.canShare && S.reportBlob && navigator.canShare({ files: [new File([S.reportBlob], 'r.png', { type: 'image/png' })] })),
-        share: () => this.shareReport(), back: () => this.openScans(),
+        saved: S.reportSaved || false, canShare: !!S.reportCanShare,
+        hint: S.reportCanShare ? 'แตะ "บันทึกลงรูปภาพ" แล้วเลือก "บันทึกรูปภาพ" (Save Image) หรือกดค้างที่รูปแล้วเลือก "บันทึกไปยังรูปภาพ"' : 'กดค้างที่รูปแล้วเลือก "บันทึกไปยังรูปภาพ" หรือแตะ "บันทึกเป็นไฟล์"',
+        save: () => this.saveReport(),
+        share: () => this.shareReport(false), back: () => this.openScans(),
       } : false;
       return { ...v, isScans, isReport, scansView, reportView, openScans: () => this.openScans() };
     }
