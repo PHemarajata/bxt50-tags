@@ -53,6 +53,30 @@ export function withOffense(Base) {
       this.setState(st => ({ form: { ...st.form, type: o.type }, vioPhotos: [photo], quick: { ...o, registered }, seenPlate: '', quickMsg: '' }));
     }
 
+    // A match is one tap and is saved too, so the list of plate checks shows every check, not only mismatches.
+    async saveMatch(serial) {
+      if (String(this.state.plateOk || '').startsWith('saving:')) return;
+      this.setState({ plateOk: 'saving:' + serial, quickMsg: '' });
+      try {
+        const j = await this.post({ action: 'plateCheck', serial });
+        this.setState(j && j.ok ? { plateOk: serial } : { plateOk: null, quickMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' });
+      } catch (e) { this.setState({ plateOk: null, quickMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
+    }
+
+    async openChecks() {
+      this.stopCam && this.stopCam();
+      this.setState({ screen: 'checks', checks: null, checkFilter: 'all', checkPhotos: {} });
+      try { const j = await this.post({ action: 'plateChecks' }); this.setState({ checks: j && j.ok ? j.checks : [], checksErr: j && j.ok ? '' : 'โหลดไม่สำเร็จ' }); }
+      catch (e) { this.setState({ checks: [], checksErr: 'โหลดไม่สำเร็จ' }); }
+    }
+
+    async showCheckPhoto(id, n) {
+      const k = id + ':' + n; if ((this.state.checkPhotos || {})[k]) return;
+      this.setState(st => ({ checkPhotos: { ...st.checkPhotos, [k]: 'loading' } }));
+      const j = await this.post({ action: 'checkPhoto', check_id: id, n }).catch(() => null);
+      this.setState(st => ({ checkPhotos: { ...st.checkPhotos, [k]: j && j.ok ? j.data : 'error' } }));
+    }
+
     componentDidUpdate(prevProps, prevState) {
       if (super.componentDidUpdate) super.componentDidUpdate(prevProps, prevState);
       const S = this.state;
@@ -66,7 +90,7 @@ export function withOffense(Base) {
       if (body && body.action === 'addViolation' && q && q.plate) {
         const f = body.fields || {};
         const head = 'ทะเบียนที่ลงไว้ ' + (q.registered || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + ((this.state.seenPlate || '').trim() || 'ดูในรูป');
-        body = { ...body, fields: { ...f, notes: [head, String(f.notes || '').trim()].filter(Boolean).join(' · ') } };
+        body = { ...body, fields: { ...f, notes: [head, String(f.notes || '').trim()].filter(Boolean).join(' · ') }, plate_check: { seen: (this.state.seenPlate || '').trim() } };
       }
       return super.post(body);
     }
@@ -84,8 +108,9 @@ export function withOffense(Base) {
         registered: registered || 'ไม่มีทะเบียนในระบบ',
         showCheck: onCar,
         ok: S.plateOk === rec.serial,
-        notChecked: S.plateOk !== rec.serial,
-        onOk: () => this.setState({ plateOk: rec.serial }),
+        notChecked: S.plateOk !== rec.serial && S.plateOk !== 'saving:' + rec.serial,
+        onOk: () => this.saveMatch(rec.serial),
+        saving: S.plateOk === 'saving:' + rec.serial,
         onMismatch: pick(plateOffense),
         others: OFFENSES.filter(o => !o.plate).map(o => ({ label: o.label, icon: o.icon, pick: pick(o) })),
         msg: S.quickMsg || false,
@@ -101,7 +126,29 @@ export function withOffense(Base) {
         seenPlate: S.seenPlate || '',
         setSeen: e => this.setState({ seenPlate: e.target.value }),
       } : false;
-      return { ...v, quickCheck, quickForm };
+      const isChecks = !!S.role && S.screen === 'checks';
+      const all = S.checks || [], cf = S.checkFilter || 'all';
+      const shown = all.filter(c => cf === 'all' || (cf === 'bad' ? c.result === 'ไม่ตรง' : c.result === 'ตรง'));
+      const bad = all.filter(c => c.result === 'ไม่ตรง').length;
+      const checksView = isChecks ? {
+        loading: S.checks == null, error: S.checksErr || false,
+        summary: 'ทั้งหมด ' + all.length + ' ครั้ง · ตรง ' + (all.length - bad) + ' · ไม่ตรง ' + bad,
+        empty: S.checks != null && shown.length === 0,
+        filters: [['all', 'ทั้งหมด'], ['bad', 'ไม่ตรง'], ['ok', 'ตรง']].map(([id, label]) => ({ label, pick: () => this.setState({ checkFilter: id }), bg: cf === id ? '#0C2340' : '#fff', fg: cf === id ? '#fff' : '#0C2340' })),
+        list: shown.map(c => {
+          const isBad = c.result === 'ไม่ตรง', ps = (S.checkPhotos || {});
+          return {
+            serial: c.serial, datetime: c.datetime, color: isBad ? '#B3261E' : '#1B7F3B', result: isBad ? '✗ ทะเบียนไม่ตรง' : '✓ ทะเบียนตรง',
+            unit: ['ห้อง ' + (c.room_no || '—'), c.address_no && 'บ้านเลขที่ ' + c.address_no].filter(Boolean).join(' · '),
+            registered: c.registered_plate || 'ไม่มีในระบบ', seen: isBad ? (c.seen_plate || 'ดูในรูป') : false,
+            by: 'ตรวจโดย ' + (c.checked_by || '—') + (c.violation_id ? ' · ' + c.violation_id : ''),
+            photoBtns: Array.from({ length: +c.photo_count || 0 }, (_, n) => ({ label: 'รูป ' + (n + 1), show: () => this.showCheckPhoto(c.check_id, n) })),
+            photos: Array.from({ length: +c.photo_count || 0 }, (_, n) => ps[c.check_id + ':' + n]).filter(x => x && x !== 'loading' && x !== 'error'),
+            open: () => this.go(c.serial),
+          };
+        }),
+      } : false;
+      return { ...v, quickCheck, quickForm, isChecks, checksView, openChecks: () => this.openChecks() };
     }
   };
 }
