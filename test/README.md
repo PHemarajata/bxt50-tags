@@ -15,8 +15,9 @@ sample list. The live app has the same problem and needs the same fix.
 
 ## Test data
 
-Built from the v7 registry with the real import code: 258 units, 99 issued tags, the plates on file and the
-follow-up items. Owner and tenant names and every phone number are replaced with test values. Plates and unit
+Built from the v8 registry (11 Dec 2026: v7 plus the office answers and the ป้าย issuance ledger) with the real
+import code: 258 units, 105 tags, the plates on file and the follow-up items. v8 has tenant names and phones in
+columns V to X, and `make-test.js` scrubs those too. Owner and tenant names and every phone number are replaced with test values. Plates and unit
 numbers are real, so `mock/seed.enc` is encrypted (AES-GCM). It opens only with the key at the end of the link
 given to P (`#k=...`). The key is not in this repository. Never commit the workbook, `seed.json` or the key.
 
@@ -25,14 +26,22 @@ that are valid, near expiry and expired, spare tags to issue (CO100, OR004), and
 
 Test PINs: 1111 guard, 2222 juristic office, 3333 committee.
 
+## Quick offense reports
+
+After a scan, guards and the office get a card with the plate on file for that ป้าย. "ตรงกัน" saves nothing.
+"ไม่ตรง ถ่ายรูป" opens the camera, then the violation form with the type set to ทะเบียนรถไม่ตรงกับที่ลงทะเบียน, the photo
+attached and a box for the plate seen. The note saved reads "ทะเบียนที่ลงไว้ ... · ทะเบียนที่พบ ...". Three more
+one-tap offenses sit under it. Every report still needs 2 photos. Add more types in `OFFENSES` in `app/offense.js`.
+The committee sees none of this.
+
 ## Rebuilding
 
-From a folder holding the workbook and three test photos (`out/photo1.jpg` to `photo3.jpg`):
+From this folder, with `out/` holding the workbook and three test photos (`out/photo1.jpg` to `photo3.jpg`):
 
-    python3 tools/xlsx2json.py v7.xlsx out/v7.json
+    python3 tools/xlsx2json.py v8.xlsx out/v7.json
     TAGS_CSV=../demo/tags-demo.csv WRITE_KEY=bxt50-test-only node tools/build-seed.js mock/apps-script.gs out/v7.json out/raw.json
     WRITE_KEY=bxt50-test-only node tools/make-test.js mock/apps-script.gs out/raw.json out/v7.json out/seed.json out/cases.json
-    node tools/encrypt.js out/seed.json mock/seed.enc out/test-key.txt
+    node tools/encrypt.js out/seed.json mock/seed.enc out/test-key.txt   # put the existing key in out/test-key.txt first, or P's link stops working
     node tools/qr-sheet.js out/cases.json ../vendor/qrcode-generator-1.4.4.min.js qr
 
 `make-test.js` stops with a count of any real name or phone left in the data. It must say 0 for both.

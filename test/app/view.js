@@ -234,6 +234,34 @@ ${when(v.isRecord, () => html`
       </div>`)}
   </div>
 
+  ${when(v.quickCheck, () => html`
+    <div style="background:#fff;border:2px solid #0C2340;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+      ${when(v.quickCheck.showCheck, () => html`
+        <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="font-size:13px;font-weight:800;color:#0C2340">ทะเบียนตรงกับรถไหม</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:24px;font-weight:800;color:#0C2340;line-height:1.2">${v.quickCheck.registered}</div>
+        </div>
+        ${when(v.quickCheck.ok, () => html`
+          <div style="background:#E4F4E8;color:#1B7F3B;border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">✓ ทะเบียนตรงกัน</div>`)}
+        ${when(v.quickCheck.notChecked, () => html`
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button onClick=${v.quickCheck.onOk} style="background:#1B7F3B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:17px;cursor:pointer;min-height:52px">✓ ตรงกัน</button>
+            <label style="display:flex;align-items:center;justify-content:center;text-align:center;background:#B3261E;color:#fff;border-radius:6px;padding:6px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px;box-sizing:border-box;line-height:1.2">
+              ✗ ไม่ตรง ถ่ายรูป
+              <input type="file" accept="image/*" capture="environment" onChange=${v.quickCheck.onMismatch} style="display:none" />
+            </label>
+          </div>`)}`)}
+      <div style="font-size:13px;font-weight:800;color:#0C2340;margin-top:2px">แจ้งเรื่องอื่น (เปิดกล้องทันที)</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+        ${each(v.quickCheck.others, o => html`
+          <label style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:6px;padding:8px 4px;font-weight:700;font-size:13px;cursor:pointer;min-height:64px;box-sizing:border-box;line-height:1.2">
+            ${I(o.icon, 20, { stroke: 2 })}${o.label}
+            <input type="file" accept="image/*" capture="environment" onChange=${o.pick} style="display:none" />
+          </label>`)}
+      </div>
+      ${when(v.quickCheck.msg, () => html`<div style="color:#B3261E;font-size:13px;font-weight:700">${v.quickCheck.msg}</div>`)}
+    </div>`)}
+
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
     ${each(v.approvals, a => html`
       <div style="background:${a.bg};border:1px solid ${a.bd};border-radius:4px;padding:12px;display:flex;align-items:center;gap:10px;color:${a.fg}">
@@ -397,6 +425,17 @@ ${when(v.isEdit, () => html`
   <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#5B6B85">
     <span style="width:8px;height:8px;border-radius:99px;background:${v.scriptColor};flex-shrink:0"></span>${v.scriptText}
   </div>
+  ${when(v.quickForm, () => html`
+    <div style="background:#FDECEA;border-left:6px solid #B3261E;border-radius:5px;padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-weight:800;font-size:17px;color:#B3261E">${v.quickForm.label}</div>
+      <div style="font-size:14px;font-weight:700;color:${v.quickForm.photoColor}">${v.quickForm.photoNote}</div>
+      ${when(v.quickForm.plate, () => html`
+        <div style="font-size:13px;color:#13233B">ทะเบียนที่ลงไว้: <span style="font-family:'JetBrains Mono',monospace;font-weight:800">${v.quickForm.registered}</span></div>
+        <label style="display:flex;flex-direction:column;gap:4px">
+          <span style="font-size:12px;color:#5B6B85">ทะเบียนที่เห็นจริง (ไม่บังคับ ถ้ารีบให้ดูจากรูป)</span>
+          <input value=${v.quickForm.seenPlate} onChange=${v.quickForm.setSeen} placeholder="เช่น 1กข 1234" style="font-size:18px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:48px;font-family:'JetBrains Mono',monospace" />
+        </label>`)}
+    </div>`)}
   ${each(v.sections, sec => html`
     <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #0C2340;border-radius:4px;padding:14px;display:flex;flex-direction:column;gap:12px">
       <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#5B6B85">${sec.title}</div>

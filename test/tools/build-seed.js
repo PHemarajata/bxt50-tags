@@ -1,6 +1,6 @@
 // Builds the test spreadsheet: runs the real apps-script.gs import on v7, then strips personal data.
 const fs = require('fs');
-const { loadScript } = require('../test/mock/gas-shim.js');
+const { loadScript } = require('../mock/gas-shim.js');
 const [,, gsPath, v7Path, outPath] = process.argv;
 const src = fs.readFileSync(gsPath, 'utf8');
 const v7 = JSON.parse(fs.readFileSync(v7Path, 'utf8'));

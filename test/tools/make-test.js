@@ -1,6 +1,6 @@
 // Turns the imported v7 data into the test set: strips names and phones, adds test cases, users and violations.
 const fs = require('fs');
-const { loadScript } = require('../test/mock/gas-shim.js');
+const { loadScript } = require('../mock/gas-shim.js');
 const [,, gsPath, rawPath, v7Path, outPath, casesPath] = process.argv;
 const raw = JSON.parse(fs.readFileSync(rawPath, 'utf8')), v7 = JSON.parse(fs.readFileSync(v7Path, 'utf8'));
 const env = loadScript(fs.readFileSync(gsPath, 'utf8'), { state: raw.state, props: { WRITE_KEY: process.env.WRITE_KEY, PHOTO_FOLDER_ID: 'test' } });
@@ -15,7 +15,8 @@ const days = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.ge
 // 1. Collect every real name and phone in v7, then scrub them from every cell.
 const names = new Set(), phones = new Set();
 const addName = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); if (!s || /^(นาย|นาง|นางสาว)$/.test(s)) return; names.add(s); s.replace(/^(นางสาว|น\.ส\.?|นาย|นาง|บริษัท|Mr\.|Mrs\.|Ms\.)\s*/, '').split(' ').forEach(w => { if (w.length >= 3 && !/^(จำกัด|มหาชน|บริษัท|นาย|นาง|นางสาว|คุณ|Mr\.?|Mrs\.?|Ms\.?|Miss)$/.test(w)) names.add(w); }); };
-v7.Registry.slice(4).forEach(r => { addName(r[9]); String(r[10] || '').split(/[,/]/).forEach(p => { const d = p.replace(/\D/g, ''); if (d.length >= 8) phones.add(d); }); });
+// v8 adds owner phone (col V), tenant name (W) and tenant phone (X). Any phone-shaped number in any cell counts too.
+v7.Registry.slice(4).forEach(r => { addName(r[9]); addName(r[22]); [10, 21, 23].forEach(c => String(r[c] || '').split(/[,/]/).forEach(p => { const d = p.replace(/\D/g, ''); if (d.length >= 8) phones.add(d); })); r.forEach(c => (String(c || '').match(/0\d[\d\- ]{7,11}\d/g) || []).forEach(m => { const d = m.replace(/\D/g, ''); if (d.length >= 9) phones.add(d); })); });
 v7.Review.slice(4).forEach(r => addName(r[3]));
 const gsText = fs.readFileSync(gsPath, 'utf8');
 [...names].forEach(n => { if (n.indexOf(' ') < 0 && gsText.includes(n)) names.delete(n); }); // ordinary words such as ถาวร
@@ -73,7 +74,8 @@ add(or2, 'ป้ายส้ม ห้องเดียวกับ ' + orMo[6]
 // 3/161: MO and OR issued but not collected yet (P, 5 Dec)
 const r161 = v7.Registry.slice(4).find(r => r[1] === '3/161');
 const mo161 = next('MO'), or3 = next('OR');
-addTag(mo161, { room_no: r161[2], address_no: '3/161', tag_status: 'รอรับ', vehicle_no: '1', notes: 'ป้ายทดสอบ' });
+// v8 gives 3/161 its CO070 from the issuance ledger, so the MO is added only when the unit has no first tag yet.
+if (!trows.slice(2).some(r => r[T.room_no - 1] == r161[2] && /^(CO|MO)/.test(r[T.serial - 1]))) addTag(mo161, { room_no: r161[2], address_no: '3/161', tag_status: 'รอรับ', vehicle_no: '1', notes: 'ป้ายทดสอบ' });
 addTag(or3, Object.assign({ room_no: r161[2], address_no: '3/161', tag_status: 'รอรับ', vehicle_no: '2', parking_rent_baht: '1000', parking_rent_start: '1 ธ.ค. 69', notes: 'ป้ายทดสอบ' }, plateOf(r161[12])));
 add(or3, 'ป้ายส้มที่ออกแล้วแต่ยังไม่มารับ (3/161)', 'รอรับป้าย (สีส้ม) ยังไม่มีสิทธิ์จอด');
 // Arrears: suspended
