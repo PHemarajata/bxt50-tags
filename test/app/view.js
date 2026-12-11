@@ -371,6 +371,22 @@ ${when(v.isScans, () => html`
     </div>
     <${Pet} p=${cast.history} height=${76} />
   </div>
+  <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #1B7F3B;border-radius:4px;padding:12px;display:flex;flex-direction:column;gap:10px">
+    <div style="font-weight:800;color:#0C2340">ส่งออกรายการสแกนเป็น Excel (พร้อมรูป)</div>
+    <div style="display:flex;gap:8px">
+      ${each(v.exportView.ranges, f => html`
+        <button onClick=${f.pick} style="background:${f.bg};color:${f.fg};border:1px solid #0C2340;border-radius:99px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${f.label}</button>`)}
+    </div>
+    ${when(v.exportView.notBusy, () => html`
+      <button onClick=${v.exportView.build} style="background:#1B7F3B;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">สร้างไฟล์ Excel</button>`)}
+    ${when(v.exportView.msg, () => html`<div style="font-size:13px;font-weight:700;color:${v.exportView.msgColor}">${v.exportView.msg}</div>`)}
+    ${when(v.exportView.ready, () => html`
+      <div style="display:grid;grid-template-columns:${v.exportView.canShare ? '1fr 1fr' : '1fr'};gap:8px">
+        ${when(v.exportView.canShare, () => html`
+        <button onClick=${v.exportView.share} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">แชร์ไฟล์ (LINE, อีเมล ฯลฯ)</button>`)}
+        <button onClick=${v.exportView.save} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">บันทึกไฟล์</button>
+      </div>`)}
+  </div>
   <div style="font-size:13px;color:#13233B">แตะรายการเพื่อดูรายงาน ระบบจะบันทึกรูปรายงานลงเครื่องให้ทันที</div>
   <div style="display:flex;flex-wrap:wrap;gap:8px">
     ${each(v.scansView.filters, f => html`

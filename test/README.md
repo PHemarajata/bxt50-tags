@@ -47,6 +47,13 @@ Tapping one draws a one-page report image (`app/scans.js`). Phones that can shar
 ("Save Image" puts it in Photos), others download it as a file. The screen shows the real PNG, so pressing and holding it
 also offers "Save to Photos", with buttons for both ways.
 
+## Excel export
+
+On the scan list, "สร้างไฟล์ Excel" builds an .xlsx on the phone (`app/export.js`, ExcelJS 4.4.0 MIT in `vendor/`, loaded
+only when used): one row per scan with result, plate check and offenses, and up to 4 photos embedded as thumbnails beside the
+row. Rows link to the full photos when they have real web addresses (live system, Drive). Then "แชร์ไฟล์" opens the phone's
+share sheet, or "บันทึกไฟล์" saves it. Script action `scanExport`.
+
 ## Version
 
 The purple bar shows `BUILD` from `mock/backend.js`. Raise it with every change so an old cached build is easy to spot.

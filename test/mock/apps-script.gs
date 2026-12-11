@@ -157,6 +157,7 @@ function doPost(e) {
     if (b.action === 'scan') return out(addScan(b, s));
     if (b.action === 'scans') return out(listScans(s));
     if (b.action === 'scanReport') return out(scanReport(b, s));
+    if (b.action === 'scanExport') return out(scanExport(b, s));
     // Swap the photos of a violation already saved, e.g. for clearer ones from the camera roll. Old files stay in Drive.
     if (b.action === 'replaceVioPhotos') return (s.role === 'office' || s.role === 'guard') ? out(replaceVioPhotos(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
@@ -943,4 +944,23 @@ function replaceVioPhotos(b, s) {
   if (pc && pc.getLastRow() > 2) { const pcol = headerMap(pc); const v = pc.getRange(3, pcol.violation_id, pc.getLastRow() - 2, 1).getValues(); v.forEach((r, j) => { if (String(r[0]) === String(b.violation_id)) pc.getRange(j + 3, pcol.photos).setValue(urls); }); }
   logAccess(s, 'replace_photos', '', b.violation_id + ' | ' + photos.length + ' photos');
   return { ok: true, count: photos.length };
+}
+
+// Line list for the Excel export: one row per scan with its plate check and violations, and up to 4 photos per scan.
+// b.today limits it to scans made today (Bangkok time). Photos come as data so the phone can embed them.
+function scanExport(b, s) {
+  const checks = rowsOf('PlateChecks'), vios = rowsOf('Violations');
+  const today = thaiNow().split(' ').slice(0, 3).join(' ');
+  let scans = rowsOf('Scans'); if (b.today) scans = scans.filter(x => x.datetime.split(' ').slice(0, 3).join(' ') === today);
+  scans = scans.slice(-300);
+  const rows = scans.map(x => {
+    const c = checks.filter(k => k.scan_id === x.scan_id).pop() || {};
+    const v = vios.filter(k => k.scan_id === x.scan_id);
+    const urls = []; v.forEach(k => String(k.photos || '').split('\n').filter(Boolean).forEach(u => urls.push(u)));
+    return { ...x, plate_result: c.result || '', seen_plate: c.seen_plate || '', violation_ids: v.map(k => k.violation_id).join(', '),
+      violation_types: v.map(k => k.type).join(', '), violation_notes: v.map(k => k.notes).filter(Boolean).join(' | '),
+      resolved: v.map(k => k.resolved).join(', '), photo_urls: urls, photos: b.photos === false ? [] : urls.slice(0, 4).map(photoData) };
+  });
+  logAccess(s, 'export_scans', '', rows.length + ' scans');
+  return { ok: true, rows, today };
 }
