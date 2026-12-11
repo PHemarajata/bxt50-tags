@@ -1,0 +1,187 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Scan list and scan reports (P, 11 Dec 2026). Added on top of withOffense.
+//
+// Every tag opened from the scan screen (camera or typed), and every number not found in the register, is saved
+// as one scan with the result shown at that moment. Plate checks and violations made from that record screen carry
+// the scan's id. "รายการสแกนทั้งหมด" on the scan screen lists the scans. Tapping one builds a one-page report image
+// (result, time, ป้าย, unit, plate check, offenses, photos) and saves it to the phone at once. The report also stays
+// on screen, so it can be pressed and held to keep it in Photos, or shared.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const NAVY = '#0C2340', ORANGE = '#E8762B', GREEN = '#1B7F3B', RED = '#B3261E', GREY = '#5B6B85';
+// A valid ป้าย with a plate mismatch or an offense is not a clean pass, so it gets its own amber label.
+const resultOf = (result, issue) => result === 'ผ่าน' && issue ? ['ป้ายใช้ได้ · มีเรื่องแจ้ง', '#9A5B00', '#FFF3DC'] : (RESULT[result] || [result, GREY, '#EEF1F6']);
+const RESULT = { 'ผ่าน': ['ผ่าน · ป้ายใช้ได้', GREEN, '#E4F4E8'], 'ไม่ผ่าน': ['ไม่ผ่าน', RED, '#FDECEA'], 'ไม่พบ': ['ไม่พบในทะเบียน', RED, '#FDECEA'] };
+
+export function withScans(Base) {
+  return class extends Base {
+    go(serial, camera) {
+      this.goCamera = !!camera;
+      const r = super.go(serial, camera);
+      if (r === false && this.state.role) {
+        // A number that is not in the register is a failed scan too. The camera reads the same code many times a
+        // second, so the same number is logged once per 15 seconds.
+        const s = String(serial || '').toUpperCase().replace(/\s+/g, '').slice(0, 40), now = Date.now();
+        if (s && !(this.lastMiss && this.lastMiss.s === s && now - this.lastMiss.t < 15000)) {
+          this.lastMiss = { s, t: now };
+          this.post({ action: 'scan', serial: s, ok: false, text: 'ไม่พบเลขป้าย ' + s + ' ในทะเบียน', camera: !!camera }).catch(() => {});
+        }
+      }
+      return r;
+    }
+
+    componentDidUpdate(prevProps, prevState) {
+      if (super.componentDidUpdate) super.componentDidUpdate(prevProps, prevState);
+      const S = this.state;
+      // Log a scan when the record screen opens from the scan screen (not when coming back from a form).
+      if (S.screen === 'record' && S.serial && prevState.screen === 'scan' && S.role) {
+        const st = this.status(this.record(S.serial) || {});
+        this.scanId = null;
+        this.scanWait = this.post({ action: 'scan', serial: S.serial, ok: !!st.ok, text: [st.text, st.sub].filter(Boolean).join(' · '), camera: !!this.goCamera })
+          .then(j => { if (j && j.ok) this.scanId = j.scan_id; }).catch(() => {});
+      }
+    }
+
+    async post(body) {
+      if (body && (body.action === 'plateCheck' || body.action === 'addViolation') && this.state.screen !== 'scans') {
+        if (this.scanWait) await this.scanWait;
+        if (this.scanId) body = body.action === 'plateCheck' ? { ...body, scan_id: this.scanId } : { ...body, fields: { ...(body.fields || {}), scan_id: this.scanId } };
+      }
+      return super.post(body);
+    }
+
+    async openScans() {
+      this.stopCam && this.stopCam();
+      this.setState({ screen: 'scans', scans: null, scansErr: '', scanFilter: 'all' });
+      try { const j = await this.post({ action: 'scans' }); this.setState({ scans: j && j.ok ? j.scans : [], scansErr: j && j.ok ? '' : 'โหลดไม่สำเร็จ' }); }
+      catch (e) { this.setState({ scans: [], scansErr: 'โหลดไม่สำเร็จ' }); }
+    }
+
+    async openReport(scanId) {
+      this.setState({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: false });
+      try {
+        const j = await this.post({ action: 'scanReport', scan_id: scanId });
+        if (!j || !j.ok) throw new Error('load');
+        const blob = await drawReport(j);
+        const url = URL.createObjectURL(blob);
+        const name = 'scan-' + j.scan.scan_id + '-' + j.scan.serial + '.png';
+        this.setState({ report: j, reportImg: url, reportBlob: blob, reportName: name }, () => this.saveReport());
+      } catch (e) { this.setState({ reportErr: 'สร้างรายงานไม่สำเร็จ' }); }
+    }
+
+    // Saves the image to the phone (Downloads on Android, Files > Downloads on iPhone).
+    saveReport() {
+      const S = this.state; if (!S.reportImg) return;
+      const a = document.createElement('a'); a.href = S.reportImg; a.download = S.reportName; document.body.appendChild(a); a.click(); a.remove();
+      this.setState({ reportSaved: true });
+    }
+
+    async shareReport() {
+      const S = this.state; if (!S.reportBlob) return;
+      const file = new File([S.reportBlob], S.reportName, { type: 'image/png' });
+      try { await navigator.share({ files: [file], title: S.reportName }); } catch (e) {}
+    }
+
+    renderVals() {
+      const v = super.renderVals();
+      const S = this.state;
+      const isScans = !!S.role && S.screen === 'scans', isReport = !!S.role && S.screen === 'scanReport';
+      const all = S.scans || [], f = S.scanFilter || 'all';
+      const shown = all.filter(x => f === 'all' || (f === 'fail' ? x.result !== 'ผ่าน' : f === 'issue' ? (x.plate_result === 'ไม่ตรง' || +x.offenses > 0) : x.result === 'ผ่าน' && x.plate_result !== 'ไม่ตรง' && !(+x.offenses > 0)));
+      const fails = all.filter(x => x.result !== 'ผ่าน').length;
+      const scansView = isScans ? {
+        loading: S.scans == null, error: S.scansErr || false, empty: S.scans != null && shown.length === 0,
+        summary: 'ทั้งหมด ' + all.length + ' ครั้ง · ผ่าน ' + (all.length - fails) + ' · ไม่ผ่าน ' + fails,
+        filters: [['all', 'ทั้งหมด'], ['fail', 'ไม่ผ่าน'], ['issue', 'มีเรื่องแจ้ง'], ['ok', 'ผ่าน']].map(([id, label]) => ({ label, pick: () => this.setState({ scanFilter: id }), bg: f === id ? NAVY : '#fff', fg: f === id ? '#fff' : NAVY })),
+        list: shown.map(x => {
+          const issue = x.plate_result === 'ไม่ตรง' || +x.offenses > 0;
+          const r = resultOf(x.result, issue);
+          const issues = [x.plate_result === 'ไม่ตรง' && 'ทะเบียนไม่ตรง', +x.offenses > 0 && 'แจ้งการกระทำผิด ' + x.offenses + ' เรื่อง'].filter(Boolean);
+          return { serial: x.serial, datetime: x.datetime, result: r[0], color: r[1], unit: x.room_no ? 'ห้อง ' + x.room_no + (x.address_no ? ' · บ้านเลขที่ ' + x.address_no : '') : '—',
+            by: (x.source || '') + ' · ' + (x.scanned_by || ''), tags: issues.join(' · '), hasTags: issues.length > 0, plateOk: x.plate_result === 'ตรง' ? '✓ ทะเบียนตรง' : false, open: () => this.openReport(x.scan_id) };
+        }),
+      } : false;
+      const reportView = isReport ? {
+        loading: !S.reportImg && !S.reportErr, error: S.reportErr || false, img: S.reportImg || false,
+        saved: S.reportSaved ? 'บันทึกรูปรายงานลงเครื่องแล้ว (' + (S.reportName || '') + ') · กดค้างที่รูปเพื่อเก็บลงคลังภาพ' : false,
+        save: () => this.saveReport(), canShare: !!(navigator.canShare && S.reportBlob && navigator.canShare({ files: [new File([S.reportBlob], 'r.png', { type: 'image/png' })] })),
+        share: () => this.shareReport(), back: () => this.openScans(),
+      } : false;
+      return { ...v, isScans, isReport, scansView, reportView, openScans: () => this.openScans() };
+    }
+  };
+}
+
+// ── Report image ──
+async function drawReport(j) {
+  const sc = j.scan, chk = j.check, vios = j.violations || [];
+  const font = getComputedStyle(document.body).fontFamily || 'sans-serif';
+  const mono = "'JetBrains Mono', monospace";
+  try { await document.fonts.ready; } catch (e) {}
+  const imgs = await Promise.all((j.photos || []).map(src => new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; })));
+  const W = 1080, P = 56;
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  // Lay out once to measure the height, then draw for real.
+  const run = draw => {
+    let y = 0;
+    const text = (t, x, size, color, weight, family, maxW) => {
+      g.font = (weight || 400) + ' ' + size + 'px ' + (family || font); g.fillStyle = color || NAVY;
+      const words = String(t).split(/(\s+)/); let line = '', lines = [];
+      words.forEach(w => { const test = line + w; if (maxW && g.measureText(test).width > maxW && line.trim()) { lines.push(line); line = w.trimStart(); } else line = test; });
+      lines.push(line); lines.forEach((l, i) => { if (draw) g.fillText(l.trim(), x, y + size + i * size * 1.35); });
+      return lines.length * size * 1.35;
+    };
+    // Header
+    if (draw) { g.fillStyle = NAVY; g.fillRect(0, 0, W, 150); g.fillStyle = ORANGE; g.fillRect(0, 150, W, 8); }
+    y = 34; text('รายงานการสแกนป้ายจอดรถ', P, 40, '#fff', 800);
+    y = 92; text('Brixton Pet & Play Phahol 50 · ระบบทดสอบ', P, 26, ORANGE, 600);
+    y = 200;
+    // Serial and result
+    text('เลขป้าย', P, 24, GREY); y += 34;
+    y += text(sc.serial, P, 84, NAVY, 800, mono) + 10;
+    const r = resultOf(sc.result, (chk && chk.result === 'ไม่ตรง') || vios.length > 0);
+    g.font = '800 40px ' + font; const rw = g.measureText(r[0]).width + 60;
+    if (draw) { g.fillStyle = r[2]; roundRect(g, P, y, rw, 72, 36); g.fill(); g.fillStyle = r[1]; g.fillText(r[0], P + 30, y + 50); }
+    y += 92;
+    if (sc.result_text) y += text(sc.result_text, P, 28, NAVY, 400, null, W - 2 * P) + 16;
+    // Facts
+    const rows = [['วัน-เวลา', sc.datetime], ['ผู้สแกน', [sc.scanned_by, sc.source].filter(Boolean).join(' · ')], ['เลขห้อง / บ้านเลขที่', [sc.room_no, sc.address_no].filter(Boolean).join(' · ') || '—'],
+      ['ทะเบียนที่ลงไว้', sc.registered_plate || '—'], ['สถานะในทะเบียน', sc.tag_status || '—'], ['เลขที่การสแกน', sc.scan_id]];
+    rows.forEach(([k, val]) => {
+      if (draw) { g.strokeStyle = 'rgba(12,35,64,.15)'; g.beginPath(); g.moveTo(P, y + 4); g.lineTo(W - P, y + 4); g.stroke(); }
+      y += 14; text(k, P, 24, GREY); y += 30; y += text(val, P, 34, NAVY, 700, /ทะเบียน|เลขที่/.test(k) ? mono : null, W - 2 * P) + 10;
+    });
+    // Plate check
+    y += 20; text('ตรวจทะเบียนรถ', P, 30, NAVY, 800); y += 50;
+    if (!chk) y += text('ไม่ได้ตรวจ', P, 30, GREY);
+    else if (chk.result === 'ตรง') y += text('✓ ทะเบียนตรงกับที่ลงไว้ (' + chk.datetime + ')', P, 30, GREEN, 700, null, W - 2 * P);
+    else { y += text('✗ ทะเบียนไม่ตรง (' + chk.datetime + ')', P, 30, RED, 800); y += text('ทะเบียนที่พบ: ' + (chk.seen_plate || 'ดูในรูป'), P, 30, RED, 700, null, W - 2 * P); }
+    // Offenses
+    y += 30; text('การกระทำผิดที่แจ้ง', P, 30, NAVY, 800); y += 50;
+    if (!vios.length) y += text('ไม่มี', P, 30, GREY);
+    vios.forEach(v => {
+      y += text('• ' + v.type + ' (' + v.violation_id + ', ' + v.datetime + ')', P, 28, RED, 700, null, W - 2 * P);
+      if (v.notes) y += text(v.notes, P + 28, 26, NAVY, 400, null, W - 2 * P - 28);
+      y += text((v.resolved === 'ใช่' ? 'ปิดเรื่องแล้ว' : 'ยังไม่ปิดเรื่อง') + ' · รูป ' + v.photo_count + ' รูป', P + 28, 24, GREY) + 8;
+    });
+    // Photos, two per row
+    const ph = imgs.filter(Boolean);
+    if (ph.length) {
+      y += 24; text('รูปถ่าย' + (j.photo_total > ph.length ? ' (' + ph.length + ' จาก ' + j.photo_total + ' รูป)' : ''), P, 30, NAVY, 800); y += 50;
+      const cw = (W - 2 * P - 20) / 2, ch = cw * 3 / 4;
+      ph.forEach((im, i) => {
+        const x = P + (i % 2) * (cw + 20), yy = y + Math.floor(i / 2) * (ch + 20);
+        if (draw) { const s = Math.max(cw / im.width, ch / im.height), sw = cw / s, sh = ch / s; g.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, yy, cw, ch); }
+      });
+      y += Math.ceil(ph.length / 2) * (ch + 20);
+    }
+    // Footer
+    y += 30; if (draw) { g.fillStyle = '#EEF1F6'; g.fillRect(0, y, W, 90); }
+    y += 26; text('สร้างรายงานเมื่อ ' + new Date().toLocaleString('th-TH') + ' · ข้อมูลทดสอบ ไม่ใช่ของจริง', P, 22, GREY);
+    return y + 64;
+  };
+  c.width = W; c.height = 4000; const H = run(false);
+  c.height = Math.ceil(H); g.fillStyle = '#fff'; g.fillRect(0, 0, W, c.height); g.textBaseline = 'alphabetic'; run(true);
+  return new Promise(res => c.toBlob(res, 'image/png'));
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }

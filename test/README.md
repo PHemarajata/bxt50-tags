@@ -38,6 +38,18 @@ Every plate check is saved in a PlateChecks tab, matches included. A mismatch ro
 The scan screen has a button for the list of all checks (every role), with filters and the photos on tap. The script
 side is in `mock/apps-script.gs` (actions plateCheck, plateChecks, checkPhoto) and still needs porting to the live script.
 
+## Scan list and reports
+
+Every tag opened from the scan screen, and every number not found, is saved in a Scans tab with the result shown at
+that moment. Plate checks and violations made from that screen carry its scan_id. "รายการสแกนทั้งหมด" lists the scans.
+Tapping one draws a one-page report image (`app/scans.js`) and downloads it to the phone at once. The image stays on
+screen too, so it can be pressed and held to keep in Photos, or shared.
+
+## Flashlight
+
+"เปิดไฟฉาย" on the scan screen stops the scanner and turns on the phone flash through a background camera stream
+(the torch setting, `app/light.js`). Where the browser cannot do that, the screen turns white with the tag number box on it.
+
 ## Rebuilding
 
 From this folder, with `out/` holding the workbook and three test photos (`out/photo1.jpg` to `photo3.jpg`):

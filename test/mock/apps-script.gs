@@ -151,8 +151,12 @@ function doPost(e) {
     if (b.action === 'data') return out(getData(s));
     if (b.action === 'log') { logAccess(s, 'view', b.serial, b.detail || ''); return out({ ok: true }); }
     // Plate checks (11 Dec 2026): guards and the office record every check, the list is open to every signed-in role.
-    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(addPlateCheck(b.serial, 'ตรง', '', '', '', s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(addPlateCheck(b.serial, 'ตรง', '', '', '', s, b.scan_id)) : out({ ok: false, error: 'office only' });
     if (b.action === 'plateChecks') return out(listPlateChecks(s));
+    // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
+    if (b.action === 'scan') return out(addScan(b, s));
+    if (b.action === 'scans') return out(listScans(s));
+    if (b.action === 'scanReport') return out(scanReport(b, s));
     if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
     const pinOk = () => { const u = users().find(x => x.user_id === s.user_id && x.active); return !!u && u.pin_hash === hashPin(b.pin || ''); };
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
@@ -163,7 +167,7 @@ function doPost(e) {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
       if (!pinOk()) return out({ ok: false, error: 'pin' });
       const r = addViolation(b, s);
-      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s);
+      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s, (b.fields || {}).scan_id);
       return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
@@ -224,7 +228,7 @@ function addViolation(b, s) {
   const photos = (b.photos_b64 || []).filter(Boolean);
   if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูปต่อเหตุการณ์' };
   if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
-  const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos'], ['รูปถ่าย / Photos']); const col = headerMap(sh);
+  const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos', 'scan_id'], ['รูปถ่าย / Photos', 'การสแกน / Scan']); const col = headerMap(sh);
   const n = Math.max(0, sh.getLastRow() - 2) + 1; const id = 'V' + ('0000' + n).slice(-4);
   const f = Object.assign({}, b.fields || {}); if (!String(f.datetime || '').trim()) f.datetime = thaiNow(); f.violation_id = id;
   if (!String(f.reported_by || '').trim()) f.reported_by = s.name;
@@ -834,20 +838,20 @@ function importRegistry(apply) {
 // ─────────────────────────────────────────────────────────────────────────────
 const PLATECHECK_DEF = [['check_id', 'เลขที่ / ID'], ['datetime', 'วัน-เวลา / Date-time'], ['serial', 'เลขป้าย / Tag'], ['room_no', 'เลขห้อง / Unit'],
   ['address_no', 'บ้านเลขที่ / House no.'], ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['seen_plate', 'ทะเบียนที่พบ / Plate seen'],
-  ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by']];
+  ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['scan_id', 'การสแกน / Scan']];
 function plateCheckTab() {
   const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('PlateChecks');
   if (!sh) { sh = ss.insertSheet('PlateChecks'); sh.getRange(1, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[0])]); sh.getRange(2, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[1])]); sh.setFrozenRows(2); }
   return ensureCols(sh, PLATECHECK_DEF.map(d => d[0]), PLATECHECK_DEF.map(d => d[1]));
 }
-function addPlateCheck(serial, result, seen, violationId, photos, s) {
+function addPlateCheck(serial, result, seen, violationId, photos, s, scanId) {
   serial = String(serial || '').trim().toUpperCase(); if (!serial) return { ok: false, error: 'serial' };
   const tag = readTab('Tags').find(t => t.serial === serial) || {};
   const sh = plateCheckTab(); const col = headerMap(sh);
   const id = 'PC' + ('0000' + (Math.max(0, sh.getLastRow() - 2) + 1)).slice(-4);
   const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
   const f = { check_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
-    seen_plate: seen || '', result, violation_id: violationId || '', photos: photos || '', checked_by: s.name };
+    seen_plate: seen || '', result, violation_id: violationId || '', photos: photos || '', checked_by: s.name, scan_id: scanId || '' };
   const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
   sh.appendRow(row);
   logAccess(s, 'plate_check', serial, id + ' | ' + result);
@@ -867,4 +871,58 @@ function getCheckPhoto(b, s) {
   const blob = DriveApp.getFileById(m[0]).getBlob();
   logAccess(s, 'view_photo', r[k.indexOf('serial')], String(b.check_id));
   return { ok: true, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SCAN LOG (11 Dec 2026, test copy first). Each tag a person opens, or a number that is not in the register,
+// is one row in Scans with the result shown on screen at that moment. Plate checks and violations made from that
+// screen carry its scan_id, so one scan's report can list everything that happened. Port with PLATE CHECKS.
+// ─────────────────────────────────────────────────────────────────────────────
+const SCAN_DEF = [['scan_id', 'เลขที่ / ID'], ['datetime', 'วัน-เวลา / Date-time'], ['serial', 'เลขป้าย / Tag'], ['room_no', 'เลขห้อง / Unit'], ['address_no', 'บ้านเลขที่ / House no.'],
+  ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['tag_status', 'สถานะในทะเบียน / Tag status'], ['result', 'ผล / Result'], ['result_text', 'ข้อความที่แสดง / Shown'],
+  ['source', 'วิธี / Source'], ['scanned_by', 'ผู้สแกน / Scanned by'], ['role', 'บทบาท / Role']];
+function simpleTab(name, def) {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName(name);
+  if (!sh) { sh = ss.insertSheet(name); sh.getRange(1, 1, 1, def.length).setValues([def.map(d => d[0])]); sh.getRange(2, 1, 1, def.length).setValues([def.map(d => d[1])]); sh.setFrozenRows(2); }
+  return ensureCols(sh, def.map(d => d[0]), def.map(d => d[1]));
+}
+function rowsOf(name) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  return vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; });
+}
+function addScan(b, s) {
+  const serial = String(b.serial || '').trim().toUpperCase().slice(0, 40); if (!serial) return { ok: false, error: 'serial' };
+  const tag = readTab('Tags').find(t => t.serial === serial) || {};
+  const sh = simpleTab('Scans', SCAN_DEF); const col = headerMap(sh);
+  const id = 'SC' + ('00000' + (Math.max(0, sh.getLastRow() - 2) + 1)).slice(-5);
+  const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
+  const result = !tag.serial ? 'ไม่พบ' : (b.ok ? 'ผ่าน' : 'ไม่ผ่าน');
+  const f = { scan_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
+    tag_status: tag.tag_status || '', result, result_text: String(b.text || '').slice(0, 200), source: b.camera ? 'สแกน QR' : 'พิมพ์เลขป้าย', scanned_by: s.name, role: s.role };
+  const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
+  sh.appendRow(row);
+  return { ok: true, scan_id: id, datetime: f.datetime };
+}
+function listScans(s) {
+  const checks = rowsOf('PlateChecks'), vios = rowsOf('Violations');
+  const scans = rowsOf('Scans').reverse().slice(0, 500).map(x => {
+    const c = checks.filter(k => k.scan_id === x.scan_id).pop();
+    return { ...x, plate_result: c ? c.result : '', offenses: vios.filter(v => v.scan_id === x.scan_id).length };
+  });
+  return { ok: true, scans };
+}
+function photoData(url) {
+  const m = String(url || '').match(/[-\w]{25,}/); if (!m) return '';
+  try { const blob = DriveApp.getFileById(m[0]).getBlob(); return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()); } catch (e) { return ''; }
+}
+function scanReport(b, s) {
+  const scan = rowsOf('Scans').find(x => x.scan_id === String(b.scan_id)); if (!scan) return { ok: false, error: 'not found' };
+  const check = rowsOf('PlateChecks').filter(k => k.scan_id === scan.scan_id).pop() || null;
+  const vios = rowsOf('Violations').filter(v => v.scan_id === scan.scan_id);
+  const urls = []; vios.forEach(v => String(v.photos || '').split('\n').filter(Boolean).forEach(u => urls.push(u)));
+  const photos = urls.slice(0, 4).map(photoData).filter(Boolean);
+  if (check) delete check.photos;
+  logAccess(s, 'view_report', scan.serial, scan.scan_id);
+  return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
 }
