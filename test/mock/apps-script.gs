@@ -157,6 +157,8 @@ function doPost(e) {
     if (b.action === 'scan') return out(addScan(b, s));
     if (b.action === 'scans') return out(listScans(s));
     if (b.action === 'scanReport') return out(scanReport(b, s));
+    // Swap the photos of a violation already saved, e.g. for clearer ones from the camera roll. Old files stay in Drive.
+    if (b.action === 'replaceVioPhotos') return (s.role === 'office' || s.role === 'guard') ? out(replaceVioPhotos(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
     const pinOk = () => { const u = users().find(x => x.user_id === s.user_id && x.active); return !!u && u.pin_hash === hashPin(b.pin || ''); };
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
@@ -226,7 +228,7 @@ function updateTag(b, s) {
 }
 function addViolation(b, s) {
   const photos = (b.photos_b64 || []).filter(Boolean);
-  if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูปต่อเหตุการณ์' };
+  if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูป' };
   if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
   const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos', 'scan_id'], ['รูปถ่าย / Photos', 'การสแกน / Scan']); const col = headerMap(sh);
   const n = Math.max(0, sh.getLastRow() - 2) + 1; const id = 'V' + ('0000' + n).slice(-4);
@@ -405,7 +407,7 @@ function cancelInvite(b, s) {
 // tenant tags tolerated until the lease ends stay valid. Registry changes come only from the desktop page office/.
 // The word คูปอง is kept for future single-use parking coupons. A parking tag is always ป้าย.
 // ─────────────────────────────────────────────────────────────────────────────
-const MIN_VIOLATION_PHOTOS = 2, MAX_VIOLATION_PHOTOS = 6;
+const MIN_VIOLATION_PHOTOS = 1, MAX_VIOLATION_PHOTOS = 6; // P, 11 Dec 2026: 1 photo is enough, 2 preferred
 const ARREARS = 'ค้างชำระค่าส่วนกลาง', OWNER = 'เจ้าของร่วม', TENANT = 'ผู้เช่า';
 const TITLES = ['นาย', 'นาง', 'นางสาว', 'Mr.', 'Mrs.', 'Ms.'];
 // Ordered from most to least urgent. A unit shows the most urgent one; every case also has an OpenItems row.
@@ -925,4 +927,20 @@ function scanReport(b, s) {
   if (check) delete check.photos;
   logAccess(s, 'view_report', scan.serial, scan.scan_id);
   return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
+}
+
+function replaceVioPhotos(b, s) {
+  const photos = (b.photos_b64 || []).filter(Boolean);
+  if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูป' };
+  if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
+  const sh = SpreadsheetApp.getActive().getSheetByName('Violations'); const col = headerMap(sh);
+  const ids = sh.getRange(3, col.violation_id, Math.max(1, sh.getLastRow() - 2), 1).getValues().map(r => String(r[0]).trim());
+  const i = ids.indexOf(String(b.violation_id)); if (i < 0) return { ok: false, error: 'not found' };
+  const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
+  const urls = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', b.violation_id + '_' + stamp + '_r' + (k + 1) + '.jpg')).getUrl()).join('\n');
+  sh.getRange(i + 3, col.photos).setValue(urls);
+  const pc = SpreadsheetApp.getActive().getSheetByName('PlateChecks');
+  if (pc && pc.getLastRow() > 2) { const pcol = headerMap(pc); const v = pc.getRange(3, pcol.violation_id, pc.getLastRow() - 2, 1).getValues(); v.forEach((r, j) => { if (String(r[0]) === String(b.violation_id)) pc.getRange(j + 3, pcol.photos).setValue(urls); }); }
+  logAccess(s, 'replace_photos', '', b.violation_id + ' | ' + photos.length + ' photos');
+  return { ok: true, count: photos.length };
 }

@@ -5,6 +5,8 @@
 // It opens only with the key in the link P was given (#k=...). The key is never stored in the repository.
 (function () {
   const TEST_URL = 'https://test.invalid/';
+  // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
+  const BUILD = '15 (11 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -65,7 +67,7 @@
   function el(html) { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; }
   function banner() {
     const b = el('<div style="position:relative;z-index:9999;background:#7A1FA2;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between">' +
-      '<span>ระบบทดสอบ · ข้อมูลไม่ใช่ของจริง และไม่เชื่อมกับ Google Sheet จริง</span>' +
+      '<span>ระบบทดสอบ · ข้อมูลไม่ใช่ของจริง และไม่เชื่อมกับ Google Sheet จริง · <b>รุ่น ' + BUILD + '</b></span>' +
       '<button type="button" style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">เริ่มข้อมูลใหม่</button></div>');
     b.querySelector('button').onclick = () => {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.querySelector('button').textContent = 'แตะอีกครั้งเพื่อล้างข้อมูลทดสอบ'; setTimeout(() => { b.dataset.armed = ''; b.querySelector('button').textContent = 'เริ่มข้อมูลใหม่'; }, 4000); return; }
