@@ -71,6 +71,13 @@ Rows are not deleted. They get `removed_at`, `removed_by` and `remove_reason`, d
 export, and can be brought back by clearing `removed_at`. Actions `removeScan` and `removeCheck` are only in
 `mock/apps-script.gs` so far.
 
+## Editing records
+
+Office only. On a scan report, "แก้ไขข้อมูล" fixes the plate check (ตรง/ไม่ตรง, plate seen) and each violation
+(type, details, closed or not). The plate check list has an "แก้ไข" button that opens the same form. Only changed
+fields are sent. Each changed row gets `edited_at`, `edited_by` and a line in `edit_log` with the old and new value,
+and the report image shows who edited it and when. Action `editScan` is only in `mock/apps-script.gs` so far.
+
 The purple bar shows `BUILD` from `mock/backend.js`. Raise it with every change so an old cached build is easy to spot.
 
 ## Flashlight

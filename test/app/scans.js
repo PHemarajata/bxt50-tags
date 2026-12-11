@@ -20,6 +20,7 @@ async function shrink(file) {
 }
 
 import { buildScanWorkbook } from './export.js';
+import { LISTS } from './logic.js';
 
 const NAVY = '#0C2340', ORANGE = '#E8762B', GREEN = '#1B7F3B', RED = '#B3261E', GREY = '#5B6B85';
 // A valid ป้าย with a plate mismatch or an offense is not a clean pass, so it gets its own amber label.
@@ -70,8 +71,9 @@ export function withScans(Base) {
       catch (e) { this.setState({ scans: [], scansErr: 'โหลดไม่สำเร็จ' }); }
     }
 
-    async openReport(scanId, keepMsg) {
-      this.setState(st => ({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: '', vioMsg: keepMsg ? st.vioMsg : {} }));
+    // quiet: build the report without saving it to the phone (after an edit, or when opened only to edit).
+    async openReport(scanId, keepMsg, quiet, thenEdit) {
+      this.setState(st => ({ screen: 'scanReport', report: null, reportImg: null, reportErr: '', reportSaved: '', vioMsg: keepMsg ? st.vioMsg : {}, ed: null, edDone: keepMsg ? st.edDone : '' }));
       try {
         const j = await this.post({ action: 'scanReport', scan_id: scanId });
         if (!j || !j.ok) throw new Error('load');
@@ -84,7 +86,8 @@ export function withScans(Base) {
         this.setState({ report: j, reportImg: url, reportFile: file, reportName: name, reportCanShare: canShare }, () => {
           // Phones that can share files get the share sheet straight away ("Save Image" puts it in Photos).
           // If the phone blocks it because the tap was too long ago, the button below does the same.
-          if (canShare) this.shareReport(true); else this.saveReport();
+          if (thenEdit) this.openScanEdit();
+          else if (!quiet) { if (canShare) this.shareReport(true); else this.saveReport(); }
         });
       } catch (e) { this.setState({ reportErr: 'สร้างรายงานไม่สำเร็จ' }); }
     }
@@ -127,6 +130,37 @@ export function withScans(Base) {
       const x = this.state.exp || {}; if (!x.file) return;
       const url = URL.createObjectURL(x.file); const a = document.createElement('a'); a.href = url; a.download = x.name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    // Edit the plate check and violations of one scan. Office only. Only changed fields are sent.
+    openScanEdit() {
+      const j = this.state.report; if (!j) return;
+      const c = j.check;
+      this.setState({ edDone: '', ed: { busy: false, msg: '',
+        check: c ? { check_id: c.check_id, result: c.result, seen_plate: c.seen_plate || '' } : null,
+        vios: (j.violations || []).map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes || '', resolved: v.resolved === 'ใช่' ? 'ใช่' : 'ไม่' })) } });
+    }
+    setEd(fn) { this.setState(st => ({ ed: fn({ ...st.ed, msg: '' }) })); }
+    async saveScanEdit() {
+      const S = this.state, e = S.ed, j = S.report; if (!e || e.busy || !j) return;
+      const body = { action: 'editScan', scan_id: j.scan.scan_id };
+      if (e.check && j.check) {
+        const c = {}; if (e.check.result !== j.check.result) c.result = e.check.result;
+        if (e.check.result === 'ไม่ตรง' && e.check.seen_plate.trim() !== (j.check.seen_plate || '')) c.seen_plate = e.check.seen_plate.trim();
+        if (Object.keys(c).length) body.check = { check_id: e.check.check_id, ...c };
+      }
+      body.violations = e.vios.map(v => { const o = (j.violations || []).find(x => x.violation_id === v.violation_id) || {}; const c = {};
+        ['type', 'notes', 'resolved'].forEach(k => { if (String(v[k]).trim() !== String(o[k] || (k === 'resolved' ? 'ไม่' : '')).trim()) c[k] = String(v[k]).trim(); });
+        return Object.keys(c).length ? { violation_id: v.violation_id, ...c } : null; }).filter(Boolean);
+      if (!body.check && !body.violations.length) { this.setState({ ed: { ...e, msg: 'ยังไม่มีอะไรเปลี่ยน' } }); return; }
+      this.setState({ ed: { ...e, busy: true, msg: '' } });
+      try {
+        const r = await this.post(body);
+        if (!r || !r.ok) throw new Error(r && r.error === 'office only' ? 'แก้ไขได้เฉพาะสำนักงานนิติฯ' : 'บันทึกไม่สำเร็จ ลองอีกครั้ง');
+        this.setState({ edDone: 'บันทึกการแก้ไขแล้ว ' + r.changed + ' รายการ และสร้างรายงานใหม่แล้ว' });
+        await this.openReport(j.scan.scan_id, true, true);
+        this.load && this.load();
+      } catch (err) { this.setState({ ed: { ...e, busy: false, msg: err.message } }); }
     }
 
     // Remove a scan (with its plate check and violations) or one plate check. Office only. The sheet keeps the rows,
@@ -191,7 +225,7 @@ export function withScans(Base) {
       };
       if (v.checksView) {
         v.checksView.done = S.rmDone || false;
-        v.checksView.list = v.checksView.list.map(x => ({ ...x, rm: rmFor('check', x.checkId, 'การตรวจ ' + x.checkId + (x.violationId ? ' และเรื่องแจ้ง ' + x.violationId : '') + ' จะไม่แสดงในรายการ รายงาน และไฟล์ Excel') }));
+        v.checksView.list = v.checksView.list.map(x => ({ ...x, edit: canRemove && x.scanId ? () => this.openReport(x.scanId, false, true, true) : false, rm: rmFor('check', x.checkId, 'การตรวจ ' + x.checkId + (x.violationId ? ' และเรื่องแจ้ง ' + x.violationId : '') + ' จะไม่แสดงในรายการ รายงาน และไฟล์ Excel') }));
       }
       const ex = S.exp || {}, range = S.exportRange || 'today';
       const exportView = isScans ? {
@@ -201,7 +235,21 @@ export function withScans(Base) {
       } : false;
       if (scansView) scansView.done = S.rmDone || false;
       const rs = S.report && S.report.scan;
+      const ed = S.ed, chip = (on, c) => ({ bg: on ? c : '#fff', fg: on ? '#fff' : c });
+      const editView = isReport && canRemove && S.report ? (ed ? {
+        open: true, busy: ed.busy, msg: ed.msg || false, save: () => this.saveScanEdit(), cancel: () => this.setState({ ed: null }),
+        check: ed.check ? {
+          id: ed.check.check_id, bad: ed.check.result === 'ไม่ตรง', seen: ed.check.seen_plate,
+          setSeen: e => { const val = e.target.value; this.setEd(x => ({ ...x, check: { ...x.check, seen_plate: val } })); },
+          results: [['ตรง', '✓ ตรงกัน', GREEN], ['ไม่ตรง', '✗ ไม่ตรง', RED]].map(([val, label, c]) => ({ label, ...chip(ed.check.result === val, c), pick: () => this.setEd(x => ({ ...x, check: { ...x.check, result: val } })) })),
+        } : false,
+        vios: ed.vios.map((v, i) => { const upd = f => this.setEd(x => ({ ...x, vios: x.vios.map((y, k) => k === i ? { ...y, ...f } : y) }));
+          return { id: v.violation_id, type: v.type, types: LISTS.violation_type.includes(v.type) ? LISTS.violation_type : [v.type, ...LISTS.violation_type],
+            setType: e => upd({ type: e.target.value }), notes: v.notes, setNotes: e => upd({ notes: e.target.value }),
+            states: [['ไม่', 'ยังไม่ปิดเรื่อง', ORANGE], ['ใช่', 'ปิดเรื่องแล้ว', GREEN]].map(([val, label, c]) => ({ label, ...chip(v.resolved === val, c), pick: () => upd({ resolved: val }) })) }; }),
+      } : { open: false, start: () => this.openScanEdit() }) : false;
       const reportView = isReport ? {
+        edit: editView, edDone: S.edDone || false,
         rm: rs ? rmFor('scan', rs.scan_id, 'การสแกน ' + rs.scan_id + [(S.report.check ? ' การตรวจทะเบียน' : ''), ((S.report.violations || []).length ? ' และเรื่องแจ้ง ' + S.report.violations.map(x => x.violation_id).join(', ') : '')].join('') + ' จะไม่แสดงในรายการ รายงาน และไฟล์ Excel') : false,
         loading: !S.reportImg && !S.reportErr, error: S.reportErr || false, img: S.reportImg || false,
         saved: S.reportSaved || false, canShare: !!S.reportCanShare,
@@ -260,13 +308,14 @@ async function drawReport(j) {
     if (!chk) y += text('ไม่ได้ตรวจ', P, 30, GREY);
     else if (chk.result === 'ตรง') y += text('✓ ทะเบียนตรงกับที่ลงไว้ (' + chk.datetime + ')', P, 30, GREEN, 700, null, W - 2 * P);
     else { y += text('✗ ทะเบียนไม่ตรง (' + chk.datetime + ')', P, 30, RED, 800); y += text('ทะเบียนที่พบ: ' + (chk.seen_plate || 'ดูในรูป'), P, 30, RED, 700, null, W - 2 * P); }
+    if (chk && chk.edited_at) y += text('แก้ไขโดย ' + chk.edited_by + ' เมื่อ ' + chk.edited_at, P, 22, GREY, 400, null, W - 2 * P);
     // Offenses
     y += 30; text('การกระทำผิดที่แจ้ง', P, 30, NAVY, 800); y += 50;
     if (!vios.length) y += text('ไม่มี', P, 30, GREY);
     vios.forEach(v => {
       y += text('• ' + v.type + ' (' + v.violation_id + ', ' + v.datetime + ')', P, 28, RED, 700, null, W - 2 * P);
       if (v.notes) y += text(v.notes, P + 28, 26, NAVY, 400, null, W - 2 * P - 28);
-      y += text((v.resolved === 'ใช่' ? 'ปิดเรื่องแล้ว' : 'ยังไม่ปิดเรื่อง') + ' · รูป ' + v.photo_count + ' รูป', P + 28, 24, GREY) + 8;
+      y += text((v.resolved === 'ใช่' ? 'ปิดเรื่องแล้ว' : 'ยังไม่ปิดเรื่อง') + ' · รูป ' + v.photo_count + ' รูป' + (v.edited_at ? ' · แก้ไขโดย ' + v.edited_by + ' เมื่อ ' + v.edited_at : ''), P + 28, 24, GREY, 400, null, W - 2 * P - 28) + 8;
     });
     // Photos, two per row
     const ph = imgs.filter(Boolean);
