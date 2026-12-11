@@ -163,6 +163,10 @@ function doPost(e) {
     if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
     // Remove records (11 Dec 2026): office only. Rows stay in the sheet, marked removed with who, when and why, and
     // drop out of every list, report and export. Photos stay in Drive.
+    if (b.action === 'editScan') {
+      if (s.role !== 'office') { logAccess(s, 'denied', '', b.action); return out({ ok: false, error: 'office only' }); }
+      return out(editScan(b, s));
+    }
     if (b.action === 'removeScan' || b.action === 'removeCheck') {
       if (s.role !== 'office') { logAccess(s, 'denied', '', b.action); return out({ ok: false, error: 'office only' }); }
       return out(removeRecords(b, s));
@@ -933,7 +937,7 @@ function scanReport(b, s) {
   const photos = urls.slice(0, 4).map(photoData).filter(Boolean);
   if (check) delete check.photos;
   logAccess(s, 'view_report', scan.serial, scan.scan_id);
-  return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
+  return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, edited_at: v.edited_at || '', edited_by: v.edited_by || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
 }
 
 function replaceVioPhotos(b, s) {
@@ -1011,4 +1015,51 @@ function removeRecords(b, s) {
   const ids = [].concat(scans.map(x => x.scan_id), checks.map(x => x.check_id), vios.map(x => x.violation_id));
   logAccess(s, 'remove', (scans[0] || checks[0] || {}).serial || '', ids.join(', ') + ' | ' + reason);
   return { ok: true, removed: ids };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Edit records (11 Dec 2026, test copy). Office only. Fixes the plate check and the violations of one scan.
+// Each changed row gets edited_at, edited_by and a line in edit_log ("field: before → after"), and the access log
+// gets the same. Port to register/apps-script.gs with the rest.
+// ─────────────────────────────────────────────────────────────────────────────
+const EDIT_COLS = [['edited_at', 'แก้ไขล่าสุด / Edited at'], ['edited_by', 'แก้ไขโดย / Edited by'], ['edit_log', 'ประวัติการแก้ไข / Edit log']];
+function editRow(name, match, fields, allowed, s) {
+  const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return null;
+  const sh = ensureCols(sh0, EDIT_COLS.map(d => d[0]), EDIT_COLS.map(d => d[1])); const col = headerMap(sh);
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  const i = vals.slice(2).findIndex(r => { const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return !o.removed_at && match(o); });
+  if (i < 0) return null;
+  const row = i + 3, changes = [];
+  allowed.forEach(k => {
+    if (!(k in fields) || !col[k]) return;
+    const cell = sh.getRange(row, col[k]); const before = String(cell.getValue()).trim(); const after = String(fields[k] == null ? '' : fields[k]).trim().slice(0, 500);
+    if (before !== after) { cell.setValue(after); changes.push(k + ': "' + before + '" → "' + after + '"'); }
+  });
+  if (changes.length) {
+    const now = thaiNow(); sh.getRange(row, col.edited_at).setValue(now); sh.getRange(row, col.edited_by).setValue(s.name + ' (' + s.user_id + ')');
+    const logCell = sh.getRange(row, col.edit_log); const old = String(logCell.getValue() || '');
+    logCell.setValue((old ? old + '\n' : '') + now + ' ' + s.name + ': ' + changes.join(' | '));
+  }
+  return changes;
+}
+function editScan(b, s) {
+  const id = String(b.scan_id || '').trim();
+  const scan = rowsOf('Scans').find(x => x.scan_id === id); if (!scan) return { ok: false, error: 'not found' };
+  const log = [];
+  if (b.check) {
+    const c = b.check; if (c.result && ['ตรง', 'ไม่ตรง'].indexOf(c.result) < 0) return { ok: false, error: 'result' };
+    if (c.result === 'ตรง') c.seen_plate = '';
+    const ch = editRow('PlateChecks', o => o.check_id === String(c.check_id || ''), c, ['result', 'seen_plate'], s);
+    if (ch === null) return { ok: false, error: 'check not found' };
+    ch.forEach(x => log.push(c.check_id + ' ' + x));
+  }
+  for (const v of (b.violations || [])) {
+    if ('resolved' in v && ['ใช่', 'ไม่'].indexOf(v.resolved) < 0) return { ok: false, error: 'resolved' };
+    if ('type' in v && !String(v.type || '').trim()) return { ok: false, error: 'type' };
+    const ch = editRow('Violations', o => o.violation_id === String(v.violation_id || '') && o.scan_id === id, v, ['type', 'notes', 'resolved'], s);
+    if (ch === null) return { ok: false, error: 'violation not found' };
+    ch.forEach(x => log.push(v.violation_id + ' ' + x));
+  }
+  if (log.length) logAccess(s, 'edit_scan', scan.serial, id + ' | ' + log.join(' | '));
+  return { ok: true, changed: log.length };
 }

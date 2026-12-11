@@ -57,6 +57,34 @@ const S_FIELD = "width:100%;min-width:0;box-sizing:border-box;font-size:15px;pad
 const S_BACK = "align-self:flex-start;background:transparent;border:0;padding:4px 0;color:#0C2340;font-weight:700;font-size:14px;cursor:pointer;min-height:32px";
 const S_ERR = "color:#B3261E;font-size:13px;font-weight:700";
 
+// Office only. Fix the plate check and the violations of one scan.
+const S_CHIP = (x, c) => `background:${x.bg};color:${x.fg};border:1px solid ${c};border-radius:99px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px`;
+const S_EDFIELD = "font-size:15px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:44px;width:100%;box-sizing:border-box;font-family:inherit";
+function EditBox({ e }) {
+  if (!e.open) return html`<button onClick=${e.start} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">แก้ไขข้อมูล (ผลตรวจทะเบียน การกระทำผิด)</button>`;
+  return html`<div style="background:#fff;border:1px solid #0C2340;border-top:4px solid #E8762B;border-radius:4px;padding:12px;display:flex;flex-direction:column;gap:10px">
+    <div style="font-size:16px;font-weight:800;color:#0C2340">แก้ไขข้อมูล</div>
+    ${e.check ? html`<div style="display:flex;flex-direction:column;gap:6px">
+      <div style="font-size:14px;font-weight:800;color:#0C2340">ตรวจทะเบียนรถ · ${e.check.id}</div>
+      <div style="display:flex;gap:6px">${e.check.results.map(x => html`<button onClick=${x.pick} style=${S_CHIP(x, x.bg === '#fff' ? x.fg : x.bg)}>${x.label}</button>`)}</div>
+      ${e.check.bad ? html`<input value=${e.check.seen} onInput=${e.check.setSeen} placeholder="ทะเบียนที่พบ เช่น 4ขก 1859" style=${S_EDFIELD} />` : ''}
+    </div>` : ''}
+    ${e.vios.map(v => html`<div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid rgba(12,35,64,.12);padding-top:10px">
+      <div style="font-size:14px;font-weight:800;color:#0C2340">การกระทำผิด · ${v.id}</div>
+      <select value=${v.type} onChange=${v.setType} style=${S_EDFIELD}>${v.types.map(t => html`<option value=${t}>${t}</option>`)}</select>
+      <textarea value=${v.notes} onInput=${v.setNotes} rows="3" placeholder="รายละเอียด" style=${S_EDFIELD}></textarea>
+      <div style="display:flex;gap:6px">${v.states.map(x => html`<button onClick=${x.pick} style=${S_CHIP(x, x.bg === '#fff' ? x.fg : x.bg)}>${x.label}</button>`)}</div>
+    </div>`)}
+    ${!e.check && !e.vios.length ? html`<div style="font-size:13px;color:#5B6B85">การสแกนนี้ไม่มีผลตรวจทะเบียนหรือการกระทำผิดให้แก้ไข</div>` : ''}
+    <div style="font-size:12px;color:#5B6B85">ระบบเก็บค่าเดิม ผู้แก้ไข และเวลาไว้ในชีต</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button onClick=${e.cancel} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px">ยกเลิก</button>
+      <button onClick=${e.save} disabled=${e.busy} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px">${e.busy ? 'กำลังบันทึก…' : 'บันทึกการแก้ไข'}</button>
+    </div>
+    ${e.msg ? html`<div style=${S_ERR}>${e.msg}</div>` : ''}
+  </div>`;
+}
+
 // Office only. Pick a reason, then confirm. The rows stay in the sheet, marked removed.
 function RemoveBox({ r }) {
   if (!r.open) return html`<button onClick=${r.start} style="align-self:flex-start;background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${r.label}</button>`;
@@ -432,6 +460,9 @@ ${when(v.isReport, () => html`
   ${when(v.reportView.error, () => html`<div style=${S_ERR}>${v.reportView.error}</div>`)}
   ${when(v.reportView.saved, () => html`
     <div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.reportView.saved}</div>`)}
+  ${when(v.reportView.edDone, () => html`
+    <div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.reportView.edDone}</div>`)}
+  ${when(v.reportView.img && v.reportView.edit, () => html`<${EditBox} e=${v.reportView.edit} />`)}
   ${when(v.reportView.img, () => html`
     <div style="display:flex;flex-direction:column;gap:8px">
       ${when(v.reportView.canShare, () => html`
@@ -490,6 +521,7 @@ ${when(v.isChecks, () => html`
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           ${each(x.photos, src => html`<img src=${src} alt="รูปถ่าย" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.16)" />`)}
         </div>`)}
+      ${when(x.edit, () => html`<button onClick=${x.edit} style="align-self:flex-start;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">แก้ไข</button>`)}
       ${when(x.rm, () => html`<${RemoveBox} r=${x.rm} />`)}
     </div>`)}
   ${when(v.checksView.empty, () => html`<div style="font-size:14px;color:#5B6B85">— ยังไม่มีรายการ</div>`)}
