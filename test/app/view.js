@@ -58,7 +58,7 @@ const S_BACK = "align-self:flex-start;background:transparent;border:0;padding:4p
 const S_ERR = "color:#B3261E;font-size:13px;font-weight:700";
 
 export function view(v) {
-  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit'].find(k => v[k]) + ':' + (v.rec?.serial || '');
+  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
   return html`
 <div style="max-width:430px;margin:0 auto;min-height:100vh;background:#EEF1F6;display:flex;flex-direction:column;position:relative;box-shadow:0 0 0 1px rgba(12,35,64,.12)">
@@ -183,6 +183,10 @@ ${when(v.isScan, () => html`
       <span style="flex:1">${v.welcome}</span>
       <button onClick=${v.closeWelcome} style="background:transparent;border:0;color:#145A2B;font-size:18px;cursor:pointer;min-width:32px;min-height:32px">×</button>
     </div>`)}
+  ${when(v.isScan, () => html`
+    <button onClick=${v.openChecks} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #1B7F3B;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
+      ${I('id-card', 18, { stroke: 2 })}รายการตรวจทะเบียนรถทั้งหมด
+    </button>`)}
   ${when(v.canSearch, () => html`
     <button onClick=${v.openHistory} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #E8762B;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
       ${I('clipboard-list', 18, { stroke: 2 })}ประวัติการกระทำผิดทั้งหมด · ${v.openVioCount} เรื่องค้าง
@@ -242,7 +246,9 @@ ${when(v.isRecord, () => html`
           <div style="font-family:'JetBrains Mono',monospace;font-size:24px;font-weight:800;color:#0C2340;line-height:1.2">${v.quickCheck.registered}</div>
         </div>
         ${when(v.quickCheck.ok, () => html`
-          <div style="background:#E4F4E8;color:#1B7F3B;border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">✓ ทะเบียนตรงกัน</div>`)}
+          <div style="background:#E4F4E8;color:#1B7F3B;border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">✓ ทะเบียนตรงกัน · บันทึกแล้ว</div>`)}
+        ${when(v.quickCheck.saving, () => html`
+          <div style="background:#F7F8FB;color:#5B6B85;border-radius:4px;padding:10px 12px;font-weight:700;font-size:15px">กำลังบันทึก…</div>`)}
         ${when(v.quickCheck.notChecked, () => html`
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <button onClick=${v.quickCheck.onOk} style="background:#1B7F3B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:17px;cursor:pointer;min-height:52px">✓ ตรงกัน</button>
@@ -329,6 +335,43 @@ ${when(v.isRecord, () => html`
     <button onClick=${v.rescan} style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));margin-top:4px;display:flex;align-items:center;justify-content:center;gap:10px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:16px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-shadow:0 6px 20px rgba(12,35,64,.25)">
       ${I('qr-code', 22, { color: '#fff', stroke: 2 })}สแกนป้ายถัดไป
     </button>`)}
+</div>`)}
+
+${when(v.isChecks, () => html`
+<div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
+  <button onClick=${v.back} style=${S_BACK}>← กลับ</button>
+  <div style="display:flex;align-items:flex-end;gap:12px">
+    <div style="flex:1;min-width:0">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.14em;color:#1B7F3B">PLATE CHECKS</div>
+      <div style="font-size:22px;font-weight:800;color:#0C2340">รายการ<span style="color:#E8762B">ตรวจทะเบียนรถ</span></div>
+      <div style="font-size:13px;color:#5B6B85">${v.checksView.summary}</div>
+    </div>
+    <${Pet} p=${cast.history} height=${76} />
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+    ${each(v.checksView.filters, f => html`
+      <button onClick=${f.pick} style="background:${f.bg};color:${f.fg};border:1px solid #0C2340;border-radius:99px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${f.label}</button>`)}
+  </div>
+  ${when(v.checksView.loading, () => html`<div style="font-size:14px;color:#5B6B85">กำลังโหลด…</div>`)}
+  ${when(v.checksView.error, () => html`<div style=${S_ERR}>${v.checksView.error}</div>`)}
+  ${each(v.checksView.list, x => html`
+    <div style="border:1px solid rgba(12,35,64,.12);border-left:5px solid ${x.color};background:#fff;border-radius:4px;padding:11px 12px;display:flex;flex-direction:column;gap:4px;box-shadow:0 4px 16px rgba(12,35,64,.06)">
+      <div style="display:flex;justify-content:space-between;gap:8px"><button onClick=${x.open} style="background:transparent;border:0;padding:0;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;color:#0C2340;text-decoration:underline;cursor:pointer">${x.serial}</button><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5B6B85">${x.datetime}</span></div>
+      <div style="font-weight:800;color:${x.color};font-size:15px">${x.result}</div>
+      <div style="font-size:13px;color:#13233B">${x.unit}</div>
+      <div style="font-size:13px;color:#13233B">ทะเบียนที่ลงไว้ <span style="font-family:'JetBrains Mono',monospace;font-weight:700">${x.registered}</span></div>
+      ${when(x.seen, () => html`<div style="font-size:13px;color:#B3261E">ทะเบียนที่พบ <span style="font-family:'JetBrains Mono',monospace;font-weight:700">${x.seen}</span></div>`)}
+      <div style="font-size:12px;color:#5B6B85">${x.by}</div>
+      ${when(x.photoBtns.length, () => html`
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${each(x.photoBtns, b => html`<button onClick=${b.show} style="background:#fff;border:1px solid #0C2340;border-radius:99px;padding:4px 12px;font-size:12px;font-weight:700;color:#0C2340;cursor:pointer;min-height:30px">${b.label}</button>`)}
+        </div>`)}
+      ${when(x.photos.length, () => html`
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          ${each(x.photos, src => html`<img src=${src} alt="รูปถ่าย" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.16)" />`)}
+        </div>`)}
+    </div>`)}
+  ${when(v.checksView.empty, () => html`<div style="font-size:14px;color:#5B6B85">— ยังไม่มีรายการ</div>`)}
 </div>`)}
 
 ${when(v.isHistory, () => html`

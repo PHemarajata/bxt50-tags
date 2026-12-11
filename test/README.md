@@ -34,6 +34,10 @@ attached and a box for the plate seen. The note saved reads "ทะเบีย�
 one-tap offenses sit under it. Every report still needs 2 photos. Add more types in `OFFENSES` in `app/offense.js`.
 The committee sees none of this.
 
+Every plate check is saved in a PlateChecks tab, matches included. A mismatch row also points to its violation and photos.
+The scan screen has a button for the list of all checks (every role), with filters and the photos on tap. The script
+side is in `mock/apps-script.gs` (actions plateCheck, plateChecks, checkPhoto) and still needs porting to the live script.
+
 ## Rebuilding
 
 From this folder, with `out/` holding the workbook and three test photos (`out/photo1.jpg` to `photo3.jpg`):

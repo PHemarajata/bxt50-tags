@@ -150,6 +150,10 @@ function doPost(e) {
     if (b.action === 'photo') return out(getPhoto(b, s));
     if (b.action === 'data') return out(getData(s));
     if (b.action === 'log') { logAccess(s, 'view', b.serial, b.detail || ''); return out({ ok: true }); }
+    // Plate checks (11 Dec 2026): guards and the office record every check, the list is open to every signed-in role.
+    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(addPlateCheck(b.serial, 'ตรง', '', '', '', s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'plateChecks') return out(listPlateChecks(s));
+    if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
     const pinOk = () => { const u = users().find(x => x.user_id === s.user_id && x.active); return !!u && u.pin_hash === hashPin(b.pin || ''); };
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
@@ -158,7 +162,9 @@ function doPost(e) {
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
       if (!pinOk()) return out({ ok: false, error: 'pin' });
-      return out(addViolation(b, s));
+      const r = addViolation(b, s);
+      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s);
+      return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
     const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem'];
@@ -228,7 +234,7 @@ function addViolation(b, s) {
   Object.keys(f).forEach(k => { if (col[k]) rowVals[col[k] - 1] = f[k] == null ? '' : String(f[k]); });
   sh.appendRow(rowVals);
   logAccess(s, 'violation', f.serial, id + ' | ' + photos.length + ' photos | ' + Object.keys(f).filter(k => ['violation_id', 'serial', 'photos'].indexOf(k) < 0 && String(f[k]).trim()).map(k => k + ': "' + f[k] + '"').join(' | '));
-  return { ok: true, violation_id: id };
+  return { ok: true, violation_id: id, photos: f.photos };
 }
 
 function setPin(b, s) {
@@ -819,4 +825,46 @@ function importRegistry(apply) {
   if (!itemsDone) append(itemsSh, TAB_DEFS.OpenItems, P.items.map((x, i) => Object.assign(x, { item_id: 'OI' + ('000' + (i + 1)).slice(-4), opened_on: stamp, closed_on: x.item_state === 'ปิด' ? stamp : '', closed_by: x.item_state === 'ปิด' ? who : '' })));
   logAccess({ user_id: 'import', name: who, role: 'office' }, 'import_registry', '', counts);
   ui.alert(summary);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PLATE CHECKS (11 Dec 2026, test copy first). After a scan, a guard or the office says whether the plate on the car
+// matches the plate on file. Both answers go in the PlateChecks tab. A mismatch is also a violation with photos,
+// and its row here points to that violation. Port to register/apps-script.gs before the live app gets the feature.
+// ─────────────────────────────────────────────────────────────────────────────
+const PLATECHECK_DEF = [['check_id', 'เลขที่ / ID'], ['datetime', 'วัน-เวลา / Date-time'], ['serial', 'เลขป้าย / Tag'], ['room_no', 'เลขห้อง / Unit'],
+  ['address_no', 'บ้านเลขที่ / House no.'], ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['seen_plate', 'ทะเบียนที่พบ / Plate seen'],
+  ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by']];
+function plateCheckTab() {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('PlateChecks');
+  if (!sh) { sh = ss.insertSheet('PlateChecks'); sh.getRange(1, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[0])]); sh.getRange(2, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[1])]); sh.setFrozenRows(2); }
+  return ensureCols(sh, PLATECHECK_DEF.map(d => d[0]), PLATECHECK_DEF.map(d => d[1]));
+}
+function addPlateCheck(serial, result, seen, violationId, photos, s) {
+  serial = String(serial || '').trim().toUpperCase(); if (!serial) return { ok: false, error: 'serial' };
+  const tag = readTab('Tags').find(t => t.serial === serial) || {};
+  const sh = plateCheckTab(); const col = headerMap(sh);
+  const id = 'PC' + ('0000' + (Math.max(0, sh.getLastRow() - 2) + 1)).slice(-4);
+  const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
+  const f = { check_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
+    seen_plate: seen || '', result, violation_id: violationId || '', photos: photos || '', checked_by: s.name };
+  const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
+  sh.appendRow(row);
+  logAccess(s, 'plate_check', serial, id + ' | ' + result);
+  return { ok: true, check_id: id, datetime: f.datetime };
+}
+function listPlateChecks(s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('PlateChecks'); if (!sh || sh.getLastRow() < 3) return { ok: true, checks: [] };
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0];
+  const checks = vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { o[k] = String(r[j]).trim(); }); o.photo_count = o.photos ? o.photos.split('\n').filter(Boolean).length : 0; delete o.photos; return o; }).reverse().slice(0, 500);
+  return { ok: true, checks };
+}
+function getCheckPhoto(b, s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('PlateChecks'); if (!sh) return { ok: false, error: 'no checks' };
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const k = vals[0];
+  const r = vals.slice(2).find(x => x[k.indexOf('check_id')] === String(b.check_id)); if (!r) return { ok: false, error: 'not found' };
+  const url = String(r[k.indexOf('photos')] || '').split('\n').filter(Boolean)[+b.n || 0]; const m = url && url.match(/[-\w]{25,}/); if (!m) return { ok: false, error: 'no photo' };
+  const blob = DriveApp.getFileById(m[0]).getBlob();
+  logAccess(s, 'view_photo', r[k.indexOf('serial')], String(b.check_id));
+  return { ok: true, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
 }
