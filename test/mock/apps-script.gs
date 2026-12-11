@@ -161,6 +161,12 @@ function doPost(e) {
     // Swap the photos of a violation already saved, e.g. for clearer ones from the camera roll. Old files stay in Drive.
     if (b.action === 'replaceVioPhotos') return (s.role === 'office' || s.role === 'guard') ? out(replaceVioPhotos(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
+    // Remove records (11 Dec 2026): office only. Rows stay in the sheet, marked removed with who, when and why, and
+    // drop out of every list, report and export. Photos stay in Drive.
+    if (b.action === 'removeScan' || b.action === 'removeCheck') {
+      if (s.role !== 'office') { logAccess(s, 'denied', '', b.action); return out({ ok: false, error: 'office only' }); }
+      return out(removeRecords(b, s));
+    }
     const pinOk = () => { const u = users().find(x => x.user_id === s.user_id && x.active); return !!u && u.pin_hash === hashPin(b.pin || ''); };
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
@@ -347,7 +353,7 @@ function readTab(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
   const keys = vals[0].map(k => String(k).trim());
-  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.serial);
+  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.serial && !o.removed_at);
 }
 function getData(s) {
   let tags = readTab('Tags'), vios = readTab('Violations');
@@ -863,7 +869,7 @@ function addPlateCheck(serial, result, seen, violationId, photos, s, scanId) {
 function listPlateChecks(s) {
   const sh = SpreadsheetApp.getActive().getSheetByName('PlateChecks'); if (!sh || sh.getLastRow() < 3) return { ok: true, checks: [] };
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0];
-  const checks = vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { o[k] = String(r[j]).trim(); }); o.photo_count = o.photos ? o.photos.split('\n').filter(Boolean).length : 0; delete o.photos; return o; }).reverse().slice(0, 500);
+  const checks = vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { o[k] = String(r[j]).trim(); }); o.photo_count = o.photos ? o.photos.split('\n').filter(Boolean).length : 0; delete o.photos; return o; }).filter(o => !o.removed_at).reverse().slice(0, 500);
   return { ok: true, checks };
 }
 function getCheckPhoto(b, s) {
@@ -892,7 +898,7 @@ function simpleTab(name, def) {
 function rowsOf(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
-  return vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; });
+  return vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => !o.removed_at);
 }
 function addScan(b, s) {
   const serial = String(b.serial || '').trim().toUpperCase().slice(0, 40); if (!serial) return { ok: false, error: 'serial' };
@@ -963,4 +969,46 @@ function scanExport(b, s) {
   });
   logAccess(s, 'export_scans', '', rows.length + ' scans');
   return { ok: true, rows, today };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Remove records (11 Dec 2026, test copy). Marks rows removed instead of deleting them, so the sheet keeps the
+// history and the office can undo it by clearing removed_at. Port to register/apps-script.gs with the rest.
+// removeScan: the scan, its plate checks and its violations. removeCheck: the plate check and the violation it raised.
+// ─────────────────────────────────────────────────────────────────────────────
+const REMOVE_REASONS = ['ทดสอบระบบ', 'บันทึกซ้ำ', 'บันทึกผิด'];
+const REMOVE_COLS = [['removed_at', 'ลบเมื่อ / Removed at'], ['removed_by', 'ลบโดย / Removed by'], ['remove_reason', 'เหตุผลที่ลบ / Reason']];
+function markRemoved(name, match, s, reason) {
+  const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return [];
+  const sh = ensureCols(sh0, REMOVE_COLS.map(d => d[0]), REMOVE_COLS.map(d => d[1])); const col = headerMap(sh);
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  const done = [], now = thaiNow(), by = s.name + ' (' + s.user_id + ')';
+  vals.slice(2).forEach((r, i) => {
+    const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); });
+    if (o.removed_at || !match(o)) return;
+    sh.getRange(i + 3, col.removed_at).setValue(now); sh.getRange(i + 3, col.removed_by).setValue(by); sh.getRange(i + 3, col.remove_reason).setValue(reason);
+    done.push(o);
+  });
+  return done;
+}
+function removeRecords(b, s) {
+  const reason = String(b.reason || '').trim();
+  if (REMOVE_REASONS.indexOf(reason) < 0) return { ok: false, error: 'reason' };
+  let scans = [], checks = [], vios = [];
+  if (b.action === 'removeScan') {
+    const id = String(b.scan_id || '').trim(); if (!id) return { ok: false, error: 'scan_id' };
+    scans = markRemoved('Scans', o => o.scan_id === id, s, reason);
+    if (!scans.length) return { ok: false, error: 'not found' };
+    checks = markRemoved('PlateChecks', o => o.scan_id === id, s, reason);
+    vios = markRemoved('Violations', o => o.scan_id === id, s, reason);
+  } else {
+    const id = String(b.check_id || '').trim(); if (!id) return { ok: false, error: 'check_id' };
+    checks = markRemoved('PlateChecks', o => o.check_id === id, s, reason);
+    if (!checks.length) return { ok: false, error: 'not found' };
+    const vid = checks[0].violation_id;
+    if (vid) vios = markRemoved('Violations', o => o.violation_id === vid, s, reason);
+  }
+  const ids = [].concat(scans.map(x => x.scan_id), checks.map(x => x.check_id), vios.map(x => x.violation_id));
+  logAccess(s, 'remove', (scans[0] || checks[0] || {}).serial || '', ids.join(', ') + ' | ' + reason);
+  return { ok: true, removed: ids };
 }

@@ -57,6 +57,24 @@ const S_FIELD = "width:100%;min-width:0;box-sizing:border-box;font-size:15px;pad
 const S_BACK = "align-self:flex-start;background:transparent;border:0;padding:4px 0;color:#0C2340;font-weight:700;font-size:14px;cursor:pointer;min-height:32px";
 const S_ERR = "color:#B3261E;font-size:13px;font-weight:700";
 
+// Office only. Pick a reason, then confirm. The rows stay in the sheet, marked removed.
+function RemoveBox({ r }) {
+  if (!r.open) return html`<button onClick=${r.start} style="align-self:flex-start;background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${r.label}</button>`;
+  return html`<div style="background:#FDECEA;border:1px solid #B3261E;border-radius:4px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+    <div style="font-size:14px;font-weight:800;color:#B3261E">ลบรายการ</div>
+    <div style="font-size:13px;color:#13233B">${r.what} ระบบยังเก็บประวัติไว้ในชีต</div>
+    <div style="font-size:13px;font-weight:700;color:#13233B">เหตุผล</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">
+      ${r.reasons.map(x => html`<button onClick=${x.pick} style="background:${x.bg};color:${x.fg};border:1px solid #B3261E;border-radius:99px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${x.label}</button>`)}
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button onClick=${r.cancel} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px">ยกเลิก</button>
+      <button onClick=${r.go} disabled=${!r.ready} style="background:${r.ready ? '#B3261E' : '#E8A9A4'};color:#fff;border:0;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:${r.ready ? 'pointer' : 'default'};min-height:44px">${r.busy ? 'กำลังลบ…' : 'ยืนยันลบ'}</button>
+    </div>
+    ${r.msg ? html`<div style=${S_ERR}>${r.msg}</div>` : ''}
+  </div>`;
+}
+
 export function view(v) {
   const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
@@ -387,6 +405,7 @@ ${when(v.isScans, () => html`
         <button onClick=${v.exportView.save} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">บันทึกไฟล์</button>
       </div>`)}
   </div>
+  ${when(v.scansView.done, () => html`<div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.scansView.done}</div>`)}
   <div style="font-size:13px;color:#13233B">แตะรายการเพื่อดูรายงาน ระบบจะบันทึกรูปรายงานลงเครื่องให้ทันที</div>
   <div style="display:flex;flex-wrap:wrap;gap:8px">
     ${each(v.scansView.filters, f => html`
@@ -434,6 +453,7 @@ ${when(v.isReport, () => html`
       </div>`)}
     <img src=${v.reportView.img} alt="รายงานการสแกน" style="width:100%;border-radius:4px;border:1px solid rgba(12,35,64,.16);background:#fff;-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto" />
   `)}
+  ${when(v.reportView.rm, () => html`<${RemoveBox} r=${v.reportView.rm} />`)}
 </div>`)}
 
 ${when(v.isChecks, () => html`
@@ -453,6 +473,7 @@ ${when(v.isChecks, () => html`
   </div>
   ${when(v.checksView.loading, () => html`<div style="font-size:14px;color:#5B6B85">กำลังโหลด…</div>`)}
   ${when(v.checksView.error, () => html`<div style=${S_ERR}>${v.checksView.error}</div>`)}
+  ${when(v.checksView.done, () => html`<div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.checksView.done}</div>`)}
   ${each(v.checksView.list, x => html`
     <div style="border:1px solid rgba(12,35,64,.12);border-left:5px solid ${x.color};background:#fff;border-radius:4px;padding:11px 12px;display:flex;flex-direction:column;gap:4px;box-shadow:0 4px 16px rgba(12,35,64,.06)">
       <div style="display:flex;justify-content:space-between;gap:8px"><button onClick=${x.open} style="background:transparent;border:0;padding:0;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;color:#0C2340;text-decoration:underline;cursor:pointer">${x.serial}</button><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5B6B85">${x.datetime}</span></div>
@@ -469,6 +490,7 @@ ${when(v.isChecks, () => html`
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
           ${each(x.photos, src => html`<img src=${src} alt="รูปถ่าย" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.16)" />`)}
         </div>`)}
+      ${when(x.rm, () => html`<${RemoveBox} r=${x.rm} />`)}
     </div>`)}
   ${when(v.checksView.empty, () => html`<div style="font-size:14px;color:#5B6B85">— ยังไม่มีรายการ</div>`)}
 </div>`)}

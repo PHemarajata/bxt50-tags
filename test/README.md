@@ -56,6 +56,21 @@ share sheet, or "บันทึกไฟล์" saves it. Script action `scanEx
 
 ## Version
 
+## Photo storage
+
+Test photos are kept in the phone's IndexedDB (`bxt-test:photos`), not localStorage. Phone browsers give localStorage
+about 5 MB, a few photos fill it, and build 16 and earlier then dropped every photo the next time the app opened.
+Build 17 moves any photos still in localStorage into IndexedDB. A red line under the purple bar means the phone
+refused to store a photo.
+
+## Removing records
+
+Office only. On a scan report, "ลบรายการสแกนนี้" removes the scan, its plate check and its violations. On the plate
+check list, "ลบ" removes the check and the violation it raised. A reason is required (ทดสอบระบบ, บันทึกซ้ำ, บันทึกผิด).
+Rows are not deleted. They get `removed_at`, `removed_by` and `remove_reason`, drop out of every list, report and
+export, and can be brought back by clearing `removed_at`. Actions `removeScan` and `removeCheck` are only in
+`mock/apps-script.gs` so far.
+
 The purple bar shows `BUILD` from `mock/backend.js`. Raise it with every change so an old cached build is easy to spot.
 
 ## Flashlight

@@ -65,7 +65,7 @@ export function withScans(Base) {
 
     async openScans() {
       this.stopCam && this.stopCam();
-      this.setState({ screen: 'scans', scans: null, scansErr: '', scanFilter: 'all' });
+      this.setState({ screen: 'scans', scans: null, scansErr: '', scanFilter: 'all', rm: null, rmDone: '' });
       try { const j = await this.post({ action: 'scans' }); this.setState({ scans: j && j.ok ? j.scans : [], scansErr: j && j.ok ? '' : 'โหลดไม่สำเร็จ' }); }
       catch (e) { this.setState({ scans: [], scansErr: 'โหลดไม่สำเร็จ' }); }
     }
@@ -129,6 +129,22 @@ export function withScans(Base) {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
+    // Remove a scan (with its plate check and violations) or one plate check. Office only. The sheet keeps the rows,
+    // marked removed with who, when and why, so nothing is lost for good.
+    openRemove(kind, id) { this.setState({ rm: { kind, id, reason: '', busy: false, msg: '' } }); }
+    async doRemove() {
+      const r = this.state.rm; if (!r || !r.reason || r.busy) return;
+      this.setState({ rm: { ...r, busy: true, msg: '' } });
+      try {
+        const j = await this.post(r.kind === 'scan' ? { action: 'removeScan', scan_id: r.id, reason: r.reason } : { action: 'removeCheck', check_id: r.id, reason: r.reason });
+        if (!j || !j.ok) throw new Error(j && j.error === 'office only' ? 'ลบได้เฉพาะสำนักงานนิติฯ' : 'ลบไม่สำเร็จ ลองอีกครั้ง');
+        const note = 'ลบแล้ว: ' + j.removed.join(', ') + ' (' + r.reason + ')';
+        if (r.kind === 'scan') await this.openScans(); else await this.openChecks();
+        this.setState({ rm: null, rmDone: note });
+        this.load && this.load();
+      } catch (e) { this.setState({ rm: { ...r, busy: false, msg: e.message } }); }
+    }
+
     // Replaces every photo of one violation with the ones picked (camera roll or camera), then redraws the report.
     async replacePhotos(id, e) {
       const files = Array.from(e.target.files || []).slice(0, 6); e.target.value = '';
@@ -164,13 +180,29 @@ export function withScans(Base) {
             by: (x.source || '') + ' · ' + (x.scanned_by || ''), tags: issues.join(' · '), hasTags: issues.length > 0, plateOk: x.plate_result === 'ตรง' ? '✓ ทะเบียนตรง' : false, open: () => this.openReport(x.scan_id) };
         }),
       } : false;
+      // Remove panel, shared by the report screen and the plate check list.
+      const canRemove = S.role === 'office';
+      const rmFor = (kind, id, what) => {
+        if (!canRemove) return false;
+        const r = S.rm && S.rm.kind === kind && S.rm.id === id ? S.rm : null;
+        if (!r) return { open: false, start: () => this.openRemove(kind, id), label: kind === 'scan' ? 'ลบรายการสแกนนี้' : 'ลบ' };
+        return { open: true, what, reasons: ['ทดสอบระบบ', 'บันทึกซ้ำ', 'บันทึกผิด'].map(x => ({ label: x, pick: () => this.setState({ rm: { ...r, reason: x, msg: '' } }), bg: r.reason === x ? RED : '#fff', fg: r.reason === x ? '#fff' : RED })),
+          ready: !!r.reason && !r.busy, busy: r.busy, go: () => this.doRemove(), cancel: () => this.setState({ rm: null }), msg: r.msg || false };
+      };
+      if (v.checksView) {
+        v.checksView.done = S.rmDone || false;
+        v.checksView.list = v.checksView.list.map(x => ({ ...x, rm: rmFor('check', x.checkId, 'การตรวจ ' + x.checkId + (x.violationId ? ' และเรื่องแจ้ง ' + x.violationId : '') + ' จะไม่แสดงในรายการ รายงาน และไฟล์ Excel') }));
+      }
       const ex = S.exp || {}, range = S.exportRange || 'today';
       const exportView = isScans ? {
         ranges: [['today', 'เฉพาะวันนี้'], ['all', 'ทั้งหมด']].map(([id, label]) => ({ label, pick: () => this.setState({ exportRange: id, exp: null }), bg: range === id ? NAVY : '#fff', fg: range === id ? '#fff' : NAVY })),
         build: () => this.buildExport(), busy: !!ex.busy, notBusy: !ex.busy, msg: ex.msg || false, msgColor: ex.err ? RED : ex.file ? GREEN : GREY,
         ready: !!ex.file, canShare: !!ex.canShare, share: () => this.shareExport(), save: () => this.saveExport(),
       } : false;
+      if (scansView) scansView.done = S.rmDone || false;
+      const rs = S.report && S.report.scan;
       const reportView = isReport ? {
+        rm: rs ? rmFor('scan', rs.scan_id, 'การสแกน ' + rs.scan_id + [(S.report.check ? ' การตรวจทะเบียน' : ''), ((S.report.violations || []).length ? ' และเรื่องแจ้ง ' + S.report.violations.map(x => x.violation_id).join(', ') : '')].join('') + ' จะไม่แสดงในรายการ รายงาน และไฟล์ Excel') : false,
         loading: !S.reportImg && !S.reportErr, error: S.reportErr || false, img: S.reportImg || false,
         saved: S.reportSaved || false, canShare: !!S.reportCanShare,
         hint: S.reportCanShare ? 'แตะ "บันทึกลงรูปภาพ" แล้วเลือก "บันทึกรูปภาพ" (Save Image) หรือกดค้างที่รูปแล้วเลือก "บันทึกไปยังรูปภาพ"' : 'กดค้างที่รูปแล้วเลือก "บันทึกไปยังรูปภาพ" หรือแตะ "บันทึกเป็นไฟล์"',
