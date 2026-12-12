@@ -610,20 +610,44 @@ function newTagRow(col, width, serial, fields) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ONE-TIME IMPORT from the office registry workbook (v7 layout)
-// 1. In this spreadsheet: File → Import → Upload the workbook → "Insert new sheet(s)".
-//    Rename the main tab (ฐานข้อมูลทะเบียนรถลูกบ้าน) to Registry, and the review tab (รายการรอตรวจสอบ) to Review.
+// ONE-TIME IMPORT from the office registry workbook, v8 layout (ลิสต์คุณโบว์หลังอัพเดตล่าสุด, 12 Dec 2026)
+// 1. In this spreadsheet: File → Import → Upload ทะเบียนรถลูกบ้าน_และสิทธิ์จอดรถ_2569-v8.xlsx → "Insert new sheet(s)".
+//    Rename the main tab (ฐานข้อมูลทะเบียนรถลูกบ้าน) to Registry. The clean table v8-units-clean.csv also works as the
+//    Registry tab: it has the same headers. Do not import the old review tab (รายการรอตรวจสอบ, 5 Dec 2026): v8 column T
+//    (เรื่องที่ยังรอนิติฯ ตอบ) replaces it. A tab named Review is ignored and listed in the report.
 // 2. Menu Tag Register → "Import registry: preview". Nothing is written except the "Import report" tab.
 // 3. Fix what the report asks in the workbook, import again, and repeat until the report is clean enough.
-// 4. Menu → "Import registry: apply". Units, Tags, Plates and OpenItems are filled. Delete the Registry and Review tabs after.
+// 4. Menu → "Import registry: apply". Units, Tags, Plates and OpenItems are filled. Delete the Registry tab after.
+// Columns are found by the start of their header text, so their order does not matter. The import stops if a v8
+// column is missing, so the older list (ลิสต์คุณโบว์, v7) cannot be imported by mistake.
+// v8 columns S to Y:  S สถานะตรวจ v8          not stored (column T says the same thing per unit)
+//                     T เรื่องที่ยังรอนิติฯ ตอบ    one open OpenItems row per unit, and the unit's juristic_priority
+//                     U สิ่งที่แก้ใน v8           not stored (history stays in the workbook's บันทึกการแก้ไข v8 tab)
+//                     V เบอร์เจ้าของร่วม          Units.owner_phone, ahead of column K
+//                     W ชื่อผู้เช่า, X เบอร์ผู้เช่า   Units.tenant_title, tenant_first_name, tenant_last_name, tenant_phone(_2)
+//                     Y สัญญาเช่าสิ้นสุด          Units.lease_end, and expiry_date and lease_end on the unit's CR and MR tags
 // Free-text notes are split into fields. A note part the import does not recognise is kept in notes and listed in the report.
 // ─────────────────────────────────────────────────────────────────────────────
 const REG_HEAD = { address_no: 'บ้านเลขที่', room_no: 'ยูนิตที่', resident_type: 'สถานะผู้อยู่อาศัย', fee: 'สถานะค่าส่วนกลาง',
-  serial: ['เลขป้าย', 'นัมเบอร์ป้าย', 'นัมเบอร์คูปอง'], // the last spelling only reads v7's old header
-  status: 'สถานะสติ๊กเกอร์', name: 'ชื่อ-นามสกุล', phone: 'เบอร์โทรศัพท์', plate1: 'ทะเบียนรถยนต์', plate2: 'ทะเบียนมอเตอร์ไซค์', rent: 'ค่าเช่าจอด',
-  rent_start: 'วันเริ่มสัญญาเช่าจอด', notes: 'หมายเหตุ', check: 'ผลตรวจเทียบ', or_serial: ['เลขป้ายส้ม', 'เลขบัตรส้ม'] };
+  serial: 'นัมเบอร์ป้าย', status: 'สถานะสติ๊กเกอร์', name: 'ชื่อ-นามสกุล', phone: 'เบอร์โทรศัพท์', plate1: 'ทะเบียนรถยนต์', plate2: 'ทะเบียนมอเตอร์ไซค์', rent: 'ค่าเช่าจอด',
+  rent_start: 'วันเริ่มสัญญาเช่าจอด', notes: 'หมายเหตุ', check: 'ผลตรวจเทียบ', or_serial: 'เลขป้ายส้ม',
+  v8_state: 'สถานะตรวจ v8', open_q: 'เรื่องที่ยังรอนิติฯ ตอบ', v8_change: 'สิ่งที่แก้ใน v8', owner_phone: 'เบอร์เจ้าของร่วม',
+  tenant_name: 'ชื่อผู้เช่า', tenant_phone: 'เบอร์ผู้เช่า', lease_end: 'สัญญาเช่าสิ้นสุด' };
 const REG_STATUS = { 'อัปเดตแล้ว (ปี 69)': 'ใช้งาน', 'รอดำเนินการ / ยังไม่รับ': 'รอรับ', 'หมดอายุ / ระงับสิทธิ์': 'หมดอายุ', 'ยกเลิก / คืนสติ๊กเกอร์แล้ว': 'ยกเลิก' };
-const REG_SOURCE = 'ทะเบียน v7';
+// The office calls v8 ลิสต์คุณโบว์หลังอัพเดตล่าสุด. This text goes in Plates.source and in updated_by.
+const REG_SOURCE = 'ลิสต์คุณโบว์หลังอัพเดตล่าสุด';
+const REG_SOURCES = [REG_SOURCE, 'ทะเบียน v7']; // a rerun never appends the plates twice
+// v8 column T is free text. Each part (split on " / ") is matched to a fixed issue. The first match in this list wins
+// for the part, and the most urgent of the unit's issues becomes its juristic_priority. Text that matches nothing
+// keeps a blank issue and is listed in the report.
+const V8_ISSUES = [[/ป้ายแดง/, 'รอป้ายทะเบียนถาวร'], [/ป้ายส้ม|คันที่ 2/, 'ยืนยันรถและป้ายส้ม'], [/วันเริ่มเช่า/, 'หาวันเริ่มเช่า'],
+  [/แจ้งเจ้าของเรื่องกติกา/, 'แจ้งเจ้าของเรื่องกติกา'], [/อยู่กับห้องไหน|ใช้ป้ายไหน/, 'ตรวจสอบป้ายซ้ำ'], [/ใครอยู่/, 'ยืนยันผู้ครอบครอง'],
+  [/ชื่อ|เบอร์|สิ้นสุดสัญญา/, 'ยืนยันชื่อและเบอร์'], [/ทะเบียน|ใบเซ็นรับ|สมุดออกป้าย/, 'ตรวจทะเบียนกับใบเซ็นรับ']];
+const v8Issues = text => String(text || '').split(' / ').map(part => (V8_ISSUES.find(x => x[0].test(part)) || [null, ''])[1]);
+// "31 ต.ค. 2570" → "31 ต.ค. 70", the form the app and the office page use.
+const shortBE = v => String(v || '').trim().replace(/^(\d{1,2} \S+) 25(\d\d)$/, '$1 $2');
+// "3/34 ห้อง 303" for anything the office reads.
+const unitLabel = (house, room) => house && room ? house + ' ห้อง ' + room : house || room || '';
 function importRegistryPreview() { importRegistry(false); }
 function importRegistryApply() {
   const ui = SpreadsheetApp.getUi();
@@ -661,19 +685,33 @@ function planRegistry() {
   const reg = readRegTab('Registry', 'ยูนิตที่', REG_HEAD);
   if (!reg) return { error: 'No tab named "Registry". Import the registry main tab into this spreadsheet and name it Registry.' };
   if (reg.error) return { error: reg.error };
-  const need = ['address_no', 'room_no', 'resident_type', 'fee', 'serial', 'status', 'name', 'phone', 'plate1', 'plate2', 'rent', 'rent_start', 'notes'];
-  const miss = need.filter(k => reg.missing.indexOf(k) >= 0); if (miss.length) return { error: 'Registry columns not found: ' + miss.map(k => [].concat(REG_HEAD[k])[0]).join(', ') };
+  const need = ['address_no', 'room_no', 'resident_type', 'fee', 'serial', 'status', 'name', 'phone', 'plate1', 'plate2', 'rent', 'rent_start', 'notes', 'check', 'or_serial'];
+  const needV8 = ['v8_state', 'open_q', 'owner_phone', 'tenant_name', 'tenant_phone', 'lease_end'];
+  const miss = need.filter(k => reg.missing.indexOf(k) >= 0); if (miss.length) return { error: 'Registry columns not found: ' + miss.map(k => REG_HEAD[k]).join(', ') };
+  const missV8 = needV8.filter(k => reg.missing.indexOf(k) >= 0);
+  if (missV8.length) return { error: 'The Registry tab is not ' + REG_SOURCE + ' (v8). Columns not found: ' + missV8.map(k => REG_HEAD[k]).join(', ') };
   const g = reg.get; const rows = reg.rows.filter(r => /^\d+$/.test(g(r, 'room_no')));
-  const review = readRegTab('Review', 'ยูนิตที่', { room_no: 'ยูนิตที่', address_no: 'บ้านเลขที่', serial: 'เลขสติ๊กเกอร์', question: 'ประเด็น', action: 'สิ่งที่ขอ', answer: 'ผลการตรวจสอบ' });
 
-  const P = { units: [], tags: [], plates: [], items: [], problems: [], info: [] };
+  const P = { units: [], tags: [], plates: [], items: [], problems: [], info: [], v8: { open: 0, changed: 0, lease: {} } };
+  if (SpreadsheetApp.getActive().getSheetByName('Review')) P.info.push(['', 'ไม่ได้ใช้แท็บ Review (รายการรอตรวจสอบ 5 ธ.ค. 69) เพราะคอลัมน์ T ของ' + REG_SOURCE + 'ใช้แทนแล้ว ลบแท็บนี้ได้']);
   const pendingOR = [], pendingFirst = [];
   const count = {}; rows.forEach(r => [g(r, 'serial'), g(r, 'or_serial')].forEach(x => { x = x.toUpperCase().replace(/\s+/g, ''); if (x) count[x] = (count[x] || 0) + 1; }));
   const byRoom = {};
   rows.forEach(r => {
     const room = g(r, 'room_no'), house = g(r, 'address_no');
     const pri = [], notesLeft = [], item = (issue, question, state, answer) => P.items.push({ room_no: room, serial: '', issue_type: issue, question, requested_action: '', answer: answer || '', item_state: state || 'เปิด' });
-    const flag = (issue, question) => { pri.push(issue); item(issue, question); };
+    // v8 column T holds the questions still open with the office. A rule below that finds the same issue for this unit
+    // only raises its priority, so the office does not get the same question twice.
+    const openQ = g(r, 'open_q'), openIssues = openQ ? v8Issues(openQ) : [];
+    const flag = (issue, question) => { pri.push(issue); if (openIssues.indexOf(issue) < 0) item(issue, question); };
+    if (openQ) {
+      openIssues.filter(Boolean).forEach(x => pri.push(x));
+      const top = PRIORITIES.find(x => openIssues.indexOf(x) >= 0) || '';
+      item(top, openQ);
+      P.v8.open++;
+      if (openIssues.indexOf('') >= 0) P.info.push([unitLabel(house, room), 'เรื่องที่ยังรอนิติฯ ตอบ (คอลัมน์ T) มีบางส่วนที่ไม่ตรงกับเรื่องในรายการ บันทึกเป็นเรื่องเปิดโดยเว้นช่องเรื่องไว้: "' + openQ + '"']);
+    }
+    if (g(r, 'v8_change')) P.v8.changed++;
     const tenantUnit = g(r, 'resident_type') === TENANT, arrears = g(r, 'fee') === ARREARS;
     const u = { room_no: room, address_no: house, resident_type: g(r, 'resident_type'), common_fee_status: g(r, 'fee'), developer_owned: 'ไม่' };
 
@@ -681,12 +719,28 @@ function planRegistry() {
     const nm = splitName(g(r, 'name'));
     if (nm.company) u.owner_company = nm.company; else { u.owner_title = nm.title || ''; u.owner_first_name = nm.first || ''; u.owner_last_name = nm.last || ''; }
     if (nm.incomplete) flag('ยืนยันชื่อและเบอร์', 'ชื่อเจ้าของในทะเบียนไม่ครบ (คำนำหน้า ชื่อ หรือนามสกุล): "' + g(r, 'name') + '"');
-    const phoneParts = g(r, 'phone').split(/[,/]/).map(x => x.trim()).filter(Boolean);
-    const phones = phoneParts.filter(x => /^0\d{8,9}$/.test(x.replace(/\D/g, ''))).map(normPhone);
-    const phoneText = phoneParts.filter(x => !/^0\d{8,9}$/.test(x.replace(/\D/g, '')));
+    const isPhone = x => /^0\d{8,9}$/.test(x.replace(/\D/g, '')), digits = x => String(x).replace(/\D/g, '');
+    const phoneList = col => g(r, col).split(/[,/]/).map(x => x.trim()).filter(Boolean);
+    const phoneParts = phoneList('phone');
+    const kPhones = phoneParts.filter(isPhone).map(normPhone), phoneText = phoneParts.filter(x => !isPhone(x));
+    const vPhones = phoneList('owner_phone').filter(isPhone).map(normPhone), xPhones = phoneList('tenant_phone').filter(isPhone).map(normPhone);
+    // Column V is the owner's number the office confirmed in v8. Column K is the v7 number, which is sometimes the
+    // tenant's (then it is also in column X). K is used for the owner only when V is empty.
+    const kLeft = kPhones.filter(x => xPhones.map(digits).indexOf(digits(x)) < 0);
+    const phones = vPhones.length ? vPhones : kLeft;
+    if (vPhones.length) kLeft.filter(x => vPhones.map(digits).indexOf(digits(x)) < 0).forEach(x => P.problems.push([unitLabel(house, room), 'เบอร์ ' + x + ' ในคอลัมน์ K ไม่ตรงกับเบอร์เจ้าของร่วม (คอลัมน์ V) หรือเบอร์ผู้เช่า (คอลัมน์ X) ไม่ได้นำเข้า ถ้ายังใช้อยู่ให้เพิ่มเองที่หน้าทะเบียน']));
     u.owner_phone = phones[0] || ''; u.owner_phone_2 = phones[1] || '';
-    if (phones.length > 2) P.problems.push([house, 'มีเบอร์โทรมากกว่า 2 เบอร์ เก็บได้ 2 เบอร์แรก']);
-    if (tenantUnit) flag('ยืนยันชื่อและเบอร์', 'ห้องให้เช่า: ยืนยันว่าชื่อและเบอร์ในทะเบียนเป็นของเจ้าของหรือผู้เช่า และขอข้อมูลของอีกฝ่าย (ผู้เช่าที่มีรถต้องมีชื่อ เบอร์ และวันสิ้นสุดสัญญา)');
+    if (phones.length > 2) P.problems.push([unitLabel(house, room), 'มีเบอร์เจ้าของมากกว่า 2 เบอร์ เก็บได้ 2 เบอร์แรก']);
+    // Tenant (columns W, X, Y)
+    const tn = g(r, 'tenant_name') ? splitName(g(r, 'tenant_name')) : null;
+    if (tn) { u.tenant_title = tn.title || ''; u.tenant_first_name = tn.first || tn.company || ''; u.tenant_last_name = tn.last || ''; }
+    u.tenant_phone = xPhones[0] || ''; u.tenant_phone_2 = xPhones[1] || '';
+    if (xPhones.length > 2) P.problems.push([unitLabel(house, room), 'มีเบอร์ผู้เช่ามากกว่า 2 เบอร์ เก็บได้ 2 เบอร์แรก']);
+    u.lease_end = shortBE(g(r, 'lease_end'));
+    if (u.lease_end) P.v8.lease[room] = u.lease_end;
+    if (!tenantUnit && (tn || xPhones.length || u.lease_end)) P.info.push([unitLabel(house, room), 'ห้องเจ้าของร่วมมีข้อมูลผู้เช่าในคอลัมน์ W ถึง Y นำเข้าไว้ที่ข้อมูลผู้เช่าของห้อง']);
+    // A tenant with a vehicle needs a name, a phone and a lease end. Column T usually asks for these already.
+    if (tenantUnit && (!tn || tn.incomplete || !xPhones.length)) flag('ยืนยันชื่อและเบอร์', 'ห้องให้เช่า: ยังไม่มีชื่อ นามสกุล หรือเบอร์ผู้เช่าครบ (ผู้เช่าที่มีรถต้องมีชื่อ เบอร์ และวันสิ้นสุดสัญญา)');
 
     // Tag status (a "not collected" remark may sit in the phone or notes column)
     const serial = g(r, 'serial').toUpperCase().replace(/\s+/g, ''), orSerial = g(r, 'or_serial').toUpperCase().replace(/\s+/g, '');
@@ -722,7 +776,8 @@ function planRegistry() {
       if (/^ใบเซ็นรับ: ลายมืออ่านได้ว่า/.test(t)) item('ตรวจทะเบียนกับใบเซ็นรับ', t, 'ปิด', 'คงข้อมูลตามทะเบียน');
       else if (/^แก้ไขแล้ว:/.test(t)) item('ตรวจทะเบียนกับใบเซ็นรับ', t, 'ปิด', 'แก้ไขแล้ว');
       else if (/ป้ายแดง/.test(t)) { temporary = 'ใช่'; flag('รอป้ายทะเบียนถาวร', t); }
-      else if (/^ติดตาม:/.test(t)) { if (!review) flag(/ซ้ำ/.test(t) ? 'ตรวจสอบป้ายซ้ำ' : /ยังไม่รับ/.test(t) ? 'แจ้งมารับป้ายใหม่' : /เจ้าของร่วม|ชื่อ/.test(t) ? 'ยืนยันผู้ครอบครอง' : 'ตรวจทะเบียนกับใบเซ็นรับ', t.replace(/^ติดตาม:\s*/, '')); }
+      // 5 Dec follow-ups: v8 settled them or carried them into column T, so each one is kept as a closed item.
+      else if (/^ติดตาม:/.test(t)) item(/ซ้ำ/.test(t) ? 'ตรวจสอบป้ายซ้ำ' : /ยังไม่รับ/.test(t) ? 'แจ้งมารับป้ายใหม่' : /เจ้าของร่วม|ชื่อ/.test(t) ? 'ยืนยันผู้ครอบครอง' : 'ตรวจทะเบียนกับใบเซ็นรับ', t.replace(/^ติดตาม:\s*/, ''), 'ปิด', openQ ? 'เรื่องที่ยังค้างอยู่ย้ายไปที่เรื่องเปิดของห้องนี้ (' + REG_SOURCE + ' คอลัมน์ T)' : 'แก้แล้วใน' + REG_SOURCE);
       else item('ตรวจทะเบียนกับใบเซ็นรับ', t, 'ปิด', 'หมายเหตุจากการตรวจเทียบ');
     });
 
@@ -787,7 +842,12 @@ function planRegistry() {
     const ty = (o.moto ? 'M' : 'C') + (o.tenant ? 'R' : 'O');
     const had = tagRows.find(t => t.serial.slice(0, 2) === ty && t.room_no === o.room && String(t.vehicle_no) !== '2' && !count[t.serial]);
     const sn = had ? had.serial : (pool[ty] || []).shift();
-    if (!sn) { P.problems.push([o.house, 'ไม่มีเลข ' + ty + ' ว่างในแท็บ Tags สำหรับทะเบียนคันที่ 1 ' + o.pf.plate]); return; }
+    if (!sn) {
+      // Keep the plate so guards can still find the unit by it. A rerun after blank serials are added gives it a tag.
+      P.plates.push({ room_no: o.room, plate_letters: o.pf.plate_letters || '', plate_number: o.pf.plate_number || '', plate_province: o.pf.plate_province || '', vehicle_class: o.moto ? 'จักรยานยนต์' : 'รถยนต์', plate_state: 'สติ๊กเกอร์เก่า', source: REG_SOURCE, removed_on: '' });
+      P.problems.push([o.house, 'ไม่มีเลข ' + ty + ' ว่างในแท็บ Tags สำหรับทะเบียนคันที่ 1 ' + o.pf.plate + ' บันทึกทะเบียนไว้ใน Plates เป็นสติ๊กเกอร์เก่า เพิ่มเลขป้ายว่างในแท็บ Tags แล้วนำเข้าอีกครั้งเพื่อออกป้าย']);
+      return;
+    }
     P.tags.push({ serial: sn, fields: Object.assign({ room_no: o.room, address_no: o.house, tag_status: o.wait ? 'รอรับ' : 'ใช้งาน', vehicle_no: '1', plate_temporary: o.temporary }, o.pf, { notes: o.note }) });
     P.info.push([o.house, 'ทะเบียนคันที่ 1 ' + o.pf.plate + ' ยังไม่มีป้ายใหม่ ออกเลข ' + sn + (o.wait ? ' (รอรับ: ต้องมารับป้ายคันแรกและป้ายส้มก่อนจอด)' : ' (ใช้งาน)')]);
   });
@@ -803,11 +863,9 @@ function planRegistry() {
     P.info.push([o.house, 'ป้ายส้มเดิมไม่มี QR และไม่มีเลข ออกเลข ' + sn + ' ให้ (' + o.status + ')']);
   });
 
-  // The review tab, when present, supplies the open questions for the juristic office.
-  if (review && !review.error) review.rows.filter(r => /^\d+$/.test(review.get(r, 'room_no'))).forEach(r => {
-    const room = review.get(r, 'room_no');
-    P.items.push({ room_no: room, serial: review.get(r, 'serial').replace(/\s+/g, ''), issue_type: 'ตรวจทะเบียนกับใบเซ็นรับ', question: review.get(r, 'question'), requested_action: review.get(r, 'action'), answer: review.get(r, 'answer'), item_state: review.get(r, 'answer') ? 'ปิด' : 'เปิด' });
-  });
+  // Tenant tags (CR, MR) expire on the lease end in column Y. Without a lease end they stay open-ended (P, 12 Dec 2026).
+  P.tags.forEach(t => { const e = P.v8.lease[t.fields.room_no]; if (e && /^(CR|MR)/.test(t.serial)) Object.assign(t.fields, { expiry_date: e, lease_end: e }); });
+  P.tags.filter(t => /^(CR|MR)/.test(t.serial) && isHeld(t.fields.tag_status) && !P.v8.lease[t.fields.room_no]).forEach(t => P.info.push([unitLabel(t.fields.address_no, t.fields.room_no), t.serial + ' เป็นป้ายผู้เช่าแต่ยังไม่มีวันสิ้นสุดสัญญาเช่า (คอลัมน์ Y) ป้ายจึงยังไม่มีวันหมดอายุ']));
   return P;
 }
 
@@ -817,15 +875,17 @@ function importRegistry(apply) {
   ensureRegistryTabs();
   const unitsSh = ss.getSheetByName('Units'), tagsSh = ss.getSheetByName('Tags'), platesSh = ss.getSheetByName('Plates'), itemsSh = ss.getSheetByName('OpenItems');
   const units = unitMap(); const tags = {}; readTab('Tags').forEach(t => { tags[t.serial] = t; });
-  const platesDone = readRows('Plates', 'room_no').some(x => x.source === REG_SOURCE), itemsDone = readRows('OpenItems', 'item_id').length > 0;
+  const platesDone = readRows('Plates', 'room_no').some(x => REG_SOURCES.indexOf(x.source) >= 0), itemsDone = readRows('OpenItems', 'item_id').length > 0;
   const report = [];
+  const label = {}; P.units.forEach(u => { label[u.address_no] = unitLabel(u.address_no, u.room_no); label[u.room_no] = label[u.address_no]; });
+  const lab = x => label[x] || x;
   P.units.forEach(u => Object.keys(u).forEach(k => { const before = units[u.room_no] ? String(units[u.room_no][k] || '') : ''; if (before !== String(u[k] || '')) report.push(['แก้ไข', 'Units', u.room_no, k, before, u[k]]); }));
   P.tags.forEach(t => Object.keys(t.fields).forEach(k => { const before = tags[t.serial] ? String(tags[t.serial][k] || '') : ''; if (before !== String(t.fields[k] || '')) report.push([tags[t.serial] ? 'แก้ไข' : 'เพิ่มใหม่', 'Tags', t.serial, k, before, t.fields[k]]); }));
   Object.keys(tags).forEach(sn => { if (isHeld(tags[sn].tag_status) && !P.tags.some(t => t.serial === sn)) P.problems.push([tags[sn].address_no || tags[sn].room_no || '', sn + ' ใช้งานอยู่ในแท็บ Tags แต่ไม่มีในทะเบียน']); });
-  const counts = 'Units ' + P.units.length + ' · Tags ' + P.tags.length + ' · Plates ' + (platesDone ? 'skipped (already imported)' : P.plates.length) + ' · OpenItems ' + (itemsDone ? 'skipped (tab not empty)' : P.items.length + ' (' + P.items.filter(i => i.item_state === 'เปิด').length + ' open)');
+  const counts = REG_SOURCE + ' (v8) · Units ' + P.units.length + ' · Tags ' + P.tags.length + ' · Plates ' + (platesDone ? 'skipped (already imported)' : P.plates.length) + ' · OpenItems ' + (itemsDone ? 'skipped (tab not empty)' : P.items.length + ' (' + P.items.filter(i => i.item_state === 'เปิด').length + ' open, ' + P.v8.open + ' from column T)') + ' · column U change notes not stored: ' + P.v8.changed + ' units';
   let rep = ss.getSheetByName('Import report'); if (!rep) rep = ss.insertSheet('Import report'); rep.clear();
   const outRows = [['รายการ', 'แท็บ', 'ห้อง/เลขป้าย', 'ช่อง', 'ค่าเดิม', 'ค่าใหม่ / รายละเอียด'], ['สรุป', '', '', '', '', counts]]
-    .concat(P.problems.map(x => ['ต้องแก้', 'Registry', x[0], '', '', x[1]]), P.info.map(x => ['แจ้งให้ทราบ', 'Registry', x[0], '', '', x[1]]), report);
+    .concat(P.problems.map(x => ['ต้องแก้', 'Registry', lab(x[0]), '', '', x[1]]), P.info.map(x => ['แจ้งให้ทราบ', 'Registry', lab(x[0]), '', '', x[1]]), report);
   rep.getRange(1, 1, outRows.length, 6).setValues(outRows); rep.getRange(1, 1, 1, 6).setFontWeight('bold'); rep.setFrozenRows(1);
   const summary = (apply ? 'Imported. ' : 'Preview only, nothing written. ') + counts + '. ' + P.problems.length + ' to fix, ' + report.length + ' field changes. See the "Import report" tab.';
   if (!apply) return ui.alert(summary);

@@ -52,7 +52,7 @@ Rules the script checks on every tag issue or move: no tag for a unit in arrears
 
 To deploy: paste `register/apps-script.gs` into the Apps Script editor, run `setup` once, and deploy a new version. Keep `WRITE_KEY` in Script Properties equal to the current key, or every PIN stops working.
 
-The import from the office workbook (v7 layout) is described at the top of the import section in `register/apps-script.gs`. Run **Import registry: preview** first. It writes only an "Import report" tab. Run **apply** only after the office has cleaned up the workbook. Never commit the workbook or any resident data to this repository.
+The import reads the office workbook in its v8 layout (ลิสต์คุณโบว์หลังอัพเดตล่าสุด, with columns S to Y). How to bring it in, and where each v8 column goes, is described at the top of the import section in `register/apps-script.gs`. The import stops if the v8 columns are missing, so the older list cannot be imported by mistake. Run **Import registry: preview** first. It writes only an "Import report" tab. Run **apply** only after the office has cleaned up the workbook. Never commit the workbook or any resident data to this repository.
 
 ## The committee pets
 
