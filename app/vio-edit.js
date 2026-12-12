@@ -8,7 +8,7 @@
 //                             ran out, the same way logic.js already does for updateTag and addViolation
 //   renderVals()              adds the close and edit buttons to each violation card
 //
-// The Apps Script side is register/update-violation.gs. Until that is deployed, saving shows a message
+// The Apps Script side is the updateViolation action in register/apps-script.gs. Until that version is deployed, saving shows a message
 // that the script needs updating, and nothing in the sheet changes.
 // ─────────────────────────────────────────────────────────────────────────────
 import { LISTS } from './logic.js';
@@ -53,7 +53,7 @@ export function withViolationEdit(Base) {
         if (!j.ok) throw new Error({
           pin: 'รหัส PIN ไม่ถูกต้อง',
           'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้',
-          'unknown action': 'สคริปต์ยังไม่มีคำสั่ง updateViolation — วางโค้ดจาก register/update-violation.gs แล้ว deploy เวอร์ชันใหม่',
+          'unknown action': 'สคริปต์ยังไม่มีคำสั่ง updateViolation — วางโค้ดจาก register/apps-script.gs แล้ว deploy เวอร์ชันใหม่',
           'not found': 'ไม่พบรายการ ' + S.vioId + ' ในชีต (อาจถูกลบหรือเปลี่ยนรหัส)',
         }[j.error] || j.error || 'save failed');
         this.setState({ saving: false, saveMsg: MSG.good((yes(f.resolved) && S.vioWasOpen ? 'ปิดเรื่องแล้ว · ' : 'บันทึกแล้ว · ') + S.vioId) });
