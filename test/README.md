@@ -21,8 +21,9 @@ columns V to X, and `make-test.js` scrubs those too. Owner and tenant names and 
 numbers are real, so `mock/seed.enc` is encrypted (AES-GCM). It opens only with the key at the end of the link
 given to P (`#k=...`). The key is not in this repository. Never commit the workbook, `seed.json` or the key.
 
-Test cases added on top of the real data: orange tags OR001 to OR004, a lost tag, a cancelled tag, tenant tags
-that are valid, near expiry and expired, spare tags to issue (CO100, OR004), and three violations with test photos.
+Test cases added on top of the real data: orange tags OR001 to OR004, spare tags to issue (CO100, OR004), and three
+violations with test photos. Every real tag keeps its real status (P, 12 Dec 2569): no made-up lost or cancelled tags.
+Tenant tags expire on the real lease end from v8 column Y, and stay open-ended where the lease end is still missing.
 
 Test PINs: 1111 guard, 2222 juristic office, 3333 committee.
 
