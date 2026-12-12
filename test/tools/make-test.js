@@ -86,24 +86,16 @@ add(susCO, 'ห้องค้างชำระค่าส่วนกลา�
 // Not collected
 const waitCO = trows.slice(2).find(r => String(r[T.serial - 1]).startsWith('CO') && r[T.tag_status - 1] === 'รอรับ')[T.serial - 1];
 add(waitCO, 'ป้ายที่ออกแล้วแต่ยังไม่มารับ', 'รอรับป้าย (สีส้ม)');
-// Tenants: valid, near expiry, expired
-const crs = trows.slice(2).filter(r => String(r[T.serial - 1]).startsWith('CR') && !arrears.includes(String(r[T.room_no - 1])) && r[T.tag_status - 1] === 'ใช้งาน').map(r => r[T.serial - 1]);
-const [crOk, crNear, crOld] = crs;
-const exp = { [crOk]: thai(days(200)), [crNear]: thai(days(20)), [crOld]: thai(days(-10)) };
-[crOk, crNear, crOld].forEach(s => { setTag(s, { expiry_date: exp[s], lease_end: exp[s] }); tenant(unitOf(s), exp[s]); });
-if (susCR) tenant(String(susCR[T.room_no - 1]), thai(days(150)));
-add(crOk, 'รถยนต์ผู้เช่า สัญญายังเหลือนาน', 'ป้ายใช้ได้ แสดงชื่อและเบอร์ผู้เช่า (ไม่ใช่ รปภ.)');
-add(crNear, 'รถยนต์ผู้เช่า ใกล้หมดอายุ (อีก 20 วัน)', 'ป้ายใกล้หมดอายุ (สีเหลือง)');
-add(crOld, 'รถยนต์ผู้เช่า หมดอายุแล้ว 10 วัน', 'ป้ายหมดอายุ (สีแดง)');
-const mrOk = trows.slice(2).find(r => String(r[T.serial - 1]).startsWith('MR') && r[T.tag_status - 1] === 'ใช้งาน');
-if (mrOk) { const e = thai(days(120)); setTag(mrOk[T.serial - 1], { expiry_date: e }); tenant(String(mrOk[T.room_no - 1]), e); add(mrOk[T.serial - 1], 'มอเตอร์ไซค์ผู้เช่า', 'ป้ายใช้ได้'); }
-// Lost and cancelled
-const plainCO = trows.slice(2).filter(r => String(r[T.serial - 1]).startsWith('CO') && r[T.tag_status - 1] === 'ใช้งาน' && !arrears.includes(String(r[T.room_no - 1])) && ![orCo[6], 'CO002'].includes(r[T.serial - 1])).map(r => r[T.serial - 1]);
-const lost = plainCO[plainCO.length - 1], cancelled = plainCO[plainCO.length - 2];
-setTag(lost, { tag_status: 'สูญหาย', notes: 'ทดสอบ: แจ้งหาย ' + today });
-setTag(cancelled, { tag_status: 'ยกเลิก', notes: 'ทดสอบ: ยกเลิกป้าย ' + today });
-add(lost, 'ป้ายที่แจ้งหาย', 'แจ้งหาย (สีแดง)');
-add(cancelled, 'ป้ายที่ยกเลิกแล้ว', 'ยกเลิกแล้ว (สีแดง)');
+// Tenants: tag expiry and lease end come from the real lease end in v8 (col Y). P, 12 Dec 69: no made-up
+// lost, cancelled or expiry dates, every tag shows its real status.
+const shortBE = v => String(v || '').trim().replace(/(\d{1,2} \S+) 25(\d\d)$/, '$1 $2');
+const leaseOf = {}; v7.Registry.slice(4).forEach(r => { if (r[24]) leaseOf[String(r[2])] = shortBE(r[24]); });
+const tenantTags = trows.slice(2).filter(r => /^(CR|MR)/.test(String(r[T.serial - 1])) && r[T.tag_status - 1] === 'ใช้งาน');
+tenantTags.forEach(r => { const room = String(r[T.room_no - 1]), e = leaseOf[room]; if (!e) return; setTag(r[T.serial - 1], { expiry_date: e, lease_end: e }); tenant(room, e); });
+const noLease = tenantTags.filter(r => !leaseOf[String(r[T.room_no - 1])]);
+const caseTags = tenantTags.filter(r => leaseOf[String(r[T.room_no - 1])] || r === noLease.find(x => /^CR/.test(x[T.serial - 1])) || r === noLease.find(x => /^MR/.test(x[T.serial - 1])));
+caseTags.forEach(r => { const s = r[T.serial - 1], e = leaseOf[String(r[T.room_no - 1])];
+  add(s, (s.startsWith('CR') ? 'รถยนต์ผู้เช่า' : 'มอเตอร์ไซค์ผู้เช่า') + (e ? ' สัญญาเช่าสิ้นสุด ' + e : ' ยังไม่มีวันสิ้นสุดสัญญาเช่า'), e ? 'ป้ายใช้ได้ถึง ' + e + ' (สีเหลืองเมื่อเหลือไม่ถึง 30 วัน)' : 'ป้ายใช้ได้'); });
 // Spare tags the office can issue on the desktop page
 const spareCO = next('CO'); addTag(spareCO, { tag_status: 'ยังไม่ออก', vehicle_no: '1' });
 const spareOR = next('OR'); addTag(spareOR, { tag_status: 'ยังไม่ออก', vehicle_no: '2' });
