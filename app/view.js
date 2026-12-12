@@ -12,7 +12,7 @@
 // The committee pets come from app/cast.js; see <${Pet}> below.
 // ─────────────────────────────────────────────────────────────────────────────
 import { Icon } from './icons.js';
-import { castForDay } from './cast.js';
+import { castForPage } from './cast.js';
 
 // React needs style objects; templates are easier to read with CSS text. Convert once, cache.
 const styleCache = new Map();
@@ -58,7 +58,8 @@ const S_BACK = "align-self:flex-start;background:transparent;border:0;padding:4p
 const S_ERR = "color:#B3261E;font-size:13px;font-weight:700";
 
 export function view(v) {
-  const cast = castForDay();
+  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit'].find(k => v[k]) + ':' + (v.rec?.serial || '');
+  const cast = castForPage(page);
   return html`
 <div style="max-width:430px;margin:0 auto;min-height:100vh;background:#EEF1F6;display:flex;flex-direction:column;position:relative;box-shadow:0 0 0 1px rgba(12,35,64,.12)">
 
@@ -175,7 +176,7 @@ ${when(v.isScan, () => html`
   ${when(v.canSearch, () => html`
     <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-radius:4px;padding:12px;display:flex;flex-direction:column;gap:10px">
       <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#5B6B85">SEARCH REGISTER</div>
-      <input value=${v.query} onChange=${v.setQuery} placeholder="ทะเบียนรถ · เลขห้อง · ชื่อ" style="font-size:15px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#F7F8FB;color:#0C2340;min-height:44px" />
+      <input value=${v.query} onChange=${v.setQuery} placeholder=${v.searchPh || "ทะเบียนรถ · เลขห้อง · ชื่อ"} style="font-size:15px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#F7F8FB;color:#0C2340;min-height:44px" />
       ${each(v.results, t => html`
         <button onClick=${t.open} style="display:flex;align-items:center;gap:10px;background:#F7F8FB;border:1px solid rgba(12,35,64,.1);border-left:4px solid ${t.color};border-radius:4px;padding:10px 12px;text-align:left;cursor:pointer;min-height:48px">
           <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:#0C2340;min-width:56px">${t.serial}</span>
@@ -268,7 +269,7 @@ ${when(v.isRecord, () => html`
   ${when(v.isGuard, () => html`
     <div style="background:#0C2340;border-left:6px solid #E8762B;border-radius:5px;padding:14px 16px;color:#fff;display:flex;flex-direction:column;gap:6px;font-size:14px;line-height:1.55">
       <div style="font-weight:800">ข้อแนะนำสำหรับ รปภ.</div>
-      <div>ติดต่อผู้ลงทะเบียนรถได้ตามเบอร์โทรข้างต้น หากต้องการข้อมูลเพิ่มเติม กรุณาติดต่อสำนักงานนิติบุคคล</div>
+      <div>หากป้ายใช้ไม่ได้ หรือต้องการติดต่อเจ้าของรถ กรุณาติดต่อสำนักงานนิติบุคคล</div>
       <a href="tel:0654721182" style="font-family:'JetBrains Mono',monospace;color:#E8762B;font-weight:700;text-decoration:none">065-472-1182</a>
     </div>`)}
 
@@ -287,16 +288,25 @@ ${when(v.isRecord, () => html`
       ${when(v.noVios, () => html`<div style="font-size:14px;color:#5B6B85">— ไม่มีรายการ</div>`)}
     </div>`)}
 
-  ${when(v.canEdit, () => html`
+  ${when(v.canEditTag || v.canReport, () => html`
     <div style="display:flex;gap:8px">
+      ${when(v.canEditTag, () => html`
       <button onClick=${v.openEdit} style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border:0;border-radius:4px;padding:13px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">
         ${I('file-text', 18, { color: '#fff', stroke: 2 })}${v.editBtnLabel}
-      </button>
+      </button>`)}
+      ${when(v.canReport, () => html`
       <button onClick=${v.openVio} style="flex:1;display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:13px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">
         ${I('triangle-alert', 18, { stroke: 2 })}บันทึกการกระทำผิด
-      </button>
-    </div>
+      </button>`)}
+    </div>`)}
+  ${when(v.deskNote, () => html`
+    <div style="font-size:13px;color:#5B6B85;text-align:center">${v.deskNote}</div>`)}
+  ${when(v.canEdit, () => html`
     <a href=${v.sheetRowUrl} target="_blank" rel="noopener" style="align-self:center;font-size:12px;color:#5B6B85;text-decoration:underline">เปิดแถวนี้ใน Google Sheets</a>`)}
+  ${when(v.rescan, () => html`
+    <button onClick=${v.rescan} style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));margin-top:4px;display:flex;align-items:center;justify-content:center;gap:10px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:16px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-shadow:0 6px 20px rgba(12,35,64,.25)">
+      ${I('qr-code', 22, { color: '#fff', stroke: 2 })}สแกนป้ายถัดไป
+    </button>`)}
 </div>`)}
 
 ${when(v.isHistory, () => html`
@@ -417,6 +427,21 @@ ${when(v.isEdit, () => html`
         ${I('cctv', 18, { color: '#fff', stroke: 2 })}${v.photoBtn}
         <input type="file" accept="image/*" capture="environment" onChange=${v.onPhoto} style="display:none" />
       </label>
+    </div>`)}
+  ${when(v.isVioNew, () => html`
+    <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #E8762B;border-radius:4px;padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#5B6B85">PHOTOS</div>
+      <div style="font-size:13px;font-weight:700;color:${v.vioPhotoColor}">${v.vioPhotoNote}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+        ${each(v.vioPhotos, p => html`
+          <div style="position:relative"><img src=${p.src} alt="รูปเหตุการณ์" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.16)" />
+            <button onClick=${p.remove} aria-label="ลบรูป" style="position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:99px;border:0;background:rgba(12,35,64,.8);color:#fff;font-size:16px;cursor:pointer">×</button></div>`)}
+      </div>
+      ${when(v.canAddVioPhoto, () => html`
+      <label style="display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;box-sizing:border-box">
+        ${I('cctv', 18, { color: '#fff', stroke: 2 })}ถ่ายรูปเพิ่ม
+        <input type="file" accept="image/*" capture="environment" multiple onChange=${v.onVioPhoto} style="display:none" />
+      </label>`)}
     </div>`)}
   <div style="background:#0C2340;border-left:6px solid #E8762B;border-radius:5px;padding:14px;display:flex;flex-direction:column;gap:12px;color:#fff">
     <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">

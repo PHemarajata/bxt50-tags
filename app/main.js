@@ -1,6 +1,8 @@
 // Starts the app: the logic (unchanged from Claude Design) plus the screens in view.js.
 import { AppLogic } from './logic.js';
 import { view } from './view.js';
+import { withRegistry } from './registry.js';
+import { withNav } from './nav.js';
 import CONFIG from '../config.js';
 
 // Thai copy for the connection error. Shown on the login screen when the Apps Script cannot be reached.
@@ -16,7 +18,10 @@ const SCRIPT_TEXT = {
   none: 'ยังไม่ได้ตั้งค่าฐานข้อมูล',
 };
 
-class App extends AppLogic {
+// withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
+// withNav adds the rescan button, keeps the browser back button inside the app, and switches the camera off
+// when the page is hidden (app/nav.js).
+class App extends withNav(withRegistry(AppLogic)) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
@@ -69,6 +74,9 @@ class App extends AppLogic {
     const S = this.state;
     if (prevState.screen !== S.screen || prevState.serial !== S.serial || prevState.role !== S.role) window.scrollTo(0, 0);
   }
+  // Wait for the script check to reach this.state before load() reads it. Without this, a phone that reopens the
+  // app with a saved sign-in loads before the check lands, and shows the sample list instead of the register.
+  async pingScript() { await super.pingScript(); await new Promise(r => this.setState({}, r)); }
   render() { return view(this.renderVals()); }
 }
 
