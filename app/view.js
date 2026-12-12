@@ -89,6 +89,12 @@ ${when(v.isLogin, () => html`
   </div>
   ${when(v.loginNotice, () => html`
     <div style="background:#FFF3DC;border:1px solid #F0D29A;border-left:5px solid #9A5B00;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#5A3600">${v.loginNotice}</div>`)}
+  ${when(v.connError, () => html`
+    <div role="alert" style="display:flex;flex-direction:column;gap:10px;background:#FDECEA;border:1px solid #F3B8B2;border-left:5px solid #B3261E;border-radius:4px;padding:12px 14px">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#B3261E">NOT CONNECTED</div>
+      <div style="font-size:14px;font-weight:700;color:#7A1C14;line-height:1.5">${v.connError}</div>
+      <button onClick=${v.reping} style="align-self:flex-start;background:#B3261E;color:#fff;border:0;border-radius:4px;padding:8px 16px;font-weight:800;font-size:14px;cursor:pointer;min-height:40px">ตรวจสอบอีกครั้ง</button>
+    </div>`)}
   ${when(v.redeemMode, () => html`
   <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #E8762B;border-radius:4px;padding:16px;display:flex;flex-direction:column;gap:10px">
     <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#E8762B">FIRST-TIME · INVITE</div>

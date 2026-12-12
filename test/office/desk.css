@@ -1,0 +1,48 @@
+/* Desktop office page. Built for a full-size screen; on a phone it asks for a computer instead. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #F4F6FA; color: #13233B; font-family: 'IBM Plex Sans Thai', 'Sarabun', system-ui, sans-serif; font-size: 14px; }
+.mono { font-family: 'JetBrains Mono', monospace; }
+.top { display: flex; align-items: center; gap: 16px; background: #0C2340; color: #fff; padding: 10px 20px; }
+.top h1 { font-size: 16px; margin: 0; font-weight: 800; }
+.top .sp { flex: 1; }
+.top button { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.4); }
+button { font: inherit; padding: 6px 12px; border-radius: 4px; border: 1px solid rgba(12,35,64,.3); background: #fff; color: #0C2340; cursor: pointer; }
+button.primary { background: #0C2340; color: #fff; border-color: #0C2340; font-weight: 700; }
+button.accent { background: #E8762B; color: #fff; border-color: #E8762B; font-weight: 700; }
+button:disabled { opacity: .5; cursor: default; }
+input, select, textarea { font: inherit; padding: 5px 8px; border: 1px solid rgba(12,35,64,.3); border-radius: 4px; background: #fff; color: #0C2340; width: 100%; }
+input:disabled, select:disabled, textarea:disabled { background: #F0F2F6; color: #5B6B85; }
+label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #5B6B85; }
+.wrap { padding: 16px 20px; }
+.stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.stat { background: #fff; border: 1px solid rgba(12,35,64,.12); border-radius: 4px; padding: 8px 12px; min-width: 130px; }
+.stat b { display: block; font-size: 20px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button.on { background: #0C2340; color: #fff; }
+.cols { display: grid; grid-template-columns: minmax(520px, 1fr) minmax(560px, 1.15fr); gap: 16px; align-items: start; }
+.card { background: #fff; border: 1px solid rgba(12,35,64,.14); border-radius: 4px; padding: 12px 14px; margin-bottom: 12px; }
+.card h2 { font-size: 15px; margin: 0 0 10px; }
+.card h3 { font-size: 13px; margin: 12px 0 6px; color: #5B6B85; text-transform: none; }
+.filters { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; flex-wrap: wrap; }
+.filters input { width: 220px; } .filters select { width: auto; }
+.filters label { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.filters label input { width: auto; }
+table { border-collapse: collapse; width: 100%; background: #fff; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid rgba(12,35,64,.08); vertical-align: top; }
+th { font-size: 12px; color: #5B6B85; position: sticky; top: 0; background: #F8F9FB; }
+tr.row { cursor: pointer; } tr.row:hover { background: #F2F5FA; } tr.sel { background: #E7F1FB !important; }
+.list { max-height: calc(100vh - 230px); overflow: auto; border: 1px solid rgba(12,35,64,.14); border-radius: 4px; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 10px; }
+.grid .w2 { grid-column: span 2; } .grid .w4 { grid-column: span 4; }
+.pill { display: inline-block; border-radius: 99px; padding: 1px 8px; font-size: 12px; font-weight: 700; margin: 1px 2px 1px 0; white-space: nowrap; }
+.ok { background: #E4F4E8; color: #145A2B; } .bad { background: #FDECEA; color: #B3261E; } .warn { background: #FFF3DC; color: #9A5B00; } .muted { background: #E9ECF2; color: #5B6B85; } .orange { background: #FCE3D2; color: #9A3D00; }
+.msg { padding: 8px 10px; border-radius: 4px; margin: 8px 0; font-weight: 600; }
+.tag { border: 1px solid rgba(12,35,64,.14); border-radius: 4px; padding: 10px; margin-bottom: 8px; }
+.tag.or { border-left: 4px solid #E8762B; }
+.actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.login { max-width: 360px; margin: 12vh auto; background: #fff; border: 1px solid rgba(12,35,64,.14); border-radius: 6px; padding: 24px; }
+.login h1 { font-size: 18px; margin: 0 0 4px; } .login p { color: #5B6B85; margin: 0 0 14px; }
+.login input { font-size: 22px; letter-spacing: .4em; text-align: center; margin-bottom: 10px; }
+.small { font-size: 12px; color: #5B6B85; }
+.phone-note { display: none; }
+@media (max-width: 900px) { .app { display: none; } .phone-note { display: block; margin: 20vh 24px; font-size: 16px; } }
