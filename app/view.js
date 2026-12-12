@@ -65,7 +65,7 @@ export function view(v) {
 <div style="background:#0C2340;color:#fff;padding:14px 18px 12px;display:flex;align-items:center;gap:12px">
   <img src="assets/brixton-logo.png" alt="Brixton" style="height:34px;width:auto;flex-shrink:0;filter:brightness(0) invert(1)" />
   <div style="flex:1;min-width:0;margin-left:10px">
-    <div style="font-weight:800;font-size:16px;line-height:1.2">ทะเบียนบัตรจอดรถ</div>
+    <div style="font-weight:800;font-size:16px;line-height:1.2">ทะเบียนป้ายจอดรถ</div>
     <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.06em;color:#E8762B;margin-top:2px">${v.clock}</div>
   </div>
   ${when(v.role, () => html`
@@ -161,7 +161,7 @@ ${when(v.isScan, () => html`
   </div>
   ${when(cast.scan.pose !== 'peek', () => html`<div style="display:flex;justify-content:flex-end;margin-top:-6px"><${Pet} p=${cast.scan} height=${64} /></div>`)}
   <div style="display:flex;gap:8px">
-    <input value=${v.manual} onChange=${v.setManual} onKeyDown=${v.manualKey} placeholder="หรือพิมพ์เลขบัตร เช่น CO001" style="flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-size:16px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:48px;text-transform:uppercase" />
+    <input value=${v.manual} onChange=${v.setManual} onKeyDown=${v.manualKey} placeholder="หรือพิมพ์เลขป้าย เช่น CO001" style="flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-size:16px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:48px;text-transform:uppercase" />
     <button onClick=${v.lookupManual} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:0 18px;font-weight:800;cursor:pointer;min-height:48px">ค้นหา</button>
   </div>
   ${when(v.lookupError, () => html`
