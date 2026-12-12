@@ -276,7 +276,14 @@ ${when(v.isRecord, () => html`
         <div style="border-left:5px solid ${x.color};background:#F7F8FB;border-radius:4px;padding:10px 12px;display:flex;flex-direction:column;gap:3px">
           <div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:800;color:#0C2340">${x.type}</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5B6B85">${x.datetime}</span></div>
           <div style="font-size:13px;color:#13233B">${x.line}</div>
-          <div style="font-size:12px;font-weight:700;color:${x.color}">${x.state}</div>
+          ${when(x.closedLine, () => html`<div style="font-size:12px;color:#145A2B">${x.closedLine}</div>`)}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="flex:1;font-size:12px;font-weight:700;color:${x.color}">${x.state}${x.id ? ' · ' + x.id : ''}</span>
+            ${when(x.canClose, () => html`
+              <button onClick=${x.close} style="background:#1B7F3B;color:#fff;border:0;border-radius:99px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;min-height:32px;white-space:nowrap">ปิดเรื่อง</button>`)}
+            ${when(x.canAct, () => html`
+              <button onClick=${x.edit} style="background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-radius:99px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;min-height:32px;white-space:nowrap">แก้ไข</button>`)}
+          </div>
         </div>`)}
       ${when(v.noVios, () => html`<div style="font-size:14px;color:#5B6B85">— ไม่มีรายการ</div>`)}
     </div>`)}
