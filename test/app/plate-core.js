@@ -196,6 +196,12 @@ export function glyphOf(img, box) {
   }
   return { g: hex, ar: Math.round(uw / uh * 100) / 100 };
 }
+// An SVG path of a shape's dark cells (viewBox 0 0 16 20), so the office can see what was cut out.
+export function glyphPath(hex) {
+  const b = glyphBits(String(hex || '')); let d = '';
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) if (b[y * GW + x]) d += 'M' + x + ' ' + y + 'h1v1h-1z';
+  return d;
+}
 function glyphBits(hex) {
   const b = new Uint8Array(GW * GH);
   for (let i = 0; i < hex.length; i++) { const v = parseInt(hex[i], 16); for (let k = 0; k < 4; k++) b[i * 4 + k] = (v >> (3 - k)) & 1; }
@@ -263,14 +269,16 @@ export async function readPlate(img, ocr, opt = {}) {
   // Each letter is also cut out as a small shape (glyphOf). Letters the guards have confirmed before (opt.samples,
   // shared through the Sheet) are tried first, because plates squash tall letters such as ฎ ฐ ญ ป ฟ and the general
   // Thai model reads those wrong. The shapes go back with the result, so a confirmed check can teach the next read.
-  let letters = '', learned = 0; const glyphs = [];
+  // reads[i] is what was read for glyphs[i] (the teach-letters screen shows them side by side).
+  let letters = '', learned = 0; const glyphs = [], reads = [];
   for (const c of rest) {
     const gl = glyphOf(g, c), k = gl && opt.samples && opt.samples.length ? classifyLetter(gl, opt.samples) : null;
-    glyphs.push(gl);
-    if (k) { letters += k.ch; learned++; } else letters += first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text);
+    const ch = k ? k.ch : first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text);
+    if (k) learned++;
+    glyphs.push(gl); reads.push(ch); letters += ch;
   }
   const norm = lead + letters + num;
-  return { found: true, ok: /^\d?[ก-ฮ]{1,3}\d{1,4}$/.test(norm), plate: prettyPlate(norm), norm, box: f.line, glyphs, learned };
+  return { found: true, ok: /^\d?[ก-ฮ]{1,3}\d{1,4}$/.test(norm), plate: prettyPlate(norm), norm, box: f.line, glyphs, reads, learned };
 }
 
 // ── text ────────────────────────────────────────────────────────────────────

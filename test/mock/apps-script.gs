@@ -154,6 +154,7 @@ function doPost(e) {
     // Plate reading (13 Dec 2026): a match carries the plate photo and what the phone read; a skip carries a reason.
     if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(plateCheckAction(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'plateChecks') return out(listPlateChecks(s));
+    if (b.action === 'teachLetters') return s.role === 'office' ? out(teachLetters(b, s)) : out({ ok: false, error: 'office only' });
     // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
     if (b.action === 'scan') return out(addScan(b, s));
     if (b.action === 'scans') return out(listScans(s));
@@ -885,7 +886,7 @@ function plateCheckAction(b, s) {
 // register, so a letter one phone learned is read right on all of them. Only shapes whose letters match the ป้าย's
 // registered plate letter for letter are kept, and only the newest LETTER_KEEP of each letter.
 const LETTER_KEEP = 12;
-const LETTER_DEF = [['datetime', 'วัน-เวลา / Date-time'], ['letter', 'ตัวอักษร / Letter'], ['shape', 'รูปตัวอักษร / Shape'], ['ratio', 'กว้างต่อสูง / Width-height'], ['checked_by', 'ผู้ตรวจ / Checked by']];
+const LETTER_DEF = [['datetime', 'วัน-เวลา / Date-time'], ['letter', 'ตัวอักษร / Letter'], ['shape', 'รูปตัวอักษร / Shape'], ['ratio', 'กว้างต่อสูง / Width-height'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['source', 'ที่มา / Source']];
 function letterTab() {
   const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('LetterSamples');
   if (!sh) { sh = ss.insertSheet('LetterSamples'); sh.getRange(1, 1, 1, LETTER_DEF.length).setValues([LETTER_DEF.map(d => d[0])]); sh.getRange(2, 1, 1, LETTER_DEF.length).setValues([LETTER_DEF.map(d => d[1])]); sh.setFrozenRows(2); }
@@ -900,17 +901,31 @@ function saveLetters(list, serial, seen, s) {
   const reg = plateLetters(tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(''));
   // The guard confirmed this plate, so the plate seen must be the registered one, and the letters must line up.
   if (!reg || plateLetters(seen) !== reg || list.length !== reg.length) return 0;
-  const ok = list.every((x, i) => x && x.ch === reg[i] && /^[0-9a-f]{80}$/.test(String(x.g)) && +x.ar > 0.05 && +x.ar < 5);
+  const ok = list.every((x, i) => x && x.ch === reg[i] && letterShapeOk(x));
   if (!ok) return 0;
+  storeLetters(list, s, 'ตรวจป้าย');
+  logAccess(s, 'letters_learned', serial, list.map(x => x.ch).join(''));
+  return list.length;
+}
+function letterShapeOk(x) { return /^[0-9a-f]{80}$/.test(String(x.g)) && +x.ar > 0.05 && +x.ar < 5; }
+// Teach letters (P, 13 Dec 2026): the office teaches letters from any plate, also one not in the register. Only the
+// letter and its shape come in, at most 3 (a plate has 1 to 3 letters). No photo, no plate, no check record.
+function teachLetters(b, s) {
+  const list = Array.isArray(b.letters) ? b.letters.slice(0, 3) : [];
+  if (!list.length) return { ok: false, error: 'ไม่มีตัวอักษรให้บันทึก' };
+  if (!list.every(x => x && /^[ก-ฮ]$/.test(String(x.ch)) && letterShapeOk(x))) return { ok: false, error: 'ตัวอักษรไม่ถูกต้อง ใส่ได้ช่องละ 1 ตัว (ก-ฮ)' };
+  storeLetters(list, s, 'สอน');
+  logAccess(s, 'letters_taught', '', list.map(x => x.ch).join(''));
+  return { ok: true, learned: list.length };
+}
+function storeLetters(list, s, source) {
   const sh = letterTab(), col = headerMap(sh), now = thaiNow();
-  list.forEach(x => { const row = new Array(sh.getLastColumn()).fill(''); const f = { datetime: now, letter: x.ch, shape: x.g, ratio: Math.round(+x.ar * 100) / 100, checked_by: s.name };
+  list.forEach(x => { const row = new Array(sh.getLastColumn()).fill(''); const f = { datetime: now, letter: x.ch, shape: x.g, ratio: Math.round(+x.ar * 100) / 100, checked_by: s.name, source };
     Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; }); sh.appendRow(row); });
   // Keep the newest LETTER_KEEP of each letter.
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(), li = vals[0].indexOf('letter'), seenN = {}, drop = [];
   for (let r = vals.length - 1; r >= 2; r--) { const ch = vals[r][li]; seenN[ch] = (seenN[ch] || 0) + 1; if (seenN[ch] > LETTER_KEEP) drop.push(r + 1); }
   drop.forEach(r => sh.deleteRow(r)); // drop is highest row first, so earlier deletes do not move later ones
-  logAccess(s, 'letters_learned', serial, list.map(x => x.ch).join(''));
-  return list.length;
 }
 function letterSamples() {
   const sh = SpreadsheetApp.getActive().getSheetByName('LetterSamples'); if (!sh || sh.getLastRow() < 3) return [];

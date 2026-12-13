@@ -67,6 +67,14 @@ register check also treats a tall letter read as another letter as close (ใก
 test system each browser has its own copy of the data, so learning is shared between phones only once this is live.
 Tried on drawn letters squashed like a plate's, not yet on real plates.
 
+Teach letters (P, 13 Dec 2026): the office can also teach letters from any plate, also one that is not in the
+register, apart from ป้าย checks. The scan screen has "สอนตัวอักษรให้ตัวอ่านทะเบียน" (office only). Scan or photograph
+a plate, and each letter cut out is shown as its shape with the letter read under it. Fix any letter read wrong, leave a
+box empty to skip a cut-out that is not a letter, and save. Only the letter and its shape go to the LetterSamples tab
+(source column สอน, letters from checks say ตรวจป้าย), with no photo, no plate and no check record. The same cap of 12 per
+letter applies. The screen also lists how many shapes each letter has. Guards do not see it, so only the office decides
+what a letter is.
+
 Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
 has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the
 QR scanner opens on its own. The guard corrects the plate text if needed, and must then scan the ป้าย's QR or type its
