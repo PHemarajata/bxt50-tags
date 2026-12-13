@@ -22,6 +22,15 @@
 //                check still has to be done before leaving a ป้าย, with the bar too (app/plate.js).
 //   Browser forward is not used: the app keeps one extra history entry so the back gesture lands inside it,
 //   and that entry clears the browser's own forward list. The "ไปต่อ ›" button does that job.
+//
+// Unsaved forms and pull-to-refresh (P's wish list item 7, live build 32, 14 Dec 2026, tried first as test site build 36).
+//   Unsaved form a form with something entered and not yet saved (a photo, a changed field, the PIN or the tick)
+//                asks "ทิ้งข้อมูลที่ยังไม่ได้บันทึกหรือไม่" before "← กลับ", the bar, the phone's back gesture or
+//                "ออกจากระบบ" leaves it. Reloading or closing the page asks too (the browser's own question).
+//                A form that saved, or one opened and left untouched, leaves without asking. The automatic
+//                sign-out after 60 minutes idle does not ask.
+//   Pull down    pulling the page down at the top no longer reloads it (Android and iPhone browsers both did,
+//                and a reload threw away a half-filled report). The app has its own "โหลดใหม่" buttons.
 // ─────────────────────────────────────────────────────────────────────────────
 const NAMES = { scan: 'หน้าสแกน', edit: 'แบบฟอร์ม', users: 'จัดการผู้ใช้', history: 'ประวัติการกระทำผิด', scans: 'รายการสแกน',
   scanReport: 'รายงานสแกน', checks: 'รายการตรวจทะเบียน', teach: 'สอนตัวอักษร' };
@@ -29,6 +38,9 @@ const MAX_PATH = 30;
 const keyOf = p => p && [p.screen, p.serial || '', p.kind || '', p.rid || ''].join('|');
 // Screens that the forward button may not reopen (see Limits above).
 const noForward = (from, to) => to.screen === 'edit' || (to.screen === 'record' && from.screen === 'scan');
+const LEAVE_ASK = 'ข้อมูลในแบบฟอร์มยังไม่ได้บันทึก\nทิ้งข้อมูลที่ยังไม่ได้บันทึกหรือไม่';
+// True when an element between the touch and the page can still scroll up by itself (a list inside a box).
+const innerScroll = el => { for (; el && el !== document.body && el !== document.documentElement; el = el.parentElement) { if (el.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true; } return false; };
 
 export function withNav(Base) {
   return class extends Base {
@@ -54,6 +66,20 @@ export function withNav(Base) {
       window.addEventListener('pageshow', this.onShow);
       document.addEventListener('visibilitychange', this.onVis);
       window.addEventListener('scroll', this.onNavScroll, { passive: true });
+      // Reloading or closing the page with a half-filled form: the browser asks first.
+      this.onUnload = e => { if (this.formDirty()) { e.preventDefault(); e.returnValue = ''; return ''; } };
+      window.addEventListener('beforeunload', this.onUnload);
+      // Pull-to-refresh: app.css sets overscroll-behavior for browsers that follow it. For the rest (older iPhone
+      // Safari), a downward pull that starts with the page already at the top is not passed on to the browser.
+      this.onTouchStart = e => { const t = e.touches[0]; this.touch0 = t && e.touches.length === 1 ? { x: t.clientX, y: t.clientY, inner: innerScroll(e.target) } : null; };
+      this.onTouchMove = e => {
+        const a = this.touch0, t = e.touches[0];
+        if (!a || !t || a.inner || !e.cancelable) return;
+        const dy = t.clientY - a.y, dx = t.clientX - a.x;
+        if (dy > 0 && dy > Math.abs(dx) && (window.scrollY || document.documentElement.scrollTop) <= 0) e.preventDefault();
+      };
+      document.addEventListener('touchstart', this.onTouchStart, { passive: true });
+      document.addEventListener('touchmove', this.onTouchMove, { passive: false });
       this.navTrack();
     }
     componentWillUnmount() {
@@ -63,12 +89,26 @@ export function withNav(Base) {
       window.removeEventListener('pageshow', this.onShow);
       document.removeEventListener('visibilitychange', this.onVis);
       window.removeEventListener('scroll', this.onNavScroll);
+      window.removeEventListener('beforeunload', this.onUnload);
+      document.removeEventListener('touchstart', this.onTouchStart);
+      document.removeEventListener('touchmove', this.onTouchMove);
     }
     componentDidUpdate(prevProps, prevState) {
       if (super.componentDidUpdate) super.componentDidUpdate(prevProps, prevState);
+      // Note how a form looked when it opened, to tell later whether anything was entered.
+      const S = this.state;
+      if (S.screen === 'edit' && (prevState.screen !== 'edit' || prevState.editKind !== S.editKind || prevState.serial !== S.serial)) this.formStart = JSON.stringify(S.form || {});
       this.trap();
       this.navTrack();
     }
+    // ── unsaved forms ───────────────────────────────────────────────────────
+    formDirty() {
+      const S = this.state;
+      if (!S.role || S.screen !== 'edit' || S.saving) return false;
+      if (S.saveMsg && S.saveMsg.fg === '#1B7F3B') return false; // saved (green message), on its way back to the ป้าย
+      return (S.editKind === 'vio' && (S.vioPhotos || []).length > 0) || !!S.newPhoto || !!S.confirmPin || !!S.confirmChecked || JSON.stringify(S.form || {}) !== this.formStart;
+    }
+    okToLeave() { return !this.formDirty() || window.confirm(LEAVE_ASK); }
     // While someone is signed in, keep one extra history entry so the back button lands inside the app.
     trap() {
       if (this.state.role && !this.navDepth) { try { history.pushState({ bxt: 'app' }, ''); this.navDepth = 1; } catch (e) {} }
@@ -107,7 +147,7 @@ export function withNav(Base) {
     navLeave() {
       // A guard has to finish the plate check before leaving a ป้าย (app/plate.js).
       if (this.platePending && this.platePending()) { this.setState({ prBlock: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); return false; }
-      return true;
+      return this.okToLeave();
     }
     navBack() {
       if (this.navPos <= 0) { if (this.state.screen !== 'scan' && this.navLeave()) this.navGo({ screen: 'scan', y: 0 }); return; }
@@ -164,6 +204,11 @@ export function withNav(Base) {
         } : false;
         // The scan report's own back button goes back along the path too, so it returns to the list it came from.
         if (v.reportView && prev && (prev.screen === 'scans' || prev.screen === 'checks')) out.reportView = { ...v.reportView, back: () => this.navBack() };
+      }
+      // The form's own "← กลับ" and the header's sign-out ask first when something is not saved.
+      if (this.state.screen === 'edit') {
+        if (v.backToRecord) out.backToRecord = () => { if (this.okToLeave()) v.backToRecord(); };
+        if (v.logout) out.logout = () => { if (this.okToLeave()) v.logout(); };
       }
       return out;
     }

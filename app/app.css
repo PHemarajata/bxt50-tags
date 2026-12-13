@@ -1,5 +1,7 @@
 /* App-level styles. Colours, type and spacing come from ds/tokens (Brixton Pet & Play design system). */
 html, body { margin: 0; background: #D9DEE7; font-family: 'Sarabun', sans-serif; color: #13233B; }
+/* No pull-to-refresh: a reload threw away a half-filled report (P's wish list item 7, 14 Dec 2026). See app/nav.js. */
+html, body { overscroll-behavior-y: none; }
 a { color: #0C2340; }
 a:hover { color: #E8762B; }
 input, button, select, textarea { font-family: inherit; }
