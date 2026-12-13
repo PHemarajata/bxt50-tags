@@ -5,7 +5,7 @@ https://phemarajata.github.io/bxt50-tags/test/ and the desktop office page at `/
 
 It never contacts the live Apps Script or the live Google Sheet. `config.js` points at `https://test.invalid/`,
 and `mock/backend.js` catches those calls and runs the real Apps Script code (`mock/apps-script.gs`, a copy of
-`register/apps-script.gs` from the registry build of 5 Dec 2026) inside the browser, with `mock/gas-shim.js`
+`register/apps-script.gs`, live version 4 of 13 Dec 2026 plus the office portal actions below, so version 5) inside the browser, with `mock/gas-shim.js`
 standing in for SpreadsheetApp, CacheService, DriveApp and the rest. Each phone keeps its own copy of the test
 data. The purple bar at the top has a button that starts the data over.
 
@@ -18,6 +18,33 @@ whose script check fails when the app reopens (no internet, script down). The ap
 database still can't be reached it shows "โหลดทะเบียนไม่สำเร็จ" with an empty register, and typing or scanning a ป้าย
 says the register isn't loaded instead of "ไม่พบ" or "ยังไม่ออกป้าย". To try it, tap "จำลองเน็ตหลุด" in the purple bar
 (it stays on across reopening), close and reopen the app, then tap it again and press "โหลดใหม่".
+
+## Office portal
+
+Build 32 (P, 13 Dec 2026: "adding, deleting, editing registration and all associated data fields", a fuller page than
+the phone app). `/test/office/` is now the office portal. Same PINs as the phone app: the office edits, the committee
+reads everything and changes nothing, guards cannot sign in. Tabs:
+
+- ห้องและป้าย: search by room, house number, name, phone, ป้าย or plate, with filters (resident type, has or lacks a
+  ป้าย, ป้าย waiting to be picked up, arrears, open follow-ups, missing data, juristic priority). A unit opens with every
+  field of the unit, its ป้าย and cars, plates on file, follow-ups, violations and its own change history. "+ เพิ่มห้อง"
+  adds a unit (room and house number required, a house number already in use is refused).
+- ป้ายทั้งหมด: every ป้าย with type and status filters, how many blank numbers are left of each type, and
+  "เพิ่มเลขป้ายว่าง" to add the next 1 to 20 blank numbers of a type after a new print run.
+- ทะเบียนในประวัติ, งานติดตาม, ความผิด: lists across all units. Violations can be closed with a note or opened again.
+  New violation reports still come only from a phone, because they need a photo.
+- ประวัติการแก้ไข: who changed what and when, read from the Access tab, with field names in Thai and old → new values.
+- รายการที่ลบ: removed units, plates on file and follow-ups, with who removed them, when and why, and a restore button.
+
+Nothing is deleted. Removing a unit, a plate on file or a follow-up asks for confirmation and one of the set reasons
+(ทดสอบระบบ, บันทึกซ้ำ, บันทึกผิด), then marks the row removed. A unit can only be removed when it holds no ป้าย, and
+its plates on file and follow-ups are removed with it (and come back with it). A ป้าย is never removed: setting its
+status to ยกเลิก, คืนแล้ว or สูญหาย asks for confirmation first. A ป้าย recorded on the wrong unit can be moved to
+another unit, and the script checks the rules for the new unit. Leaving a unit or a tab with unsaved changes asks first.
+
+New script actions (office or committee, from this page only): `deskLog`, `removeDeskRecord`, `restoreDeskRecord`,
+`addSerials`. `deskData` also returns violations (photo counts, no photo links) and removed rows. The page checks the
+script version and, on version 4, hides removal, history and new numbers and says the script needs deploying.
 
 ## Test data
 
