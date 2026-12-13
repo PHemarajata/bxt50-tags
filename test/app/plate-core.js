@@ -138,13 +138,30 @@ export function findPlate(img, opt = {}) {
       }
     }
   }
-  const best = runs.filter(r => r.chars.length >= 3).sort((a, b) => b.score - a.score)[0];
+  // Motorcycle plates have two big rows: letters on top (2 or 3, the first can be a digit), the number at the bottom
+  // (1 to 4 digits), and the smaller province line between them. Either row can be short (กค over 45), so the rows are
+  // looked for as a pair, not as the longest row (P, 13 Dec 2026: with a row of at least 3 required, the province line
+  // won on short motorcycle plates). opt.moto true: the ป้าย is for a motorcycle. 'auto': not known (plate first,
+  // teaching), so a pair is taken when there is one and a car's single row otherwise.
+  let pair = null;
+  if (opt.moto) {
+    const ovr = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+    for (const a of runs) for (const b of runs) {
+      if (a === b || !(a.y1 < b.y0) || a.chars.length < 2 || a.chars.length > 3 || b.chars.length > 4) continue;
+      const hm = Math.max(a.h, b.h), gap = b.y0 - a.y1;
+      if (Math.min(a.h, b.h) < hm * 0.6 || gap < hm * 0.25 || gap > hm * 1.6) continue; // the province sits in the gap
+      if (ovr(a, b) < 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0) || Math.abs((a.x0 + a.x1) - (b.x0 + b.x1)) / 2 > hm * 1.2) continue; // stacked, centred
+      const score = (a.chars.length + b.chars.length) * a.h * b.h;
+      if (!pair || score > pair.score) pair = { top: a, bot: b, score };
+    }
+  }
+  const single = runs.filter(r => r.chars.length >= 3).sort((a, b) => b.score - a.score)[0];
+  // Not known: a car's long row (ฎป 5511) outweighs a pair found inside a picture background.
+  if (pair && opt.moto === 'auto' && single && single.score > pair.score) pair = null;
+  let best = pair ? pair.top : single;
   if (!best) return null;
-  best.chars = best.chars.flatMap(c => splitWide(c, best.h, W));
-  // Motorcycle plates have two big rows: letters on top, the number at the bottom, the province between them.
-  const ov = r => Math.min(r.x1, best.x1) - Math.max(r.x0, best.x0);
-  const second = opt.moto && runs.filter(r => r !== best && (r.y0 > best.y1 || r.y1 < best.y0) && r.h >= best.h * 0.6 && r.h <= best.h * 1.6
-    && ov(r) > 0.4 * Math.min(r.x1 - r.x0, best.x1 - best.x0) && Math.abs(r.y0 - best.y0) < best.h * 3.2).sort((a, b) => b.score - a.score)[0];
+  if (!pair) best.chars = best.chars.flatMap(c => splitWide(c, best.h, W));
+  const second = pair ? pair.bot : null;
   const k = 1 / s, h = best.h;
   // core: the character line itself (top and bottom of the row), so a crop can drop what lies above or below it,
   // such as the plate's border, the province line or a picture background (P, 13 Dec 2026).
@@ -157,8 +174,8 @@ export function findPlate(img, opt = {}) {
   const cbox = (c, r) => ({ ...box(c.x0 - r.h * 0.12, r.y0 - r.h * 0.22, c.x1 + r.h * 0.12, r.y1 + r.h * 0.22, r), ar: c.w / Math.max(1, r.y1 - r.y0 + 1) });
   const ubox = (cs, r) => box(Math.min(...cs.map(c => c.x0)) - r.h * 0.2, r.y0 - r.h * 0.22, Math.max(...cs.map(c => c.x1)) + r.h * 0.2, r.y1 + r.h * 0.22, r);
   if (second) {
-    second.chars = second.chars.flatMap(c => splitWide(c, second.h, W));
-    const top = best.y0 < second.y0 ? best : second, bot = top === best ? second : best;
+    const top = best, bot = second;
+    top.chars = top.chars.flatMap(c => splitWide(c, top.h, W)); bot.chars = bot.chars.flatMap(c => splitWide(c, bot.h, W));
     return { layout: 'moto', chars: [...top.chars.map(c => cbox(c, top)), ...bot.chars.map(c => cbox(c, bot))], letters: top.chars.map(c => cbox(c, top)),
       number: ubox(bot.chars, bot), numberCount: bot.chars.length, line: ubox(top.chars, top),
       province: box(Math.min(top.x0, bot.x0) - h * 0.5, top.y1 + h * 0.05, Math.max(top.x1, bot.x1) + h * 0.5, bot.y0 - h * 0.05),
@@ -293,7 +310,8 @@ export function learnSamples(glyphs, registered) {
 
 // ── reading ─────────────────────────────────────────────────────────────────
 // ocr(img, psm, whitelist) → { text, conf } is the OCR engine (Tesseract on the phone, the same in tests).
-// opt.moto: the ป้าย is for a motorcycle (MO, MR, OR), whose plate has the letters above the number.
+// opt.moto: true when the ป้าย is for a motorcycle (MO, MR, OR), whose plate has the letters above the number.
+// 'auto' when the kind is not known (plate first, teaching): a motorcycle's two rows are taken when found.
 // Letters the reader gives for a plate's leading digit (seen on picture plates, P, 13 Dec 2026).
 const LOOKS_LIKE = { 'ง': '3', 'ร': '3', 'ว': '2' };
 // Returns { found, ok, plate, norm, box }. ok means the text looks like a Thai plate.
@@ -353,7 +371,10 @@ export async function readPlate(img, ocr, opt = {}) {
   let letters = '', learned = 0; const glyphs = [], reads = [];
   for (const c of rest) {
     const gl = glyphOf(g, c), k = gl && letterSamples.length ? classifyLetter(gl, letterSamples) : null;
-    const ch = k ? k.ch : first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text) || first((await ocr(cropFor(g, c, sc, true), 10, THAI_LETTERS)).text);
+    // A letter the single-character mode leaves blank (seen with ง and ผ on motorcycle plates) is tried in grey,
+    // then as a one-word line, which reads those.
+    const ch = k ? k.ch : first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text) || first((await ocr(cropFor(g, c, sc, true), 10, THAI_LETTERS)).text)
+      || first((await ocr(cropFor(g, c, sc), 8, THAI_LETTERS)).text);
     if (k) learned++;
     glyphs.push(gl); reads.push(ch); letters += ch;
   }

@@ -178,8 +178,9 @@ export function withPlateRead(Base) {
           let r = null;
           try {
             const px = fc ? ctx.getImageData(Math.round(fc.x * sc), Math.round(fc.y * sc), Math.max(1, Math.round(fc.w * sc)), Math.max(1, Math.round(fc.h * sc))) : ctx.getImageData(0, 0, canvas.width, canvas.height);
-            r = await this.readFrame(px, ocr, moto);
-            if (!r.norm && (target === 'pf' || target === 'teach') && tries % 2 === 1) r = await this.readFrame(px, ocr, true);
+            // The kind of plate is known only on a ป้าย. Plate first and teaching look for both a car's single row and a
+            // motorcycle's two rows in the same read ('auto').
+            r = await this.readFrame(px, ocr, target === 'pr' ? moto : 'auto');
           } catch (e) { r = null; }
           tries++;
           if (!this.pcStream) break;
@@ -234,8 +235,8 @@ export function withPlateRead(Base) {
       if (this.stopCam) this.stopCam();
       this.setState({ pf: { phase: window.Tesseract ? 'reading' : 'loading', photo: '', read: '', ocr: '', method: '' }, lookupError: '' });
       try {
-        // The ป้าย is not known yet, so try a car plate first and a two-row motorcycle plate if that finds nothing.
-        let r = await readPlateFromFile(f, false, this.letters);
+        // The ป้าย is not known yet, so look for a car's single row and a motorcycle's two rows together.
+        let r = await readPlateFromFile(f, 'auto', this.letters);
         if (!r.norm) { const m = await readPlateFromFile(f, true, this.letters); if (m.norm) r = m; }
         this.setState({ pf: { phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
       } catch (err) {
@@ -307,7 +308,7 @@ export function withPlateRead(Base) {
       if (!f) return;
       this.setState({ teach: { phase: window.Tesseract ? 'reading' : 'loading', cuts: [] }, teachMsg: '', teachDone: '' });
       try {
-        let r = await readPlateFromFile(f, false, this.letters);
+        let r = await readPlateFromFile(f, 'auto', this.letters);
         if (!(r.glyphs || []).some(Boolean)) { const m = await readPlateFromFile(f, true, this.letters); if ((m.glyphs || []).some(Boolean)) r = m; }
         this.setState({ teach: this.teachOf(r) });
       } catch (err) { this.setState({ teach: { phase: 'done', plate: '', cuts: [], failed: true } }); }
