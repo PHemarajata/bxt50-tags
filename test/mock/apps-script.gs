@@ -854,8 +854,8 @@ const PLATECHECK_DEF = [['check_id', 'เลขที่ / ID'], ['datetime', '�
   ['address_no', 'บ้านเลขที่ / House no.'], ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['seen_plate', 'ทะเบียนที่พบ / Plate seen'],
   ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['scan_id', 'การสแกน / Scan'],
   ['read_plate', 'ทะเบียนที่ระบบอ่านได้ / Plate read from photo'], ['read_method', 'ได้ทะเบียนจาก / Plate from'], ['skip_reason', 'เหตุที่ไม่ได้ตรวจ / Not checked because']];
-// Results: ตรง, ไม่ตรง (also a violation), ไม่ได้ตรวจ (no car to check, with a reason). read_method: อ่านจากรูป, พิมพ์เอง, เลือกจากรายการ.
-const PLATE_SKIP_REASONS = ['ไม่มีรถจอดอยู่', 'ถ่ายรูปไม่ได้'], PLATE_READ_METHODS = ['อ่านจากรูป', 'พิมพ์เอง', 'เลือกจากรายการ'];
+// Results: ตรง, ไม่ตรง (also a violation), ไม่ได้ตรวจ (no car to check, with a reason). read_method: สแกนสด (live camera), อ่านจากรูป, พิมพ์เอง, เลือกจากรายการ.
+const PLATE_SKIP_REASONS = ['ไม่มีรถจอดอยู่', 'ถ่ายรูปไม่ได้'], PLATE_READ_METHODS = ['สแกนสด', 'อ่านจากรูป', 'พิมพ์เอง', 'เลือกจากรายการ'];
 function plateReadFields(r) {
   r = r || {}; const m = String(r.method || '');
   return { read_plate: String(r.read || '').slice(0, 30), read_method: PLATE_READ_METHODS.indexOf(m) >= 0 ? m : '' };
