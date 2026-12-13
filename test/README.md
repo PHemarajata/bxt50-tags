@@ -57,7 +57,7 @@ That frame is kept as the plate photo, and the comparison shows right away. The 
 (when the phone allows it), "ถ่ายรูปแทน" for a still photo, and ยกเลิก. Checks made this way save the method สแกนสด.
 
 Letter learning (P, 13 Dec 2026): plates squash Thai letters that reach above or below the line in print (ฎ ฏ ฐ ญ ฤ ป ฝ ฟ
-ฬ), and the phone's Thai model reads them wrong. Each read also cuts every letter out as a small shape (16 x 20 cells,
+ฬ), and the phone's Thai model reads them wrong. Each read also cuts every letter out as a small shape (32 x 40 cells,
 one letter, never the whole plate or the photo). When a guard saves ตรง and the plate text equals the ป้าย's registered
 plate, those shapes go with the check, labelled with the registered letters. The script checks they line up with the
 registered plate, keeps the newest 12 of each letter in a LetterSamples tab, and sends them to guard and office
@@ -74,6 +74,12 @@ box empty to skip a cut-out that is not a letter, and save. Only the letter and 
 (source column สอน, letters from checks say ตรวจป้าย), with no photo, no plate and no check record. The same cap of 12 per
 letter applies. The screen also lists how many shapes each letter has. Guards do not see it, so only the office decides
 what a letter is.
+
+Build 24 (P, 13 Dec 2026, after trying build 23): the teach camera no longer snaps by itself. It shows what it sees,
+and the office taps ถ่าย when the plate is framed. Letter shapes went from 16 x 20 to 32 x 40 cells, because 16 x 20 was
+too coarse for Thai letters' small loops and tails. Shapes saved by build 23 or earlier are ignored, so those letters
+have to be taught again. On drawn letters at 32 x 40, with 3 shapes per letter, 161 of 164 were read right and none
+wrong.
 
 Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
 has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the

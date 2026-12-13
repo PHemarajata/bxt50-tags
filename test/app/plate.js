@@ -150,8 +150,9 @@ export function withPlateRead(Base) {
       const started = Date.now(); let last = '', tries = 0;
       while (this.pcStream) {
         if (v.readyState >= 2 && v.videoWidth) {
-          const sc = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+          const sc = Math.min(1, (target === 'teach' ? 1920 : 1600) / Math.max(v.videoWidth, v.videoHeight));
           canvas.width = Math.round(v.videoWidth * sc); canvas.height = Math.round(v.videoHeight * sc);
+          const shotAt = Date.now();
           ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
           let r = null;
           try {
@@ -163,7 +164,12 @@ export function withPlateRead(Base) {
           if (!this.pcStream) break;
           // Teaching needs letter shapes, so a read that cut out no letters does not count.
           const k = r && r.norm && (target !== 'teach' || (r.glyphs || []).some(Boolean)) ? r.norm : '';
-          if (k && k.length >= 3 && (k === last || (own && k === own))) {
+          // Teaching does not snap by itself (P: too quick). The office taps ถ่าย, and the first frame taken after the tap
+          // that has letters in it is used.
+          const take = target === 'teach' ? !!this.pcSnap && shotAt >= this.pcSnap && !!k : k && k.length >= 3 && (k === last || (own && k === own));
+          if (target === 'teach' && this.pcSnap && !k) set('ยังตัดตัวอักษรไม่ได้ ถือนิ่ง ๆ ให้ป้ายเต็มกรอบ');
+          if (take) {
+            this.pcSnap = 0;
             const save = document.createElement('canvas'), s2 = Math.min(1, 1280 / Math.max(canvas.width, canvas.height));
             save.width = Math.round(canvas.width * s2); save.height = Math.round(canvas.height * s2);
             save.getContext('2d').drawImage(canvas, 0, 0, save.width, save.height);
@@ -176,14 +182,15 @@ export function withPlateRead(Base) {
             return;
           }
           last = k || '';
-          set(k ? 'อ่านได้ ' + r.plate + ' · ถือนิ่ง ๆ อีกนิด' : Date.now() - started > 15000 ? 'ยังอ่านไม่ได้ ขยับเข้าใกล้ เปิดไฟฉาย หรือใช้ถ่ายรูปแทน' : 'เล็งป้ายทะเบียนให้อยู่ในกรอบ ถือนิ่ง ๆ');
+          if (target === 'teach') { if (!this.pcSnap) set(k ? 'เห็น ' + r.plate + ' · แตะ ถ่าย เมื่อพร้อม' : 'เล็งป้ายทะเบียนให้อยู่ในกรอบ แล้วแตะ ถ่าย'); }
+          else set(k ? 'อ่านได้ ' + r.plate + ' · ถือนิ่ง ๆ อีกนิด' : Date.now() - started > 15000 ? 'ยังอ่านไม่ได้ ขยับเข้าใกล้ เปิดไฟฉาย หรือใช้ถ่ายรูปแทน' : 'เล็งป้ายทะเบียนให้อยู่ในกรอบ ถือนิ่ง ๆ');
         }
         await new Promise(res => setTimeout(res, 60));
       }
     }
     readFrame(px, ocr, moto) { return P.readPlate(px, ocr, { moto, samples: this.letters }); }
     stopPlateCam() {
-      const st = this.pcStream; this.pcStream = null;
+      const st = this.pcStream; this.pcStream = null; this.pcSnap = 0;
       if (st) st.getTracks().forEach(t => t.stop());
       this.pcTorch = null;
       if (this.pvEl) this.pvEl.srcObject = null;
@@ -321,6 +328,7 @@ export function withPlateRead(Base) {
       out.plateCam = S.plateCam ? {
         msg: S.plateCam.msg, ref: el => this.plateVideo(el), close: () => this.stopPlateCam(),
         canTorch: S.plateCam.canTorch, torchLabel: S.plateCam.torch ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย', torch: () => this.togglePlateTorch(),
+        snap: S.plateCam.target === 'teach' ? () => { this.pcSnap = Date.now(); this.setState(st => ({ plateCam: st.plateCam && { ...st.plateCam, msg: 'กำลังถ่าย…' } })); } : false,
         onPhoto: e => { const tgt = S.plateCam.target; this.stopPlateCam(); return tgt === 'pf' ? this.onPlateFirst(e) : tgt === 'teach' ? this.onTeachPhoto(e) : this.onPlatePhoto(e); },
       } : false;
       const pf = S.pf;
@@ -355,7 +363,7 @@ export function withPlateRead(Base) {
           result: t && t.phase === 'done' ? {
             plate: t.plate || '-',
             note: t.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ ลองสแกนใหม่' : !t.cuts.length ? 'ตัดตัวอักษรออกมาไม่ได้ ถ่ายให้ป้ายทะเบียนเต็มกรอบและตรง แล้วลองใหม่' : false,
-            cuts: t.cuts.map((c, i) => ({ path: P.glyphPath(c.gl.g), ch: c.ch, set: e => this.setTeachCh(i, e.target.value) })),
+            cuts: t.cuts.map((c, i) => ({ path: P.glyphPath(c.gl.g), box: '0 0 ' + P.glyphBox(c.gl.g).join(' '), ch: c.ch, set: e => this.setTeachCh(i, e.target.value) })),
             canSave: t.cuts.length > 0,
             save: () => this.saveTeach(),
             saveLabel: S.teachSaving ? 'กำลังบันทึก…' : 'บันทึกตัวอักษร',

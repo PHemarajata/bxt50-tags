@@ -498,8 +498,8 @@ ${when(v.isTeach, () => html`
         <div style="display:flex;gap:12px;flex-wrap:wrap">
           ${each(v.teachView.result.cuts, c => html`
             <div style="display:flex;flex-direction:column;align-items:center;gap:6px">
-              <svg viewBox="0 0 16 20" width="64" height="80" style="background:#fff;border:1px solid rgba(12,35,64,.3);border-radius:4px"><path d=${c.path} fill="#0C2340" /></svg>
-              <input value=${c.ch} onInput=${c.set} maxlength="2" style="width:64px;box-sizing:border-box;text-align:center;font-size:24px;font-weight:800;padding:6px;border:1px solid rgba(12,35,64,.3);border-radius:4px;color:#0C2340" />
+              <svg viewBox=${c.box} width="80" height="100" style="background:#fff;border:1px solid rgba(12,35,64,.3);border-radius:4px"><path d=${c.path} fill="#0C2340" /></svg>
+              <input value=${c.ch} onInput=${c.set} maxlength="2" style="width:80px;box-sizing:border-box;text-align:center;font-size:24px;font-weight:800;padding:6px;border:1px solid rgba(12,35,64,.3);border-radius:4px;color:#0C2340" />
             </div>`)}
         </div>
         <button onClick=${v.teachView.result.save} style="background:#1B7F3B;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">${v.teachView.result.saveLabel}</button>
@@ -812,6 +812,7 @@ ${when(v.plateCam, () => html`
     <div style="position:absolute;left:0;right:0;top:16px;text-align:center;color:#fff;font-weight:800;font-size:17px;padding:0 16px;text-shadow:0 1px 3px #000">${v.plateCam.msg}</div>
   </div>
   <div style="display:flex;gap:10px;padding:12px 14px 22px;background:#0C2340">
+    ${when(v.plateCam.snap, () => html`<button onClick=${v.plateCam.snap} style="flex:1.4;background:#E8762B;color:#fff;border:0;border-radius:6px;font-weight:800;font-size:17px;min-height:52px;cursor:pointer">ถ่าย</button>`)}
     ${when(v.plateCam.canTorch, () => html`<button onClick=${v.plateCam.torch} style="flex:1;background:#fff;color:#0C2340;border:0;border-radius:6px;font-weight:800;font-size:15px;min-height:52px;cursor:pointer">${v.plateCam.torchLabel}</button>`)}
     <label style="flex:1;display:flex;align-items:center;justify-content:center;background:#fff;color:#0C2340;border-radius:6px;font-weight:800;font-size:15px;min-height:52px;cursor:pointer;text-align:center">
       ถ่ายรูปแทน

@@ -160,9 +160,14 @@ export function cropFor(img, box, scale, gray) {
 }
 
 // ── learned letters ─────────────────────────────────────────────────────────
-// A letter's shape as a 16 x 20 grid of dark and light cells (hex, 80 characters) plus its width to height ratio.
-// A few hundred bytes per letter. It is one letter, never the plate.
-export const GW = 16, GH = 20;
+// A letter's shape as a grid of dark and light cells (hex) plus its width to height ratio. It is one letter, never
+// the plate. Build 24 made the grid finer (P, 13 Dec 2026: 16 x 20 was too coarse for Thai letters' small loops and
+// tails). Shapes of another size are ignored, so letters taught on build 23 or earlier have to be taught again.
+const SIZES = { 80: [16, 20], 180: [24, 30], 320: [32, 40] };
+export let GW = 32, GH = 40;
+export const glyphHexLen = () => GW * GH / 4;
+export function setGlyphSize(w, h) { GW = w; GH = h; } // tests only
+const dims = hex => SIZES[String(hex || '').length] || [GW, GH];
 const TALL = 'ฎฏฐญฤปฝฟฬ'; // letters that reach above or below the line in print and are squashed on plates
 export function glyphOf(img, box) {
   const full = img.g ? img : toGray(img);
@@ -170,7 +175,7 @@ export function glyphOf(img, box) {
   if (bw < 4 || bh < 8) return null;
   const c = new Float32Array(bw * bh);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) c[y * bw + x] = full.g[(box.y + y) * full.width + box.x + x];
-  const H = 60, W = Math.max(8, Math.round(bw * H / bh)), r = resizeGray({ g: c, width: bw, height: bh }, W, H);
+  const H = Math.max(60, GH * 3), W = Math.max(8, Math.round(bw * H / bh)), r = resizeGray({ g: c, width: bw, height: bh }, W, H);
   const m = darkMask(r, Math.max(15, Math.round(H * 0.9)), 0.15);
   // The box has a margin (findPlate's cbox), so neighbours and the plate border can show at its edges.
   const padX = (H / 1.44) * 0.12;
@@ -198,36 +203,40 @@ export function glyphOf(img, box) {
 }
 // An SVG path of a shape's dark cells (viewBox 0 0 16 20), so the office can see what was cut out.
 export function glyphPath(hex) {
-  const b = glyphBits(String(hex || '')); let d = '';
-  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) if (b[y * GW + x]) d += 'M' + x + ' ' + y + 'h1v1h-1z';
+  const [w, h] = dims(hex), b = glyphBits(String(hex || '')); let d = '';
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (b[y * w + x]) d += 'M' + x + ' ' + y + 'h1v1h-1z';
   return d;
 }
+export const glyphBox = hex => dims(hex);
 function glyphBits(hex) {
-  const b = new Uint8Array(GW * GH);
+  const [w, h] = dims(hex), b = new Uint8Array(w * h);
   for (let i = 0; i < hex.length; i++) { const v = parseInt(hex[i], 16); for (let k = 0; k < 4; k++) b[i * 4 + k] = (v >> (3 - k)) & 1; }
   return b;
 }
-function grow(b) {
-  const o = new Uint8Array(b.length);
-  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) if (b[y * GW + x])
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < GH && xx >= 0 && xx < GW) o[yy * GW + xx] = 1; }
+export let GROW = { 80: 1, 180: 1, 320: 1 }; // how near (in cells) a stroke may shift and still count as close
+function grow(b, w, h) {
+  const o = new Uint8Array(b.length), R = GROW[w * h / 4] || 1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (b[y * w + x])
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < h && xx >= 0 && xx < w) o[yy * w + xx] = 1; }
   return o;
 }
 const bitCache = new Map();
-function prep(gl) { let v = bitCache.get(gl.g); if (!v) { const b = glyphBits(gl.g); v = { b, gb: grow(b), n: b.reduce((a, x) => a + x, 0) }; if (bitCache.size > 4000) bitCache.clear(); bitCache.set(gl.g, v); } return v; }
+function prep(gl) { let v = bitCache.get(gl.g); if (!v) { const b = glyphBits(gl.g), [w, h] = dims(gl.g); v = { b, gb: grow(b, w, h), n: b.reduce((a, x) => a + x, 0) }; if (bitCache.size > 4000) bitCache.clear(); bitCache.set(gl.g, v); } return v; }
 // 0 = same shape. Each cell that differs counts 1, or 0.35 when the other shape has a dark cell right next to it
-// (a stroke a little thicker or shifted), over all dark cells. Tried on drawn letters squashed like a plate's:
-// the same letter scores about 0.016 (0.025 for 9 in 10), other letters mostly 0.03 and up.
+// (a stroke a little thicker or shifted), over all dark cells. Tried on drawn letters squashed like a plate's, at
+// 32 x 40: the same letter scores about 0.013 (0.022 for 9 in 10, up to 0.05 across whole drawn plates), the closest
+// other letter mostly 0.03 and up. With 3 shapes per letter, 161 of 164 were read right and none wrong.
 export function glyphDist(a, b) {
+  if (String(a.g).length !== String(b.g).length) return 1;
   const A = prep(a), B = prep(b); let miss = 0;
   for (let i = 0; i < A.b.length; i++) if (A.b[i] !== B.b[i]) miss += (A.b[i] ? B.gb[i] : A.gb[i]) ? 0.35 : 1;
   return miss / Math.max(1, A.n + B.n);
 }
 // The learned letter for a shape, or null when no sample is close enough or two letters are about as close.
-export const LEARN_MAX = 0.035, LEARN_GAP = 0.01;
+export const LEARN_MAX = 0.055, LEARN_GAP = 0.01; // tuned for 32 x 40 (build 24)
 export function classifyLetter(gl, samples) {
   const best = {};
-  for (const s of samples) { if (!s || !s.ch || !s.g) continue; const d = glyphDist(gl, s); if (best[s.ch] === undefined || d < best[s.ch]) best[s.ch] = d; }
+  for (const s of samples) { if (!s || !s.ch || !s.g || s.g.length !== gl.g.length) continue; const d = glyphDist(gl, s); if (best[s.ch] === undefined || d < best[s.ch]) best[s.ch] = d; }
   const ranked = Object.keys(best).sort((x, y) => best[x] - best[y]);
   if (!ranked.length || best[ranked[0]] > LEARN_MAX) return null;
   if (ranked.length > 1 && best[ranked[1]] - best[ranked[0]] < LEARN_GAP) return null;
@@ -237,7 +246,7 @@ export function classifyLetter(gl, samples) {
 export function learnSamples(glyphs, registered) {
   const m = normPlate(registered).match(/^\d?([ก-ฮ]{1,3})\d{1,4}$/);
   if (!m || !Array.isArray(glyphs) || glyphs.length !== m[1].length) return [];
-  return glyphs.map((gl, i) => (gl && /^[0-9a-f]{80}$/.test(gl.g) ? { ch: m[1][i], g: gl.g, ar: gl.ar } : null)).filter(Boolean);
+  return glyphs.map((gl, i) => (gl && /^[0-9a-f]+$/.test(gl.g) && gl.g.length === glyphHexLen() ? { ch: m[1][i], g: gl.g, ar: gl.ar } : null)).filter(Boolean);
 }
 
 // ── reading ─────────────────────────────────────────────────────────────────
