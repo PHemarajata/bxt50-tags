@@ -81,9 +81,12 @@ export function withPlateRead(Base) {
     componentDidUpdate(prevProps, prevState) {
       if (super.componentDidUpdate) super.componentDidUpdate(prevProps, prevState);
       const S = this.state;
-      // A new ป้าย, or back to the scanner, starts a new check.
-      if ((prevState.serial !== S.serial || (S.screen === 'scan' && prevState.screen !== 'scan')) && (S.pr || S.prDone || S.prBlock || S.prSkip))
-        this.setState({ pr: null, prDone: null, prBlock: false, prSkip: false });
+      // A new ป้าย, or back to the scanner, starts a new check. A plate photo taken first (plate-first) belongs to
+      // the ป้าย the guard then confirmed, so it stays.
+      if (prevState.serial !== S.serial || (S.screen === 'scan' && prevState.screen !== 'scan')) {
+        const keep = S.pr && S.pr.serial === S.serial && S.screen === 'record';
+        if ((S.pr && !keep) || S.prDone || S.prBlock || S.prSkip) this.setState({ pr: keep ? S.pr : null, prDone: null, prBlock: false, prSkip: false });
+      }
     }
 
     plateRec() {
@@ -115,6 +118,38 @@ export function withPlateRead(Base) {
         if (this.state.serial !== serial) return;
         this.setState({ pr: { serial, phase: 'done', photo, read: '', ocr: '', method: 'พิมพ์เอง', failed: true } });
       }
+    }
+
+    // ── Plate first (P, 13 Dec 2026): at night the plate is easier to photograph than the QR on the ป้าย. The guard
+    // photographs the plate from the scan screen, then must still confirm the ป้าย by scanning its QR or typing its
+    // number. Only then does the app compare the two. The ป้าย number the register gives for that plate is not shown
+    // before that, so the guard has to read the ป้าย itself.
+    async onPlateFirst(e) {
+      const f = e.target.files && e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      if (this.stopCam) this.stopCam();
+      this.setState({ pf: { phase: window.Tesseract ? 'reading' : 'loading', photo: '', read: '', ocr: '', method: '' }, lookupError: '' });
+      try {
+        // The ป้าย is not known yet, so try a car plate first and a two-row motorcycle plate if that finds nothing.
+        let r = await readPlateFromFile(f, false);
+        if (!r.norm) { const m = await readPlateFromFile(f, true); if (m.norm) r = m; }
+        this.setState({ pf: { phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
+      } catch (err) {
+        let photo = '';
+        try { photo = (await photoAndPixels(f)).photo; } catch (e2) {}
+        this.setState({ pf: { phase: 'done', photo, read: '', ocr: '', method: 'พิมพ์เอง', failed: true } });
+      }
+    }
+    setFirstText(val) {
+      this.setState(st => ({ pf: st.pf && { ...st.pf, read: val, method: st.pf.ocr && P.normPlate(val) === P.normPlate(st.pf.ocr) ? 'อ่านจากรูป' : 'พิมพ์เอง' }, lookupError: '' }));
+    }
+    go(serial, ...rest) {
+      const pf = this.state.pf;
+      if (pf && pf.phase !== 'done') return false;
+      if (pf && P.normPlate(pf.read).length < 2) { this.setState({ lookupError: 'พิมพ์ทะเบียนรถที่เห็นก่อน แล้วจึงสแกนหรือพิมพ์เลขป้าย' }); return false; }
+      const r = super.go(serial, ...rest);
+      if (r !== false && pf) this.setState(st => ({ pr: { ...pf, serial: st.serial, first: true }, pf: null }));
+      return r;
     }
 
     setPlateText(val) {
@@ -157,6 +192,22 @@ export function withPlateRead(Base) {
       const pending = this.platePending();
       const guard = fn => fn && (() => { if (this.platePending()) { this.setState({ prBlock: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); } else return fn(); });
       const out = { ...v, rescan: guard(v.rescan), back: guard(v.back) };
+      const pf = S.pf;
+      const canFirst = (S.role === 'guard' || S.role === 'office') && v.isScan;
+      out.plateFirst = canFirst ? {
+        onPhoto: e => this.onPlateFirst(e),
+        active: !!pf,
+        busy: pf && pf.phase !== 'done' ? (pf.phase === 'loading' ? 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…' : 'กำลังอ่านทะเบียนจากรูป…') : false,
+        done: pf && pf.phase === 'done' ? {
+          photo: pf.photo || false, read: pf.read, setRead: e => this.setFirstText(e.target.value),
+          note: pf.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : !pf.read ? 'อ่านทะเบียนไม่ได้ พิมพ์ทะเบียนที่เห็น หรือถ่ายใหม่' : false,
+          inRegister: !pf.read ? false : (S.tags || []).some(t => P.normPlate(t.plate) && P.normPlate(t.plate) === P.normPlate(pf.read)) ? 'ทะเบียนนี้มีในระบบ' : 'ไม่พบทะเบียนนี้ในระบบ',
+        } : false,
+        cancel: () => this.setState({ pf: null, lookupError: '' }),
+      } : false;
+      // While a plate-first check waits for its ป้าย, the ป้าย has to come from the QR or the number on it,
+      // not from a search by plate.
+      if (pf) { out.canSearch = false; out.demoChips = false; out.results = []; }
       if (!v.quickCheck || !v.quickCheck.showCheck) return { ...out, plateRead: false };
 
       const registered = regOf(rec), pr = S.pr && S.pr.serial === rec.serial ? S.pr : null;
@@ -183,6 +234,7 @@ export function withPlateRead(Base) {
           photo: pr.photo || false,
           note: pr.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : pr.found === false ? 'หาป้ายทะเบียนในรูปไม่เจอ ถ่ายใกล้ขึ้น หรือพิมพ์ทะเบียนที่เห็น' : false,
           read: pr.read, setRead: e => this.setPlateText(e.target.value),
+          first: pr.first ? 'ถ่ายทะเบียนก่อน แล้วยืนยันเลขป้าย ' + rec.serial : false,
           how: pr.method === 'อ่านจากรูป' ? 'ระบบอ่านจากรูป แก้ได้ถ้าอ่านผิด' : pr.method === 'เลือกจากรายการ' ? 'เลือกจากรายการ' : pr.ocr ? 'แก้จากที่ระบบอ่านได้ (' + pr.ocr + ')' : 'พิมพ์เอง',
           lookText: look.text, lookColor: look.color, lookBg: look.bg,
           closest: m.result === 'match' ? [] : m.closest.map(x => ({
