@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '32 (14 ธ.ค. 69)';
+  const BUILD = '33 (14 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -104,7 +104,21 @@
       '<span>ระบบทดสอบ · ข้อมูลไม่ใช่ของจริง และไม่เชื่อมกับ Google Sheet จริง · <b>รุ่น ' + BUILD + '</b></span>' +
       '<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
       '<button type="button" data-off style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer"></button>' +
+      '<button type="button" data-link style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">ส่งลิงก์ไปคอมพิวเตอร์</button>' +
       '<button type="button" data-reset style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">เริ่มข้อมูลใหม่</button></span></div>');
+    // Sends the office page link with this phone's saved test key, so a computer can open the test data too
+    // (P, 13 Dec 2026: the key link was lost). Uses the phone's share sheet, or copies the link where there is none.
+    const linkBtn = b.querySelector('[data-link]');
+    const savedKey = localStorage.getItem('key');
+    if (!savedKey) linkBtn.style.display = 'none';
+    linkBtn.onclick = async () => {
+      const url = here.replace(/mock\/$/, '') + 'office/#k=' + savedKey;
+      const said = t => { linkBtn.textContent = t; setTimeout(() => { linkBtn.textContent = 'ส่งลิงก์ไปคอมพิวเตอร์'; }, 4000); };
+      try {
+        if (navigator.share) { await navigator.share({ title: 'หน้าสำนักงาน (ระบบทดสอบ)', url }); return; }
+        await navigator.clipboard.writeText(url); said('คัดลอกลิงก์แล้ว');
+      } catch (e) { if (e && e.name !== 'AbortError') said('ส่งลิงก์ไม่ได้'); }
+    };
     // Pretend the database can't be reached, to check what a phone shows when it reopens the app with no connection.
     // It stays on across reopening until tapped again.
     const off = b.querySelector('[data-off]');
