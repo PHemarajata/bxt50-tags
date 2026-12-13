@@ -23,7 +23,7 @@
 const PROPS = PropertiesService.getScriptProperties();
 const WRITE_KEY = PROPS.getProperty('WRITE_KEY');
 if (!WRITE_KEY) throw new Error('Set the WRITE_KEY script property (Project Settings → Script Properties).');
-const IDLE_MINUTES = 5;     // auto sign-out after this many minutes with no activity (app + server)
+const IDLE_MINUTES = 60;    // auto sign-out after this many minutes with no activity (app, office page and server). P, 13 Dec 2026: 60
 const SESSION_HOURS = 12;   // hard cap: sign in again after this many hours regardless of activity
 const INVITE_HOURS = 48;    // how long an invite / PIN-reset link stays valid
 const MAX_FAILED = 10;      // failed PIN / invite attempts (all devices) before sign-in pauses
