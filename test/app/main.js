@@ -27,6 +27,9 @@ class App extends withPlateRead(withNav(withLight(withScans(withOffense(withRegi
   // Wait for the script check to reach this.state before load() reads it. Without this, a phone that reopens the
   // app with a saved sign-in loads before the check lands, and shows the sample list instead of the register.
   async pingScript() { await super.pingScript(); await new Promise(r => this.setState({}, r)); }
+  // Sign-out time: the script's current IDLE_MINUTES (60, P, 13 Dec 2026) wins over the number saved at sign-in, so a
+  // phone that signed in under an older script (5 minutes) moves to the new time without signing in again.
+  idleMin() { return (this.state.script === 'ok' && +this.state.idleMin) || super.idleMin(); }
   render() { return view(this.renderVals()); }
 }
 

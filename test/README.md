@@ -144,6 +144,15 @@ only when used): one row per scan with result, plate check and offenses, and up 
 row. Rows link to the full photos when they have real web addresses (live system, Drive). Then "แชร์ไฟล์" opens the phone's
 share sheet, or "บันทึกไฟล์" saves it. Script action `scanExport`.
 
+## Sign-in time
+
+P, 13 Dec 2026: staff stay signed in for 60 minutes. The clock counts time with no activity (a tap, a key or a scroll),
+so anyone using the app all shift is never asked again, and a phone left alone for an hour asks for the PIN. The
+number lives in one place, `IDLE_MINUTES` in `mock/apps-script.gs`. The script sends it at sign-in, and the phone app
+and the office page both use it, so they always match. The 12-hour cap since sign-in (`SESSION_HOURS`) is unchanged.
+A phone already signed in may ask for the PIN once more after this build loads, then keeps 60. The live script still says 5 until this
+is ported.
+
 ## Version
 
 ## Photo storage
