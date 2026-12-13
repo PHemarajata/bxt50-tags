@@ -3,6 +3,7 @@ import { AppLogic } from './logic.js';
 import { view } from './view.js';
 import { withRegistry } from './registry.js';
 import { withNav } from './nav.js';
+import { withViolationEdit } from './vio-edit.js';
 import CONFIG from '../config.js';
 
 // Thai copy for the connection error. Shown on the login screen when the Apps Script cannot be reached.
@@ -21,7 +22,8 @@ const SCRIPT_TEXT = {
 // withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
 // withNav adds the rescan button, keeps the browser back button inside the app, and switches the camera off
 // when the page is hidden (app/nav.js).
-class App extends withNav(withRegistry(AppLogic)) {
+// withViolationEdit adds closing and editing a violation, office only (app/vio-edit.js).
+class App extends withViolationEdit(withNav(withRegistry(AppLogic))) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
