@@ -106,7 +106,7 @@ export function withNav(Base) {
       const S = this.state;
       if (!S.role || S.screen !== 'edit' || S.saving) return false;
       if (S.saveMsg && S.saveMsg.fg === '#1B7F3B') return false; // saved (green message), on its way back to the ป้าย
-      return (S.vioPhotos || []).length > 0 || !!S.newPhoto || !!S.confirmPin || !!S.confirmChecked || JSON.stringify(S.form || {}) !== this.formStart;
+      return (S.editKind === 'vio' && (S.vioPhotos || []).length > 0) || !!S.newPhoto || !!S.confirmPin || !!S.confirmChecked || JSON.stringify(S.form || {}) !== this.formStart;
     }
     okToLeave() { return !this.formDirty() || window.confirm(LEAVE_ASK); }
     // While someone is signed in, keep one extra history entry so the back button lands inside the app.

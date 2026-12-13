@@ -9,6 +9,17 @@ import { withLight } from './light.js';
 import { withPlateRead } from './plate.js';
 import CONFIG from '../config.js';
 
+// Sign in as soon as the 4th PIN digit is typed (P's wish list item 8, 14 Dec 2026). The "เข้าใช้งาน" button and the
+// Enter key still work. A wrong PIN empties the box as before, so the next 4 digits are a new try. Only the sign-in
+// box does this, not the boxes for setting a new PIN.
+const withAutoPin = (app, v) => (!v.setPin || app.state.role) ? v : {
+  ...v,
+  setPin: e => {
+    v.setPin(e);
+    app.setState({}, () => { const S = app.state; if (!S.role && !S.loggingIn && !S.redeemMode && /^\d{4}$/.test(S.pin || '')) app.login(); });
+  },
+};
+
 // withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
 // withNav adds the rescan button, keeps the browser back button inside the app, and switches the camera off
 // when the page is hidden (app/nav.js).
@@ -57,6 +68,7 @@ class App extends withPlateRead(withNav(withLight(withScans(withOffense(withRegi
   // Sign-out time: the script's current IDLE_MINUTES (60, P, 13 Dec 2026) wins over the number saved at sign-in, so a
   // phone that signed in under an older script (5 minutes) moves to the new time without signing in again.
   idleMin() { return (this.state.script === 'ok' && +this.state.idleMin) || super.idleMin(); }
+  renderVals() { return withAutoPin(this, super.renderVals()); }
   render() { return view(this.renderVals()); }
 }
 
