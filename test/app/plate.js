@@ -62,6 +62,22 @@ export async function readPlateFromFile(file, moto, samples) {
 }
 
 const isMoto = serial => /^(MO|MR|OR)/.test(String(serial || ''));
+// The part of the camera picture that sits under the orange frame (P, 13 Dec 2026: the reader looked above the
+// frame, because it read the whole picture). The video fills its box with object-fit: cover, so the picture is
+// scaled to cover the box and centred, and its edges are cut off. vr and br are the video's and the frame's
+// on-screen boxes. A small margin is added, so a plate touching the frame's edge is still read whole.
+export function frameCrop(vw, vh, vr, br, margin = 0.04) {
+  if (!vw || !vh || !vr || !br || !vr.width || !vr.height || !br.width || !br.height) return null;
+  const s = Math.max(vr.width / vw, vr.height / vh), ox = vr.left + (vr.width - vw * s) / 2, oy = vr.top + (vr.height - vh * s) / 2;
+  const mx = br.width * margin, my = br.height * margin;
+  const x0 = Math.max(0, (br.left - mx - ox) / s), y0 = Math.max(0, (br.top - my - oy) / s);
+  const x1 = Math.min(vw, (br.left + br.width + mx - ox) / s), y1 = Math.min(vh, (br.top + br.height + my - oy) / s);
+  if (x1 - x0 < 16 || y1 - y0 < 16) return null;
+  return { x: Math.round(x0), y: Math.round(y0), w: Math.round(x1 - x0), h: Math.round(y1 - y0) };
+}
+// The frame's shape: a car plate is about 2.2 times as wide as tall, a motorcycle plate about 1.4. When the kind is
+// not known (plate first, teaching), a shape in between.
+const frameAspect = (target, moto) => (moto ? 1.4 : target === 'pr' ? 2.2 : 1.9);
 const regOf = rec => [rec.plate, rec.plate_province].filter(Boolean).join(' ');
 
 export function withPlateRead(Base) {
@@ -124,11 +140,13 @@ export function withPlateRead(Base) {
     // frames until it is sure of the plate (see below). That frame is
     // kept as the plate photo. target 'pf' feeds the plate-first panel, 'pr' the plate card on a ป้าย.
     plateVideo(el) { this.pvEl = el; }
+    plateFrame(el) { this.pbEl = el; }
     async startPlateCam(target) {
       if (this.pcStream) return;
       if (this.stopCam) this.stopCam();
       const serial = this.state.serial, moto = target === 'pr' && isMoto(serial);
-      const set = msg => this.setState({ plateCam: { target, msg, torch: !!(this.pcTorch && this.pcTorch.on), canTorch: !!this.pcTorch } });
+      const aspect = frameAspect(target, moto);
+      const set = msg => this.setState({ plateCam: { target, msg, aspect, torch: !!(this.pcTorch && this.pcTorch.on), canTorch: !!this.pcTorch } });
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { this.setState({ plateCam: null, quickMsg: 'เบราว์เซอร์นี้เปิดกล้องไม่ได้ ใช้ถ่ายรูปแทน' }); return; }
       set('กำลังเปิดกล้อง…');
       try {
@@ -154,9 +172,12 @@ export function withPlateRead(Base) {
           canvas.width = Math.round(v.videoWidth * sc); canvas.height = Math.round(v.videoHeight * sc);
           const shotAt = Date.now();
           ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+          // Read only what is inside the orange frame. The whole picture is still kept as the photo.
+          let fc = null;
+          try { fc = this.pbEl && v.getBoundingClientRect ? frameCrop(v.videoWidth, v.videoHeight, v.getBoundingClientRect(), this.pbEl.getBoundingClientRect()) : null; } catch (e) { fc = null; }
           let r = null;
           try {
-            const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const px = fc ? ctx.getImageData(Math.round(fc.x * sc), Math.round(fc.y * sc), Math.max(1, Math.round(fc.w * sc)), Math.max(1, Math.round(fc.h * sc))) : ctx.getImageData(0, 0, canvas.width, canvas.height);
             r = await this.readFrame(px, ocr, moto);
             if (!r.norm && (target === 'pf' || target === 'teach') && tries % 2 === 1) r = await this.readFrame(px, ocr, true);
           } catch (e) { r = null; }
@@ -326,7 +347,7 @@ export function withPlateRead(Base) {
       const guard = fn => fn && (() => { if (this.platePending()) { this.setState({ prBlock: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); } else return fn(); });
       const out = { ...v, rescan: guard(v.rescan), back: guard(v.back) };
       out.plateCam = S.plateCam ? {
-        msg: S.plateCam.msg, ref: el => this.plateVideo(el), close: () => this.stopPlateCam(),
+        msg: S.plateCam.msg, ref: el => this.plateVideo(el), frameRef: el => this.plateFrame(el), aspect: S.plateCam.aspect || 1.9, close: () => this.stopPlateCam(),
         canTorch: S.plateCam.canTorch, torchLabel: S.plateCam.torch ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย', torch: () => this.togglePlateTorch(),
         snap: S.plateCam.target === 'teach' ? () => { this.pcSnap = Date.now(); this.setState(st => ({ plateCam: st.plateCam && { ...st.plateCam, msg: 'กำลังถ่าย…' } })); } : false,
         onPhoto: e => { const tgt = S.plateCam.target; this.stopPlateCam(); return tgt === 'pf' ? this.onPlateFirst(e) : tgt === 'teach' ? this.onTeachPhoto(e) : this.onPlatePhoto(e); },

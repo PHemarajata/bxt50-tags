@@ -79,7 +79,37 @@ export function components(mask, W, H) {
     }
     out.push({ x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1, area, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 });
   }
+  out.lab = lab; // label of each pixel (1 = out[0])
   return out;
+}
+
+// Two characters that touch (blur, or a tightly spaced font on a picture plate) come out as one wide blob. A Thai
+// letter or digit is at most about as wide as it is tall, so a blob much wider than the row's height is cut at its
+// thinnest columns into as many pieces as fit.
+function splitWide(c, h, W) {
+  if (!c.m || c.w <= h * 1.2) return [c];
+  const n = Math.max(2, Math.round(c.w / (h * 0.8))), col = new Float32Array(c.w);
+  for (let x = c.x0; x <= c.x1; x++) { let d = 0; for (let y = c.y0; y <= c.y1; y++) d += c.m[y * W + x]; col[x - c.x0] = d; }
+  const cuts = [];
+  for (let i = 1; i < n; i++) {
+    const at = Math.round(c.w * i / n), lo = Math.max(1, at - Math.round(c.w / n * 0.35)), hi = Math.min(c.w - 2, at + Math.round(c.w / n * 0.35));
+    let b = at; for (let x = lo; x <= hi; x++) if (col[x] < col[b]) b = x;
+    cuts.push(b);
+  }
+  const edges = [-1, ...cuts, c.w];
+  return edges.slice(1).map((e, i) => { const x0 = c.x0 + edges[i] + 1, x1 = c.x0 + e - (i < cuts.length ? 1 : 0); return { ...c, x0, x1, w: x1 - x0 + 1, cx: (x0 + x1) / 2, area: c.area / n }; }).filter(p => p.w >= 2);
+}
+// Keeps the parts of a mask that sit on the character line (band y0..y1 in the mask's rows): a part must be mostly
+// inside the band and at least a fifth of its height. Lines above and below (plate border, province, a skyline in
+// the plate's picture) are dropped.
+function onLine(mask, W, H, y0, y1) {
+  const bh = Math.max(1, y1 - y0), cs = components(mask, W, H), ok = new Uint8Array(cs.length + 1), keep = new Uint8Array(W * H);
+  cs.forEach((k, i) => {
+    const ov = Math.min(k.y1 + 1, y1) - Math.max(k.y0, y0);
+    ok[i + 1] = ov >= 0.5 * k.h && k.h >= 0.2 * bh && !(k.w > 3 * k.h && k.h < 0.3 * bh) ? 1 : 0;
+  });
+  for (let i = 0; i < W * H; i++) keep[i] = ok[cs.lab[i]];
+  return keep;
 }
 
 // Finds the row of big characters (the plate number line). Returns boxes in the image's own pixels, or null.
@@ -89,7 +119,8 @@ export function findPlate(img, opt = {}) {
   const gi = s < 1 ? resizeGray(full, W, H) : full;
   const runs = [], keys = new Set();
   for (const win of [Math.round(H / 4), Math.round(H / 8)]) {
-    const cs = components(darkMask(gi, win), W, H).filter(c => c.h >= Math.max(10, H * 0.025) && c.h <= H * 0.75 && c.w <= W * 0.35 && c.w >= 2
+    const mk = darkMask(gi, win);
+    const cs = components(mk, W, H).map(c => ((c.m = mk), c)).filter(c => c.h >= Math.max(10, H * 0.025) && c.h <= H * 0.75 && c.w <= W * 0.35 && c.w >= 2
       && c.area / (c.w * c.h) > 0.08 && c.area / (c.w * c.h) < 0.95 && c.h / c.w < 8 && c.w / c.h < 2.2
       && !(c.w < c.h * 0.13 && c.area / (c.w * c.h) > 0.55)); // a thin solid bar is the plate's border, not a 1
     for (const seed of cs) {
@@ -109,15 +140,24 @@ export function findPlate(img, opt = {}) {
   }
   const best = runs.filter(r => r.chars.length >= 3).sort((a, b) => b.score - a.score)[0];
   if (!best) return null;
+  best.chars = best.chars.flatMap(c => splitWide(c, best.h, W));
   // Motorcycle plates have two big rows: letters on top, the number at the bottom, the province between them.
   const ov = r => Math.min(r.x1, best.x1) - Math.max(r.x0, best.x0);
   const second = opt.moto && runs.filter(r => r !== best && (r.y0 > best.y1 || r.y1 < best.y0) && r.h >= best.h * 0.6 && r.h <= best.h * 1.6
     && ov(r) > 0.4 * Math.min(r.x1 - r.x0, best.x1 - best.x0) && Math.abs(r.y0 - best.y0) < best.h * 3.2).sort((a, b) => b.score - a.score)[0];
   const k = 1 / s, h = best.h;
-  const box = (x0, y0, x1, y1) => ({ x: Math.max(0, Math.round(x0 * k)), y: Math.max(0, Math.round(y0 * k)), w: Math.round(Math.min(W, x1) * k - Math.max(0, x0) * k), h: Math.round(Math.min(H, y1) * k - Math.max(0, y0) * k) });
-  const cbox = (c, r) => box(c.x0 - r.h * 0.12, r.y0 - r.h * 0.22, c.x1 + r.h * 0.12, r.y1 + r.h * 0.22);
-  const ubox = (cs, r) => box(Math.min(...cs.map(c => c.x0)) - r.h * 0.2, r.y0 - r.h * 0.22, Math.max(...cs.map(c => c.x1)) + r.h * 0.2, r.y1 + r.h * 0.22);
+  // core: the character line itself (top and bottom of the row), so a crop can drop what lies above or below it,
+  // such as the plate's border, the province line or a picture background (P, 13 Dec 2026).
+  const box = (x0, y0, x1, y1, r) => {
+    const b = { x: Math.max(0, Math.round(x0 * k)), y: Math.max(0, Math.round(y0 * k)), w: Math.round(Math.min(W, x1) * k - Math.max(0, x0) * k), h: Math.round(Math.min(H, y1) * k - Math.max(0, y0) * k) };
+    if (r) b.core = { y0: Math.round(r.y0 * k), y1: Math.round((r.y1 + 1) * k) };
+    return b;
+  };
+  // ar: the character's own width to the line's height (a plate's 1 is the only narrow digit, see readPlate).
+  const cbox = (c, r) => ({ ...box(c.x0 - r.h * 0.12, r.y0 - r.h * 0.22, c.x1 + r.h * 0.12, r.y1 + r.h * 0.22, r), ar: c.w / Math.max(1, r.y1 - r.y0 + 1) });
+  const ubox = (cs, r) => box(Math.min(...cs.map(c => c.x0)) - r.h * 0.2, r.y0 - r.h * 0.22, Math.max(...cs.map(c => c.x1)) + r.h * 0.2, r.y1 + r.h * 0.22, r);
   if (second) {
+    second.chars = second.chars.flatMap(c => splitWide(c, second.h, W));
     const top = best.y0 < second.y0 ? best : second, bot = top === best ? second : best;
     return { layout: 'moto', chars: [...top.chars.map(c => cbox(c, top)), ...bot.chars.map(c => cbox(c, bot))], letters: top.chars.map(c => cbox(c, top)),
       number: ubox(bot.chars, bot), numberCount: bot.chars.length, line: ubox(top.chars, top),
@@ -134,7 +174,7 @@ export function findPlate(img, opt = {}) {
     letters: split > 0 ? ch.slice(0, split).map(c => cbox(c, best)) : null,
     number: split > 0 ? ubox(ch.slice(split), best) : null,
     numberCount: split > 0 ? ch.length - split : 0,
-    line: box(best.x0 - h * 0.45, best.y0 - h * 0.22, best.x1 + h * 0.45, best.y1 + h * 0.22),
+    line: box(best.x0 - h * 0.45, best.y0 - h * 0.22, best.x1 + h * 0.45, best.y1 + h * 0.22, best),
     province: box(best.x0 - h * 0.6, best.y1 + h * 0.08, best.x1 + h * 0.6, best.y1 + h * 1.15),
     charHeight: Math.round(h * k), count: ch.length,
   };
@@ -154,7 +194,8 @@ export function cropFor(img, box, scale, gray) {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = ((y + M) * OW + x + M) * 4, q = Math.max(0, Math.min(255, (r.g[y * W + x] - lo) * k)); out[o] = out[o + 1] = out[o + 2] = q; }
     return { data: out, width: OW, height: OH };
   }
-  const m = darkMask(r, Math.max(15, Math.round(H * 0.9)), 0.15);
+  let m = darkMask(r, Math.max(15, Math.round(H * 0.9)), 0.15);
+  if (box.core) m = onLine(m, W, H, Math.round((box.core.y0 - box.y) * H / h), Math.round((box.core.y1 - box.y) * H / h));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (m[y * W + x]) { const o = ((y + M) * OW + x + M) * 4; out[o] = out[o + 1] = out[o + 2] = 0; }
   return { data: out, width: OW, height: OH };
 }
@@ -176,7 +217,8 @@ export function glyphOf(img, box) {
   const c = new Float32Array(bw * bh);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) c[y * bw + x] = full.g[(box.y + y) * full.width + box.x + x];
   const H = Math.max(60, GH * 3), W = Math.max(8, Math.round(bw * H / bh)), r = resizeGray({ g: c, width: bw, height: bh }, W, H);
-  const m = darkMask(r, Math.max(15, Math.round(H * 0.9)), 0.15);
+  let m = darkMask(r, Math.max(15, Math.round(H * 0.9)), 0.15);
+  if (box.core) m = onLine(m, W, H, Math.round((box.core.y0 - box.y) * H / bh), Math.round((box.core.y1 - box.y) * H / bh));
   // The box has a margin (findPlate's cbox), so neighbours and the plate border can show at its edges.
   const padX = (H / 1.44) * 0.12;
   const cs = components(m, W, H).filter(k => k.area >= 6 && k.cx > padX * 0.7 && k.cx < W - padX * 0.7 && !(k.h <= 3 && k.w > W * 0.5) && !(k.x0 === 0 && k.x1 === W - 1));
@@ -252,6 +294,8 @@ export function learnSamples(glyphs, registered) {
 // ── reading ─────────────────────────────────────────────────────────────────
 // ocr(img, psm, whitelist) → { text, conf } is the OCR engine (Tesseract on the phone, the same in tests).
 // opt.moto: the ป้าย is for a motorcycle (MO, MR, OR), whose plate has the letters above the number.
+// Letters the reader gives for a plate's leading digit (seen on picture plates, P, 13 Dec 2026).
+const LOOKS_LIKE = { 'ง': '3', 'ร': '3', 'ว': '2' };
 // Returns { found, ok, plate, norm, box }. ok means the text looks like a Thai plate.
 export async function readPlate(img, ocr, opt = {}) {
   const g = img.g ? img : toGray(img);
@@ -263,17 +307,37 @@ export async function readPlate(img, ocr, opt = {}) {
     const t = await ocr(cropFor(g, f.line, sc), 7, PLATE_CHARS);
     return { ...parsePlate(t.text), found: true, box: f.line };
   }
-  // The number: digits only, as one line. If the count is off, read each digit on its own.
+  // The number: digits only, as one line. If the count is off, or the 1s are not where the narrow characters are,
+  // read each digit on its own. The reader often drops or merges 1s in a row (1111, 5511), so a narrow character is
+  // taken as 1 without asking it (P, 13 Dec 2026, picture plates with tightly spaced digits).
+  // Narrow means under 0.7 of the widest digit, or under 0.65 of the letters' middle width (for 1111). Both are
+  // relative, so a plate shot at an angle, which makes every character narrower, is not read as all 1s.
+  const dch = f.chars.slice(f.letters.length), wide = Math.max(...dch.map(c => c.ar || 0));
+  const lw = f.letters.map(c => c.ar || 0).sort((a, b) => a - b), mid = lw.length ? lw[lw.length >> 1] : 0;
+  const narrow = dch.map(c => c.ar !== undefined && (c.ar < wide * 0.7 || c.ar < mid * 0.65));
   let num = (await ocr(cropFor(g, f.number, sc), 7, DIGITS)).text.replace(/\D/g, '');
-  if (num.length !== f.numberCount) {
-    let n2 = ''; for (const c of f.chars.slice(f.letters.length)) n2 += first((await ocr(cropFor(g, c, sc), 10, DIGITS)).text);
+  const onesOk = num.length === dch.length && narrow.every((n, i) => !n || num[i] === '1');
+  if (num.length !== f.numberCount || !onesOk) {
+    // A digit the reader leaves blank is tried once more in grey, then taken from the whole-line read when that read's
+    // other digits line up with the wide characters.
+    const rest = num.replace(/1/g, ''), wideN = narrow.filter(n => !n).length; let wi = 0; const ds = [];
+    for (const [i, c] of dch.entries()) {
+      if (narrow[i]) { ds.push('1'); continue; }
+      let d = first((await ocr(cropFor(g, c, sc), 10, DIGITS)).text) || first((await ocr(cropFor(g, c, sc, true), 10, DIGITS)).text);
+      if (!d && rest.length === wideN) d = rest[wi];
+      wi++; ds.push(d || '');
+    }
+    const n2 = ds.join('');
     if (n2.length === f.numberCount) num = n2;
   }
   // The letters, one at a time. A group of 3 usually starts with a digit (1กข), but old plates have 3 letters.
   let lead = '', rest = f.letters;
   if (f.letters.length === 3) {
     const d = await ocr(cropFor(g, f.letters[0], sc), 10, DIGITS), t = await ocr(cropFor(g, f.letters[0], sc), 10, THAI_LETTERS);
-    if (first(d.text) && d.conf >= t.conf - 15) { lead = first(d.text); rest = f.letters.slice(1); }
+    // Car plates with 3 characters before the number start with a digit (1กข to 9ฮฮ), and the reader often takes a
+    // 3 for ง or a 1 for ไ, so a digit wins unless the reader is far surer of a letter.
+    const dd = first(d.text), tt = first(t.text);
+    if (dd && (d.conf >= Math.min(20, t.conf - 40) || LOOKS_LIKE[tt] === dd)) { lead = dd; rest = f.letters.slice(1); }
   }
   // Each letter is also cut out as a small shape (glyphOf). Letters the guards have confirmed before (opt.samples,
   // shared through the Sheet) are tried first, because plates squash tall letters such as ฎ ฐ ญ ป ฟ and the general
@@ -282,7 +346,7 @@ export async function readPlate(img, ocr, opt = {}) {
   let letters = '', learned = 0; const glyphs = [], reads = [];
   for (const c of rest) {
     const gl = glyphOf(g, c), k = gl && opt.samples && opt.samples.length ? classifyLetter(gl, opt.samples) : null;
-    const ch = k ? k.ch : first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text);
+    const ch = k ? k.ch : first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text) || first((await ocr(cropFor(g, c, sc, true), 10, THAI_LETTERS)).text);
     if (k) learned++;
     glyphs.push(gl); reads.push(ch); letters += ch;
   }

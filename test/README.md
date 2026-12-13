@@ -85,6 +85,15 @@ Build 25 (P, 13 Dec 2026: build 24 did not load): every file the page loads carr
 an import map for the app's modules), so a phone loads one build as a whole. Before this, a phone could keep some files
 from the last build for a few minutes after an update and mix them with new ones, which can break a screen.
 
+Build 26 (P, 13 Dec 2026, after trying build 25 on picture plates such as ฎป 5511 and 3ขค 1111): the live camera
+reads only what is inside the orange frame (before, it read the whole picture, so it could lock on to something above
+the frame). The frame is a plate's shape, centred, with clear corners and a darker surround. Each cut-out keeps only
+what sits on the character line, so the plate's border, the province line and a picture background are dropped.
+Characters that touch are split. A narrow character in the number is read as 1, because the reader drops 1s in a row
+(1111). A leading 3 that the reader takes for ง or ร is read as 3. On made-up camera shots of the two plates, 2 of 12
+were read right before and 6 of 12 after, 9 of 12 once the letters were taught. ฎ is still often read as ฏ until it is
+taught.
+
 Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
 has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the
 QR scanner opens on its own. The guard corrects the plate text if needed, and must then scan the ป้าย's QR or type its
