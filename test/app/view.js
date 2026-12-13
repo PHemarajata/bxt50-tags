@@ -207,8 +207,11 @@ ${when(v.isLogin, () => html`
 ${when(v.isScan, () => html`
 <div style="padding:18px 20px 28px;display:flex;flex-direction:column;gap:14px;flex:1">
   ${when(v.plateFirst && !v.plateFirst.active, () => html`
-    <label style="display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;background:#E8762B;color:#fff;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px;box-sizing:border-box">
-      ${I('camera', 20, { stroke: 2 })}เริ่มจากถ่ายทะเบียนรถ (กลางคืน)
+    <button onClick=${v.plateFirst.live} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">
+      ${I('camera', 20, { stroke: 2 })}เริ่มจากสแกนทะเบียนรถ (กลางคืน)
+    </button>
+    <label style="font-size:13px;color:#0C2340;text-decoration:underline;cursor:pointer;align-self:center;margin-top:-6px">
+      หรือถ่ายรูปทะเบียนแทน
       <input type="file" accept="image/*" capture="environment" onChange=${v.plateFirst.onPhoto} style="display:none" />
     </label>`)}
   ${when(v.plateFirst && v.plateFirst.active, () => html`
@@ -223,6 +226,7 @@ ${when(v.isScan, () => html`
         ${when(v.plateFirst.done.note, () => html`<div style="font-size:13px;font-weight:700;color:#9A5B00">${v.plateFirst.done.note}</div>`)}
         <input value=${v.plateFirst.done.read} onChange=${v.plateFirst.done.setRead} placeholder="เช่น 1กข 1234" style="font-size:22px;font-weight:800;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:52px;font-family:'JetBrains Mono',monospace" />
         ${when(v.plateFirst.done.inRegister, () => html`<div style="font-size:13px;color:#5B6B85">${v.plateFirst.done.inRegister} · แก้ได้ถ้าอ่านผิด</div>`)}
+        <button onClick=${v.plateFirst.rescan} style="background:none;border:0;color:#0C2340;font-size:13px;text-decoration:underline;cursor:pointer;align-self:flex-start;padding:2px 0">สแกนทะเบียนใหม่</button>
         <div style="background:#FFF1D6;color:#0C2340;border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">ขั้นที่ 2 · สแกน QR บนป้าย หรือพิมพ์เลขป้ายที่เห็นบนรถคันนี้</div>`)}
     </div>`)}
   <div style="position:relative;margin-top:${cast.scan.pose === 'peek' ? 34 : 0}px">
@@ -363,14 +367,19 @@ ${when(v.isRecord, () => html`
             </div>
           </div>`)}
         ${when(v.plateRead.canTake, () => html`
-          <label style="display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;background:#0C2340;color:#fff;border-radius:6px;padding:10px 8px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-sizing:border-box">
-            ${I('camera', 22, { stroke: 2 })}${v.plateRead.takeLabel}
-            <input type="file" accept="image/*" capture="environment" onChange=${v.plateRead.onPhoto} style="display:none" />
-          </label>
-          <label style="font-size:13px;color:#0C2340;text-decoration:underline;cursor:pointer;align-self:center">
-            เลือกรูปจากคลังรูปภาพ
-            <input type="file" accept="image/*" onChange=${v.plateRead.onPhoto} style="display:none" />
-          </label>`)}
+          <button onClick=${v.plateRead.live} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px">
+            ${I('camera', 22, { stroke: 2 })}${v.plateRead.liveLabel}
+          </button>
+          <div style="display:flex;justify-content:center;gap:18px">
+            <label style="font-size:13px;color:#0C2340;text-decoration:underline;cursor:pointer">
+              ถ่ายรูปแทน
+              <input type="file" accept="image/*" capture="environment" onChange=${v.plateRead.onPhoto} style="display:none" />
+            </label>
+            <label style="font-size:13px;color:#0C2340;text-decoration:underline;cursor:pointer">
+              เลือกรูปจากคลังรูปภาพ
+              <input type="file" accept="image/*" onChange=${v.plateRead.onPhoto} style="display:none" />
+            </label>
+          </div>`)}
         ${when(v.plateRead.canSkip, () => html`
           <button onClick=${v.plateRead.toggleSkip} style="background:none;border:0;color:#5B6B85;font-size:13px;text-decoration:underline;cursor:pointer;align-self:center;padding:4px">ไม่มีรถให้ตรวจ</button>
           ${when(v.plateRead.skipOpen, () => html`
@@ -746,5 +755,21 @@ ${when(v.isEdit, () => html`
   <button onClick=${v.save} disabled=${v.saveDisabled} class="hov-accent" style="display:flex;align-items:center;justify-content:center;gap:8px;background:#E8762B;color:#fff;border:0;border-radius:4px;padding:14px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px;opacity:${v.saveOpacity}">${v.saveLabel}</button>
 </div>`)}
 
+${when(v.plateCam, () => html`
+<div style="position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column">
+  <div style="position:relative;flex:1;overflow:hidden">
+    <video ref=${v.plateCam.ref} autoplay muted playsinline style="width:100%;height:100%;object-fit:cover"></video>
+    <div style="position:absolute;left:8%;right:8%;top:38%;height:24%;border:3px solid #E8762B;border-radius:8px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)"></div>
+    <div style="position:absolute;left:0;right:0;top:16px;text-align:center;color:#fff;font-weight:800;font-size:17px;padding:0 16px;text-shadow:0 1px 3px #000">${v.plateCam.msg}</div>
+  </div>
+  <div style="display:flex;gap:10px;padding:12px 14px 22px;background:#0C2340">
+    ${when(v.plateCam.canTorch, () => html`<button onClick=${v.plateCam.torch} style="flex:1;background:#fff;color:#0C2340;border:0;border-radius:6px;font-weight:800;font-size:15px;min-height:52px;cursor:pointer">${v.plateCam.torchLabel}</button>`)}
+    <label style="flex:1;display:flex;align-items:center;justify-content:center;background:#fff;color:#0C2340;border-radius:6px;font-weight:800;font-size:15px;min-height:52px;cursor:pointer;text-align:center">
+      ถ่ายรูปแทน
+      <input type="file" accept="image/*" capture="environment" onChange=${v.plateCam.onPhoto} style="display:none" />
+    </label>
+    <button onClick=${v.plateCam.close} style="flex:1;background:none;color:#fff;border:1px solid #fff;border-radius:6px;font-weight:800;font-size:15px;min-height:52px;cursor:pointer">ยกเลิก</button>
+  </div>
+</div>`)}
 </div>`;
 }

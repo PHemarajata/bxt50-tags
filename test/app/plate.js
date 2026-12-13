@@ -54,11 +54,10 @@ async function photoAndPixels(file) {
   const save = draw(1280).toDataURL('image/jpeg', 0.72), px = draw(1600);
   return { photo: save, pixels: px.getContext('2d').getImageData(0, 0, px.width, px.height) };
 }
+const ocrWith = w => async (im, psm, wl) => { await w.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: wl }); const d = (await w.recognize(toCanvas(im))).data; return { text: d.text, conf: d.confidence }; };
 export async function readPlateFromFile(file, moto) {
   const { photo, pixels } = await photoAndPixels(file);
-  const w = await getEngine();
-  const ocr = async (im, psm, wl) => { await w.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: wl }); const d = (await w.recognize(toCanvas(im))).data; return { text: d.text, conf: d.confidence }; };
-  const r = await P.readPlate(pixels, ocr, { moto });
+  const r = await P.readPlate(pixels, ocrWith(await getEngine()), { moto });
   return { photo, ...r };
 }
 
@@ -83,6 +82,7 @@ export function withPlateRead(Base) {
       const S = this.state;
       // A new ป้าย, or back to the scanner, starts a new check. A plate photo taken first (plate-first) belongs to
       // the ป้าย the guard then confirmed, so it stays.
+      if (S.plateCam && (prevState.serial !== S.serial || prevState.screen !== S.screen)) this.stopPlateCam();
       if (prevState.serial !== S.serial || (S.screen === 'scan' && prevState.screen !== 'scan')) {
         const keep = S.pr && S.pr.serial === S.serial && S.screen === 'record';
         if ((S.pr && !keep) || S.prDone || S.prBlock || S.prSkip) this.setState({ pr: keep ? S.pr : null, prDone: null, prBlock: false, prSkip: false });
@@ -120,6 +120,80 @@ export function withPlateRead(Base) {
       }
     }
 
+    // ── Live plate scan (P, 13 Dec 2026): like the QR scanner, the camera stays open and the phone keeps reading
+    // frames until it is sure of the plate (see below). That frame is
+    // kept as the plate photo. target 'pf' feeds the plate-first panel, 'pr' the plate card on a ป้าย.
+    plateVideo(el) { this.pvEl = el; }
+    async startPlateCam(target) {
+      if (this.pcStream) return;
+      if (this.stopCam) this.stopCam();
+      const serial = this.state.serial, moto = target === 'pr' && isMoto(serial);
+      const set = msg => this.setState({ plateCam: { target, msg, torch: !!(this.pcTorch && this.pcTorch.on), canTorch: !!this.pcTorch } });
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { this.setState({ plateCam: null, quickMsg: 'เบราว์เซอร์นี้เปิดกล้องไม่ได้ ใช้ถ่ายรูปแทน' }); return; }
+      set('กำลังเปิดกล้อง…');
+      try {
+        this.pcStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      } catch (e) { this.pcStream = null; this.setState({ plateCam: null, quickMsg: 'เปิดกล้องไม่ได้ อนุญาตการใช้กล้องในการตั้งค่าเบราว์เซอร์ หรือใช้ถ่ายรูปแทน' }); return; }
+      const track = this.pcStream.getVideoTracks()[0];
+      try { const cap = track.getCapabilities ? track.getCapabilities() : {}; this.pcTorch = cap.torch ? { track, on: false } : null; } catch (e) { this.pcTorch = null; }
+      const v = this.pvEl; if (!v) { this.stopPlateCam(); return; }
+      v.setAttribute('playsinline', ''); v.muted = true; v.srcObject = this.pcStream;
+      try { await v.play(); } catch (e) {}
+      set(window.Tesseract ? 'เล็งป้ายทะเบียนให้อยู่ในกรอบ' : 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…');
+      let ocr;
+      try { ocr = ocrWith(await getEngine()); } catch (e) { this.stopPlateCam(); this.setState({ quickMsg: 'โหลดตัวอ่านทะเบียนไม่สำเร็จ ใช้ถ่ายรูปแล้วพิมพ์ทะเบียนแทน' }); return; }
+      set('เล็งป้ายทะเบียนให้อยู่ในกรอบ ถือนิ่ง ๆ');
+      // Take a read once two frames in a row agree. On a ป้าย, a read that equals its own registered plate is taken at
+      // once. A single read that happens to equal some other car's plate is not enough (one wrong digit would do that).
+      const own = target === 'pr' ? P.normPlate((this.record(serial) || {}).plate) : '';
+      const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const started = Date.now(); let last = '', tries = 0;
+      while (this.pcStream) {
+        if (v.readyState >= 2 && v.videoWidth) {
+          const sc = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+          canvas.width = Math.round(v.videoWidth * sc); canvas.height = Math.round(v.videoHeight * sc);
+          ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+          let r = null;
+          try {
+            const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            r = await this.readFrame(px, ocr, moto);
+            if (!r.norm && target === 'pf' && tries % 2 === 1) r = await this.readFrame(px, ocr, true);
+          } catch (e) { r = null; }
+          tries++;
+          if (!this.pcStream) break;
+          const k = r && r.norm;
+          if (k && k.length >= 3 && (k === last || (own && k === own))) {
+            const save = document.createElement('canvas'), s2 = Math.min(1, 1280 / Math.max(canvas.width, canvas.height));
+            save.width = Math.round(canvas.width * s2); save.height = Math.round(canvas.height * s2);
+            save.getContext('2d').drawImage(canvas, 0, 0, save.width, save.height);
+            const shot = { phase: 'done', photo: save.toDataURL('image/jpeg', 0.72), read: r.plate, ocr: r.plate, found: true, method: 'สแกนสด' };
+            this.stopPlateCam();
+            // Plate first: open the QR scanner straight away so the guard only has to point at the ป้าย next.
+            if (target === 'pf') this.setState({ pf: shot, lookupError: '' }, () => { if (this.state.screen === 'scan' && this.state.pf) try { this.startCam(); } catch (e) {} });
+            else if (this.state.serial === serial) this.setState({ pr: { ...shot, serial }, prBlock: false, prSkip: false, quickMsg: '' });
+            return;
+          }
+          last = k || '';
+          set(k ? 'อ่านได้ ' + r.plate + ' · ถือนิ่ง ๆ อีกนิด' : Date.now() - started > 15000 ? 'ยังอ่านไม่ได้ ขยับเข้าใกล้ เปิดไฟฉาย หรือใช้ถ่ายรูปแทน' : 'เล็งป้ายทะเบียนให้อยู่ในกรอบ ถือนิ่ง ๆ');
+        }
+        await new Promise(res => setTimeout(res, 60));
+      }
+    }
+    readFrame(px, ocr, moto) { return P.readPlate(px, ocr, { moto }); }
+    stopPlateCam() {
+      const st = this.pcStream; this.pcStream = null;
+      if (st) st.getTracks().forEach(t => t.stop());
+      this.pcTorch = null;
+      if (this.pvEl) this.pvEl.srcObject = null;
+      if (this.state.plateCam) this.setState({ plateCam: null });
+    }
+    async togglePlateTorch() {
+      const t = this.pcTorch; if (!t) return;
+      try { await t.track.applyConstraints({ advanced: [{ torch: !t.on }] }); t.on = !t.on; } catch (e) {}
+      this.setState(st => ({ plateCam: st.plateCam && { ...st.plateCam, torch: t.on } }));
+    }
+    componentWillUnmount() { this.stopPlateCam(); if (super.componentWillUnmount) super.componentWillUnmount(); }
+
     // ── Plate first (P, 13 Dec 2026): at night the plate is easier to photograph than the QR on the ป้าย. The guard
     // photographs the plate from the scan screen, then must still confirm the ป้าย by scanning its QR or typing its
     // number. Only then does the app compare the two. The ป้าย number the register gives for that plate is not shown
@@ -141,7 +215,7 @@ export function withPlateRead(Base) {
       }
     }
     setFirstText(val) {
-      this.setState(st => ({ pf: st.pf && { ...st.pf, read: val, method: st.pf.ocr && P.normPlate(val) === P.normPlate(st.pf.ocr) ? 'อ่านจากรูป' : 'พิมพ์เอง' }, lookupError: '' }));
+      this.setState(st => ({ pf: st.pf && { ...st.pf, read: val, method: st.pf.ocr && P.normPlate(val) === P.normPlate(st.pf.ocr) ? (st.pf.method === 'สแกนสด' ? 'สแกนสด' : 'อ่านจากรูป') : 'พิมพ์เอง' }, lookupError: '' }));
     }
     go(serial, ...rest) {
       const pf = this.state.pf;
@@ -153,7 +227,7 @@ export function withPlateRead(Base) {
     }
 
     setPlateText(val) {
-      this.setState(st => ({ pr: st.pr && { ...st.pr, read: val, method: P.normPlate(val) === P.normPlate(st.pr.ocr) && st.pr.ocr ? 'อ่านจากรูป' : 'พิมพ์เอง' } }));
+      this.setState(st => ({ pr: st.pr && { ...st.pr, read: val, method: P.normPlate(val) === P.normPlate(st.pr.ocr) && st.pr.ocr ? (st.pr.method === 'สแกนสด' ? 'สแกนสด' : 'อ่านจากรูป') : 'พิมพ์เอง' } }));
     }
     pickPlate(plate) { this.setState(st => ({ pr: st.pr && { ...st.pr, read: P.prettyPlate(P.normPlate(plate)), method: 'เลือกจากรายการ' } })); }
 
@@ -192,10 +266,17 @@ export function withPlateRead(Base) {
       const pending = this.platePending();
       const guard = fn => fn && (() => { if (this.platePending()) { this.setState({ prBlock: true }); window.scrollTo({ top: 0, behavior: 'smooth' }); } else return fn(); });
       const out = { ...v, rescan: guard(v.rescan), back: guard(v.back) };
+      out.plateCam = S.plateCam ? {
+        msg: S.plateCam.msg, ref: el => this.plateVideo(el), close: () => this.stopPlateCam(),
+        canTorch: S.plateCam.canTorch, torchLabel: S.plateCam.torch ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย', torch: () => this.togglePlateTorch(),
+        onPhoto: e => { const tgt = S.plateCam.target; this.stopPlateCam(); return tgt === 'pf' ? this.onPlateFirst(e) : this.onPlatePhoto(e); },
+      } : false;
       const pf = S.pf;
       const canFirst = (S.role === 'guard' || S.role === 'office') && v.isScan;
       out.plateFirst = canFirst ? {
         onPhoto: e => this.onPlateFirst(e),
+        live: () => this.startPlateCam('pf'),
+        rescan: () => { this.setState({ pf: null }); this.startPlateCam('pf'); },
         active: !!pf,
         busy: pf && pf.phase !== 'done' ? (pf.phase === 'loading' ? 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…' : 'กำลังอ่านทะเบียนจากรูป…') : false,
         done: pf && pf.phase === 'done' ? {
@@ -229,13 +310,15 @@ export function withPlateRead(Base) {
         canTake: !done && !(pr && pr.phase !== 'done'),
         takeLabel: pr ? 'ถ่ายใหม่' : 'ถ่ายรูปทะเบียนรถ',
         onPhoto: e => this.onPlatePhoto(e),
+        live: () => this.startPlateCam('pr'),
+        liveLabel: pr ? 'สแกนทะเบียนใหม่' : 'สแกนทะเบียนรถ',
         busy: pr && pr.phase !== 'done' ? (pr.phase === 'loading' ? 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…' : 'กำลังอ่านทะเบียนจากรูป…') : false,
         result: !done && m ? {
           photo: pr.photo || false,
           note: pr.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : pr.found === false ? 'หาป้ายทะเบียนในรูปไม่เจอ ถ่ายใกล้ขึ้น หรือพิมพ์ทะเบียนที่เห็น' : false,
           read: pr.read, setRead: e => this.setPlateText(e.target.value),
           first: pr.first ? 'ถ่ายทะเบียนก่อน แล้วยืนยันเลขป้าย ' + rec.serial : false,
-          how: pr.method === 'อ่านจากรูป' ? 'ระบบอ่านจากรูป แก้ได้ถ้าอ่านผิด' : pr.method === 'เลือกจากรายการ' ? 'เลือกจากรายการ' : pr.ocr ? 'แก้จากที่ระบบอ่านได้ (' + pr.ocr + ')' : 'พิมพ์เอง',
+          how: pr.method === 'สแกนสด' ? 'ระบบอ่านจากกล้อง แก้ได้ถ้าอ่านผิด' : pr.method === 'อ่านจากรูป' ? 'ระบบอ่านจากรูป แก้ได้ถ้าอ่านผิด' : pr.method === 'เลือกจากรายการ' ? 'เลือกจากรายการ' : pr.ocr ? 'แก้จากที่ระบบอ่านได้ (' + pr.ocr + ')' : 'พิมพ์เอง',
           lookText: look.text, lookColor: look.color, lookBg: look.bg,
           closest: m.result === 'match' ? [] : m.closest.map(x => ({
             plate: P.prettyPlate(P.normPlate(x.plate)), line: 'ป้าย ' + x.serial + (x.room_no ? ' · ห้อง ' + x.room_no : '') + (x.serial === rec.serial ? ' · ป้ายนี้' : ''),

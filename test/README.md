@@ -51,9 +51,15 @@ camera roll). The phone reads the plate and compares it with the plate on file:
 - ไม่ตรง: the two closest plates in the register show with their ป้าย and room, so the guard can tap the right one.
   "ไม่ตรง แจ้งความผิด" opens the violation form. A read that is exactly another car's plate counts as ไม่ตรง.
 
-Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to photograph than the QR): the scan screen
-has "เริ่มจากถ่ายทะเบียนรถ (กลางคืน)". The guard photographs the plate, corrects the text if needed, and must then
-scan the ป้าย's QR or type its number. The app does not show which ป้าย the register links to that plate, and search
+Live scan (P, 13 Dec 2026): "สแกนทะเบียนรถ" opens the camera like the QR scanner. The phone keeps reading frames on its
+own and stops when two frames in a row give the same plate, or at once when it reads the ป้าย's own registered plate.
+That frame is kept as the plate photo, and the comparison shows right away. The camera screen has a torch button
+(when the phone allows it), "ถ่ายรูปแทน" for a still photo, and ยกเลิก. Checks made this way save the method สแกนสด.
+
+Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
+has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the
+QR scanner opens on its own. The guard corrects the plate text if needed, and must then scan the ป้าย's QR or type its
+number. The app does not show which ป้าย the register links to that plate, and search
 by plate is hidden until the ป้าย is confirmed, so the guard has to read the ป้าย on the car. The ป้าย screen then
 opens with the comparison already made, and the check is saved as usual.
 
