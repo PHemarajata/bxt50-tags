@@ -50,12 +50,32 @@ class App extends withPlateRead(withViolationEdit(withNav(withLight(withScans(wi
     if (u && !u.token && !this.demoOn()) this.logout();
   }
 
+  // Never show the sample register as if it were real (P's wish list item 4, tried on the test site build 31, 14 Dec 2026).
+  // With a saved sign-in, a reopen whose script check failed used to load demo/tags-demo.csv, so a real ป้าย such as
+  // CO001 read as not issued. Now the app checks the script once more, and if it still can't reach it, it keeps the
+  // register empty (or keeps the real one it already had) and says the register did not load.
   async load() {
-    if (!this.demoOn() && this.state.script !== 'ok' && !(this.state.user && this.state.user.token)) {
-      this.setState({ tags: [], vios: [], sync: 'locked' });
-      return;
+    if (this.demoOn() || this.state.script === 'ok') return super.load();
+    // The first check is still running. componentDidMount loads again once it lands.
+    if (this.state.script === 'checking') { this.setState(st => st.sync === 'live' ? null : { sync: 'loading' }); return; }
+    const u = this.state.user;
+    if (u && u.token) {
+      this.setState(st => st.sync === 'live' ? null : { sync: 'loading' });
+      await this.pingScript();
+      if (this.state.script === 'ok') return super.load();
     }
-    return super.load();
+    this.setState(st => st.sync === 'live' ? { sync: 'error' } : { tags: [], vios: [], sync: u && u.token ? 'error' : 'locked' });
+  }
+
+  // With no register loaded, a lookup would say "ไม่พบเลขป้าย" for a real ป้าย. Say the register isn't loaded instead.
+  go(serial, ...rest) {
+    if (!this.demoOn() && !(this.state.tags || []).length) {
+      const msg = this.state.sync === 'loading' ? 'ทะเบียนยังโหลดไม่เสร็จ กรุณารอสักครู่แล้วลองอีกครั้ง'
+        : 'ยังโหลดทะเบียนไม่ได้ จึงตรวจป้ายไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วกด "โหลดใหม่" ด้านล่าง';
+      if (this.state.lookupError !== msg) this.setState({ lookupError: msg });
+      return false;
+    }
+    return super.go(serial, ...rest);
   }
 
   async login() {
