@@ -98,6 +98,13 @@ Build 27 (P, 13 Dec 2026): on the teach-letters screen a cut-out can be marked a
 leading digit as a letter (a 3 taken for ง), type the digit under it and save. A shape taught as a digit is only used
 to decide the leading digit of a 3-character group, and is never read as a letter.
 
+Build 28 (P, 13 Dec 2026, motorcycle plates read badly, mostly on the teach-letters screen): the reader now looks for
+a motorcycle plate's two big rows as a pair (2 or 3 letters on top, 1 to 4 digits below, the province between). Before,
+it needed a row of at least 3 characters, so on short plates such as กค 45 it took the province line instead. Plate
+first and teaching look for a car's row and a motorcycle's rows in the same read, and a car's long row still wins over
+a pair. A letter left blank is tried once more as a one-word line (ง, ผ). On made-up camera shots of 8 motorcycle
+plates, twice: 1 of 16 read right before, 13 of 16 after.
+
 Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
 has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the
 QR scanner opens on its own. The guard corrects the plate text if needed, and must then scan the ป้าย's QR or type its

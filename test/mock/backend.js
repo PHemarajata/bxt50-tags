@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '27 (13 ธ.ค. 69)';
+  const BUILD = '28 (13 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
