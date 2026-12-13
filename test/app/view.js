@@ -808,7 +808,13 @@ ${when(v.plateCam, () => html`
 <div style="position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column">
   <div style="position:relative;flex:1;overflow:hidden">
     <video ref=${v.plateCam.ref} autoplay muted playsinline style="width:100%;height:100%;object-fit:cover"></video>
-    <div style="position:absolute;left:8%;right:8%;top:38%;height:24%;border:3px solid #E8762B;border-radius:8px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)"></div>
+    <div ref=${v.plateCam.frameRef} style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(84%, ${Math.round(62 * v.plateCam.aspect)}vh);aspect-ratio:${v.plateCam.aspect};border:4px solid #E8762B;border-radius:10px;box-shadow:0 0 0 2000px rgba(0,0,0,.55)">
+      <div style="position:absolute;left:-4px;top:-4px;width:26px;height:26px;border-left:6px solid #fff;border-top:6px solid #fff;border-top-left-radius:10px"></div>
+      <div style="position:absolute;right:-4px;top:-4px;width:26px;height:26px;border-right:6px solid #fff;border-top:6px solid #fff;border-top-right-radius:10px"></div>
+      <div style="position:absolute;left:-4px;bottom:-4px;width:26px;height:26px;border-left:6px solid #fff;border-bottom:6px solid #fff;border-bottom-left-radius:10px"></div>
+      <div style="position:absolute;right:-4px;bottom:-4px;width:26px;height:26px;border-right:6px solid #fff;border-bottom:6px solid #fff;border-bottom-right-radius:10px"></div>
+      <div style="position:absolute;left:0;right:0;top:100%;margin-top:10px;text-align:center;color:#fff;font-weight:700;font-size:14px;text-shadow:0 1px 3px #000">อ่านเฉพาะในกรอบ · ให้ป้ายทะเบียนเต็มกรอบ</div>
+    </div>
     <div style="position:absolute;left:0;right:0;top:16px;text-align:center;color:#fff;font-weight:800;font-size:17px;padding:0 16px;text-shadow:0 1px 3px #000">${v.plateCam.msg}</div>
   </div>
   <div style="display:flex;gap:10px;padding:12px 14px 22px;background:#0C2340">
