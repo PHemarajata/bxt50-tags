@@ -8,8 +8,10 @@ export default {
   writeKey: 'brixton50-vehicle001',
   // Buddhist-era year printed on this cycle's co-owner tags (they expire 31 Dec of this year).
   tagYear: 2570,
-  // When the script cannot be reached, show sample records so the app can be tried out.
-  demoData: true,
+  // Demo mode with sample records and test PINs 1111/2222/3333. Keep this false on the live site, so that
+  // an unreachable script shows a connection error instead of sample data that looks real.
+  // For training, open the app with ?demo=1 instead (it never contacts the script).
+  demoData: false,
   // Address used in invite links when the app is not opened from github.io.
   appUrl: 'https://phemarajata.github.io/bxt50-tags/',
 };

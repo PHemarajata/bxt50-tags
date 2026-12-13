@@ -4,8 +4,9 @@
 //
 // Pages and app code are fetched fresh from GitHub Pages every time while online, so a commit still
 // reaches phones within about a minute. With no signal the app shows offline.html instead of opening,
-// because the app falls back to sample data when it cannot reach the Sheet, and a guard should never
-// check a real tag against sample data.
+// so a guard sees plainly that there is no internet rather than an app that cannot check any ป้าย.
+// The test copy (test/) has its own worker, and the office page (office/) is for computers, so this
+// worker leaves both alone.
 //
 // Raise VERSION when you change the SHELL list or this file, so phones drop the old copies.
 const VERSION = 'v1';
@@ -28,8 +29,8 @@ const SHELL = [
 // These are served from the phone first and refreshed in the background.
 const STATIC_DIRS = ['vendor/', 'ds/fonts/', 'assets/'];
 
-// Never cached, even though they are on the same site: register exports and the demo CSV.
-const NEVER = ['register/', 'demo/'];
+// Never touched, even though they are on the same site: register exports, the demo CSV, the test copy and the office page.
+const NEVER = ['register/', 'demo/', 'test/', 'office/'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

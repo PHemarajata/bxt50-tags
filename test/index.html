@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0C2340">
+<title>ทดสอบ · Brixton Phahol 50 · ป้ายจอดรถ</title>
+<meta name="robots" content="noindex">
+<!-- Brixton Pet & Play design system tokens (copied from the design system, unchanged) -->
+<link rel="stylesheet" href="ds/tokens/fonts.css">
+<link rel="stylesheet" href="ds/tokens/colors.css">
+<link rel="stylesheet" href="ds/tokens/typography.css">
+<link rel="stylesheet" href="ds/tokens/spacing.css">
+<link rel="stylesheet" href="ds/tokens/base.css">
+<link rel="stylesheet" href="app/app.css?v=34">
+</head>
+<body>
+<div id="root"></div>
+<!-- Libraries, pinned and kept in this repo so the app never depends on a CDN being up -->
+<script src="vendor/react-18.3.1.min.js"></script>
+<script src="vendor/react-dom-18.3.1.min.js"></script>
+<script src="vendor/htm-3.1.1.umd.js"></script>
+<script src="vendor/qrcode-generator-1.4.4.min.js"></script>
+<script src="vendor/jsQR-1.4.0.js"></script>
+<!-- Every file of the app carries the build number (?v=), so a phone loads one build as a whole. Without it a phone
+     could mix files it kept from the last build with new ones for a few minutes after an update, and a screen could
+     break (P, 13 Dec 2026: build 24 did not load). Raise v here, in all lines, with BUILD in mock/backend.js. -->
+<script type="importmap">
+{"imports": {
+  "./app/cast.js": "./app/cast.js?v=34",
+  "./app/export.js": "./app/export.js?v=34",
+  "./app/icons.js": "./app/icons.js?v=34",
+  "./app/light.js": "./app/light.js?v=34",
+  "./app/logic.js": "./app/logic.js?v=34",
+  "./app/main.js": "./app/main.js?v=34",
+  "./app/nav.js": "./app/nav.js?v=34",
+  "./app/offense.js": "./app/offense.js?v=34",
+  "./app/plate-core.js": "./app/plate-core.js?v=34",
+  "./app/plate.js": "./app/plate.js?v=34",
+  "./app/registry.js": "./app/registry.js?v=34",
+  "./app/scans.js": "./app/scans.js?v=34",
+  "./app/view.js": "./app/view.js?v=34",
+  "./config.js": "./config.js?v=34"
+}}
+</script>
+<script src="mock/gas-shim.js?v=34"></script>
+<script src="mock/backend.js?v=34"></script>
+<script src="app/runtime.js?v=34"></script>
+<script type="module" src="app/main.js?v=34"></script>
+</body>
+</html>
