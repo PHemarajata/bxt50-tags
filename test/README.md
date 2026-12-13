@@ -13,6 +13,12 @@ The app and office page here are a snapshot of draft PR 6 (registry desk), with 
 waits for the script check before loading, so reopening it with a saved sign-in shows the register instead of the
 sample list. The live app has the same problem and needs the same fix.
 
+Build 31 (P's wish list item 4, 14 Dec 2026) closes the last way the sample list could still appear: a saved sign-in
+whose script check fails when the app reopens (no internet, script down). The app now checks once more, and if the
+database still can't be reached it shows "โหลดทะเบียนไม่สำเร็จ" with an empty register, and typing or scanning a ป้าย
+says the register isn't loaded instead of "ไม่พบ" or "ยังไม่ออกป้าย". To try it, tap "จำลองเน็ตหลุด" in the purple bar
+(it stays on across reopening), close and reopen the app, then tap it again and press "โหลดใหม่".
+
 ## Test data
 
 Built from the v8 registry (11 Dec 2026: v7 plus the office answers and the ป้าย issuance ledger) with the real

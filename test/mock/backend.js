@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '30 (13 ธ.ค. 69)';
+  const BUILD = '31 (14 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -86,6 +86,8 @@
   const realFetch = window.fetch.bind(window);
   window.fetch = async function (url, opts) {
     if (String(url).indexOf(TEST_URL) !== 0) return realFetch(url, opts);
+    // Test switch in the purple bar: act as if the phone can't reach the database (no internet, script down).
+    if (localStorage.getItem('offline') === '1') { await new Promise(r => setTimeout(r, 300)); throw new TypeError('Failed to fetch (test: offline)'); }
     try { if (!env) await (starting = starting || start()); }
     catch (e) { starting = null; showKeyBox(e.message === 'nokey' ? '' : 'เปิดข้อมูลทดสอบไม่ได้ ตรวจสอบรหัสอีกครั้ง'); return json({ ok: false, error: 'test data locked' }); }
     await new Promise(r => setTimeout(r, 150)); // a little delay, like a real network call
@@ -100,10 +102,18 @@
   function banner() {
     const b = el('<div id="bxt-test-banner" style="position:relative;z-index:9999;background:#7A1FA2;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:6px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between">' +
       '<span>ระบบทดสอบ · ข้อมูลไม่ใช่ของจริง และไม่เชื่อมกับ Google Sheet จริง · <b>รุ่น ' + BUILD + '</b></span>' +
-      '<button type="button" style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">เริ่มข้อมูลใหม่</button></div>');
-    b.querySelector('button').onclick = () => {
-      if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.querySelector('button').textContent = 'แตะอีกครั้งเพื่อล้างข้อมูลทดสอบ'; setTimeout(() => { b.dataset.armed = ''; b.querySelector('button').textContent = 'เริ่มข้อมูลใหม่'; }, 4000); return; }
-      ['state', 'cache', 'files', 'bxt-tag-session', 'bxt-desk-session'].forEach(x => localStorage.removeItem(x));
+      '<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
+      '<button type="button" data-off style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer"></button>' +
+      '<button type="button" data-reset style="font:600 12px system-ui;border:1px solid #fff;background:transparent;color:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">เริ่มข้อมูลใหม่</button></span></div>');
+    // Pretend the database can't be reached, to check what a phone shows when it reopens the app with no connection.
+    // It stays on across reopening until tapped again.
+    const off = b.querySelector('[data-off]');
+    const showOff = () => { const on = localStorage.getItem('offline') === '1'; off.textContent = on ? 'จำลองเน็ตหลุด: เปิดอยู่ (แตะเพื่อปิด)' : 'จำลองเน็ตหลุด'; off.style.background = on ? '#B3261E' : 'transparent'; };
+    off.onclick = () => { if (localStorage.getItem('offline') === '1') localStorage.removeItem('offline'); else localStorage.setItem('offline', '1'); showOff(); };
+    showOff();
+    b.querySelector('[data-reset]').onclick = () => {
+      if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.querySelector('[data-reset]').textContent = 'แตะอีกครั้งเพื่อล้างข้อมูลทดสอบ'; setTimeout(() => { b.dataset.armed = ''; b.querySelector('[data-reset]').textContent = 'เริ่มข้อมูลใหม่'; }, 4000); return; }
+      ['state', 'cache', 'files', 'offline', 'bxt-tag-session', 'bxt-desk-session'].forEach(x => localStorage.removeItem(x));
       Object.keys(sessionStorage).forEach(x => { if (x.indexOf(PREFIX) === 0) sessionStorage.removeItem(x); });
       idb.clear().catch(() => {}).then(() => location.reload());
     };
