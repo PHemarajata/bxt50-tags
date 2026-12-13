@@ -81,6 +81,10 @@ too coarse for Thai letters' small loops and tails. Shapes saved by build 23 or 
 have to be taught again. On drawn letters at 32 x 40, with 3 shapes per letter, 161 of 164 were read right and none
 wrong.
 
+Build 25 (P, 13 Dec 2026: build 24 did not load): every file the page loads carries the build number (`?v=25`, with
+an import map for the app's modules), so a phone loads one build as a whole. Before this, a phone could keep some files
+from the last build for a few minutes after an update and mix them with new ones, which can break a screen.
+
 Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
 has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the
 QR scanner opens on its own. The guard corrects the plate text if needed, and must then scan the ป้าย's QR or type its
@@ -145,6 +149,7 @@ fields are sent. Each changed row gets `edited_at`, `edited_by` and a line in `e
 and the report image shows who edited it and when. Action `editScan` is only in `mock/apps-script.gs` so far.
 
 The purple bar shows `BUILD` from `mock/backend.js`. Raise it with every change so an old cached build is easy to spot.
+Raise `?v=` in `index.html` and `office/index.html` (every line, the import maps too) to the same number.
 
 ## Flashlight
 
