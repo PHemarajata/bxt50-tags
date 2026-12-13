@@ -16,7 +16,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `app/scans.js`, `app/export.js`, `app/light.js` | Scan list and one-page scan reports, the Excel export, office edits and removals of scan records, and the flashlight mode. |
 | `app/vio-edit.js` | Closing and editing a violation from the ป้าย screen (office). |
 | `app/registry.js` | Registry rules on the phone app: suspended tags (guards see only "ระงับสิทธิ์จอด", never the reason), รอรับ status, OR tags, no tag edits on phones, and violation photos (at least 1, 2 preferred, camera or camera roll). |
-| `office/` | Desktop page for the juristic office (edit) and the committee (read only), served at `/office/`. Units, tags, plates and follow-up items. It refuses screens narrower than 900 px. |
+| `office/` | Office portal for the juristic office (edit) and the committee (read only), served at `/office/`. Units with every field, add a unit, ป้าย (status, move to another unit, new blank numbers), plates on file, follow-ups, violations, change history and removed records with restore. From the test site, build 32. It refuses screens narrower than 900 px. |
 | `app/cast.js` | Which committee pet appears on which screen. |
 | `app/icons.js` | The icons the app uses, from the design system's icon set. |
 | `app/main.js`, `app/runtime.js` | Start-up code. Rarely needs changes. |
@@ -24,7 +24,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `ds/` | Design system tokens and the JetBrains Mono font, copied unchanged. |
 | `assets/` | Brixton logo and the pet artwork (resized WebP copies of the design system cuts). |
 | `vendor/` | React 18.3.1, htm, qrcode-generator, jsQR, ExcelJS 4.4.0 (MIT, loaded only for an export) and Tesseract.js 5.1.1 with its Thai model (Apache-2.0, `vendor/tesseract/`, loaded only when a plate is read), pinned and stored here so the app never depends on an outside server staying up. |
-| `register/apps-script.gs` | The Apps Script backend (v4) that reads and writes the Google Sheet, copied from the live script on 5 Dec 2026. The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
+| `register/apps-script.gs` | The Apps Script backend (v5) that reads and writes the Google Sheet. v5 adds the office portal actions (`deskLog`, `removeDeskRecord`, `restoreDeskRecord`, `addSerials`). The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
 | `demo/tags-demo.csv` | Seven sample serials with no personal data, used only in demo mode. |
 | `guide/` | The Thai user guide (A4, three sections: office, committee, guard). Served at `/guide/`. |
 
@@ -78,6 +78,15 @@ report needs a closing note, the same as the ปิดเรื่อง button 
 The script creates the new tabs (Scans, PlateChecks, LetterSamples) the first time each is used, and adds new columns
 only at the right end of Violations. Existing tabs, rows and PIN hashes are not touched. The app needs script v4 and says
 "สคริปต์ฐานข้อมูลเป็นเวอร์ชันเก่า" on the sign-in screen until it is deployed, so deploy the script first.
+
+### Office portal (script v5)
+
+The office portal needs script v5. On v4 the page still edits units and ป้าย, but hides removal, the change history and
+new blank numbers, and says the script needs deploying. Nothing is ever deleted: a removal (unit, plate on file or
+follow-up) needs one of the set reasons and marks the row with `removed_at`, `removed_by` and `remove_reason`, added as
+new columns at the right end of Units, Plates and OpenItems the first time they are used. A unit can only be removed when
+it holds no ป้าย, and its plates on file and follow-ups go with it. The office restores rows from the รายการที่ลบ tab, or
+by clearing `removed_at` in the sheet. The change history reads the Access tab.
 
 ### Moving taught letters between the test site and the live app
 
