@@ -151,7 +151,8 @@ function doPost(e) {
     if (b.action === 'data') return out(getData(s));
     if (b.action === 'log') { logAccess(s, 'view', b.serial, b.detail || ''); return out({ ok: true }); }
     // Plate checks (11 Dec 2026): guards and the office record every check, the list is open to every signed-in role.
-    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(addPlateCheck(b.serial, 'ตรง', '', '', '', s, b.scan_id)) : out({ ok: false, error: 'office only' });
+    // Plate reading (13 Dec 2026): a match carries the plate photo and what the phone read; a skip carries a reason.
+    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(plateCheckAction(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'plateChecks') return out(listPlateChecks(s));
     // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
     if (b.action === 'scan') return out(addScan(b, s));
@@ -180,7 +181,7 @@ function doPost(e) {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
       if (!pinOk()) return out({ ok: false, error: 'pin' });
       const r = addViolation(b, s);
-      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s, (b.fields || {}).scan_id);
+      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s, (b.fields || {}).scan_id, plateReadFields(b.plate_read));
       return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
@@ -851,13 +852,32 @@ function importRegistry(apply) {
 // ─────────────────────────────────────────────────────────────────────────────
 const PLATECHECK_DEF = [['check_id', 'เลขที่ / ID'], ['datetime', 'วัน-เวลา / Date-time'], ['serial', 'เลขป้าย / Tag'], ['room_no', 'เลขห้อง / Unit'],
   ['address_no', 'บ้านเลขที่ / House no.'], ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['seen_plate', 'ทะเบียนที่พบ / Plate seen'],
-  ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['scan_id', 'การสแกน / Scan']];
+  ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['scan_id', 'การสแกน / Scan'],
+  ['read_plate', 'ทะเบียนที่ระบบอ่านได้ / Plate read from photo'], ['read_method', 'ได้ทะเบียนจาก / Plate from'], ['skip_reason', 'เหตุที่ไม่ได้ตรวจ / Not checked because']];
+// Results: ตรง, ไม่ตรง (also a violation), ไม่ได้ตรวจ (no car to check, with a reason). read_method: อ่านจากรูป, พิมพ์เอง, เลือกจากรายการ.
+const PLATE_SKIP_REASONS = ['ไม่มีรถจอดอยู่', 'ถ่ายรูปไม่ได้'], PLATE_READ_METHODS = ['อ่านจากรูป', 'พิมพ์เอง', 'เลือกจากรายการ'];
+function plateReadFields(r) {
+  r = r || {}; const m = String(r.method || '');
+  return { read_plate: String(r.read || '').slice(0, 30), read_method: PLATE_READ_METHODS.indexOf(m) >= 0 ? m : '' };
+}
+function plateCheckAction(b, s) {
+  if (b.result === 'ไม่ได้ตรวจ') {
+    if (PLATE_SKIP_REASONS.indexOf(String(b.skip_reason || '')) < 0) return { ok: false, error: 'เลือกเหตุที่ไม่ได้ตรวจ' };
+    return addPlateCheck(b.serial, 'ไม่ได้ตรวจ', '', '', '', s, b.scan_id, { skip_reason: b.skip_reason });
+  }
+  // A match needs the plate photo, so every saved check can be looked at again.
+  const photos = (b.photos_b64 || []).filter(Boolean).slice(0, 1);
+  if (!photos.length) return { ok: false, error: 'ต้องมีรูปทะเบียนรถ 1 รูป' };
+  const serial = String(b.serial || '').trim().toUpperCase(), stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
+  const urls = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', 'plate_' + serial + '_' + stamp + '_' + (k + 1) + '.jpg')).getUrl()).join('\n');
+  return addPlateCheck(serial, 'ตรง', String(b.seen || '').slice(0, 30), '', urls, s, b.scan_id, plateReadFields({ read: b.read, method: b.method }));
+}
 function plateCheckTab() {
   const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('PlateChecks');
   if (!sh) { sh = ss.insertSheet('PlateChecks'); sh.getRange(1, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[0])]); sh.getRange(2, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[1])]); sh.setFrozenRows(2); }
   return ensureCols(sh, PLATECHECK_DEF.map(d => d[0]), PLATECHECK_DEF.map(d => d[1]));
 }
-function addPlateCheck(serial, result, seen, violationId, photos, s, scanId) {
+function addPlateCheck(serial, result, seen, violationId, photos, s, scanId, extra) {
   serial = String(serial || '').trim().toUpperCase(); if (!serial) return { ok: false, error: 'serial' };
   const tag = readTab('Tags').find(t => t.serial === serial) || {};
   const sh = plateCheckTab(); const col = headerMap(sh);
@@ -865,6 +885,7 @@ function addPlateCheck(serial, result, seen, violationId, photos, s, scanId) {
   const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
   const f = { check_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
     seen_plate: seen || '', result, violation_id: violationId || '', photos: photos || '', checked_by: s.name, scan_id: scanId || '' };
+  Object.assign(f, extra || {});
   const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
   sh.appendRow(row);
   logAccess(s, 'plate_check', serial, id + ' | ' + result);
@@ -934,6 +955,8 @@ function scanReport(b, s) {
   const check = rowsOf('PlateChecks').filter(k => k.scan_id === scan.scan_id).pop() || null;
   const vios = rowsOf('Violations').filter(v => v.scan_id === scan.scan_id);
   const urls = []; vios.forEach(v => String(v.photos || '').split('\n').filter(Boolean).forEach(u => urls.push(u)));
+  // A matched plate check has its own plate photo. Show it first (a ไม่ตรง check shares the violation's photos).
+  if (check && check.result === 'ตรง') String(check.photos || '').split('\n').filter(Boolean).reverse().forEach(u => urls.unshift(u));
   const photos = urls.slice(0, 4).map(photoData).filter(Boolean);
   if (check) delete check.photos;
   logAccess(s, 'view_report', scan.serial, scan.scan_id);
@@ -967,7 +990,8 @@ function scanExport(b, s) {
     const c = checks.filter(k => k.scan_id === x.scan_id).pop() || {};
     const v = vios.filter(k => k.scan_id === x.scan_id);
     const urls = []; v.forEach(k => String(k.photos || '').split('\n').filter(Boolean).forEach(u => urls.push(u)));
-    return { ...x, plate_result: c.result || '', seen_plate: c.seen_plate || '', violation_ids: v.map(k => k.violation_id).join(', '),
+    if (c.result === 'ตรง') String(c.photos || '').split('\n').filter(Boolean).reverse().forEach(u => urls.unshift(u));
+    return { ...x, plate_result: c.result || '', seen_plate: c.seen_plate || '', read_plate: c.read_plate || '', read_method: c.read_method || '', skip_reason: c.skip_reason || '', violation_ids: v.map(k => k.violation_id).join(', '),
       violation_types: v.map(k => k.type).join(', '), violation_notes: v.map(k => k.notes).filter(Boolean).join(' | '),
       resolved: v.map(k => k.resolved).join(', '), photo_urls: urls, photos: b.photos === false ? [] : urls.slice(0, 4).map(photoData) };
   });

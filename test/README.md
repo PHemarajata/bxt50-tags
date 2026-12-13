@@ -29,9 +29,9 @@ Test PINs: 1111 guard, 2222 juristic office, 3333 committee.
 
 ## Quick offense reports
 
-After a scan, guards and the office get a card with the plate on file for that ป้าย. "ตรงกัน" saves nothing.
-"ไม่ตรง ถ่ายรูป" opens the camera, then the violation form with the type set to ทะเบียนรถไม่ตรงกับที่ลงทะเบียน, the photo
-attached and a box for the plate seen. The note saved reads "ทะเบียนที่ลงไว้ ... · ทะเบียนที่พบ ...". Three more
+After a scan, guards and the office get a card with the plate on file for that ป้าย and the plate check (see Plate
+reading below). A plate mismatch opens the violation form with the type set to ทะเบียนรถไม่ตรงกับที่ลงทะเบียน, the plate
+photo attached and the plate seen filled in. The note saved reads "ทะเบียนที่ลงไว้ ... · ทะเบียนที่พบ ...". Three more
 one-tap offenses sit under it. Every report needs at least 1 photo, and the form suggests a second (P, 11 Dec 2026). Photos can come from the camera or the
 camera roll, and a saved report's photos can be replaced from its scan report screen. Add more types in `OFFENSES` in `app/offense.js`.
 The committee sees none of this.
@@ -39,6 +39,34 @@ The committee sees none of this.
 Every plate check is saved in a PlateChecks tab, matches included. A mismatch row also points to its violation and photos.
 The scan screen has a button for the list of all checks (every role), with filters and the photos on tap. The script
 side is in `mock/apps-script.gs` (actions plateCheck, plateChecks, checkPhoto) and still needs porting to the live script.
+
+## Plate reading
+
+P, 13 Dec 2026: plate recognition with a required check against the register (`app/plate.js`, `app/plate-core.js`).
+After a guard opens a ป้าย that should be on a car, the guard photographs the car's plate ("ถ่ายรูปทะเบียนรถ", camera or
+camera roll). The phone reads the plate and compares it with the plate on file:
+
+- ตรง: "✓ ยืนยัน ทะเบียนตรง" saves the check with the photo.
+- ใกล้เคียง (same number, letters the reader often mixes up, or one digit off): the guard looks and picks ตรง or ไม่ตรง.
+- ไม่ตรง: the two closest plates in the register show with their ป้าย and room, so the guard can tap the right one.
+  "ไม่ตรง แจ้งความผิด" opens the violation form. A read that is exactly another car's plate counts as ไม่ตรง.
+
+The guard can always correct the plate text. Each check saves what the phone read, the plate used and how it was
+got (อ่านจากรูป, พิมพ์เอง, เลือกจากรายการ). For guards the check is required: "สแกนป้ายถัดไป" and the back button wait
+until it is saved. When there is no car to check, "ไม่มีรถให้ตรวจ" saves the result ไม่ได้ตรวจ with a reason
+(ไม่มีรถจอดอยู่ or ถ่ายรูปไม่ได้). The office gets the same card but is not forced. Tags not on a car (ยังไม่ออก, ยกเลิก,
+คืนแล้ว) or with no plate on file are not forced either.
+
+Reading runs on the phone with Tesseract.js 5.1.1 and its Thai model (Apache-2.0, files and licenses in
+`vendor/tesseract/`, about 5 MB downloaded on first use, then cached). No photo goes to a reading service. The reader
+finds the plate's big character row, reads the number with a digit list and the letters one at a time. On made-up plate
+images the number came out right about 92% of the time and the whole plate about 40%, so about 79% of true plates pass
+as ตรง or ใกล้เคียง without typing, and no wrong plate passed as ตรง. It has not been tried on real plates yet.
+
+Script side (`mock/apps-script.gs`, to port to the live script): action plateCheck now takes result (ตรง or ไม่ได้ตรวจ),
+seen, read, method, skip_reason and photos_b64 (required for ตรง). addViolation takes plate_read. PlateChecks gains
+the columns read_plate, read_method and skip_reason. The checks list has a ไม่ได้ตรวจ filter, and the scan report and
+Excel export show the new fields.
 
 ## Scan list and reports
 

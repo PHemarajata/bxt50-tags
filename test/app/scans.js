@@ -306,7 +306,8 @@ async function drawReport(j) {
     // Plate check
     y += 20; text('ตรวจทะเบียนรถ', P, 30, NAVY, 800); y += 50;
     if (!chk) y += text('ไม่ได้ตรวจ', P, 30, GREY);
-    else if (chk.result === 'ตรง') y += text('✓ ทะเบียนตรงกับที่ลงไว้ (' + chk.datetime + ')', P, 30, GREEN, 700, null, W - 2 * P);
+    else if (chk.result === 'ตรง') y += text('✓ ทะเบียนตรงกับที่ลงไว้ (' + chk.datetime + ')' + (chk.read_method ? ' · ได้ทะเบียนจาก: ' + chk.read_method : ''), P, 30, GREEN, 700, null, W - 2 * P);
+    else if (chk.result === 'ไม่ได้ตรวจ') y += text('ไม่ได้ตรวจ: ' + (chk.skip_reason || 'ไม่ระบุเหตุ') + ' (' + chk.datetime + ')', P, 30, GREY, 700, null, W - 2 * P);
     else { y += text('✗ ทะเบียนไม่ตรง (' + chk.datetime + ')', P, 30, RED, 800); y += text('ทะเบียนที่พบ: ' + (chk.seen_plate || 'ดูในรูป'), P, 30, RED, 700, null, W - 2 * P); }
     if (chk && chk.edited_at) y += text('แก้ไขโดย ' + chk.edited_by + ' เมื่อ ' + chk.edited_at, P, 22, GREY, 400, null, W - 2 * P);
     // Offenses

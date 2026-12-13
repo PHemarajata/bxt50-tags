@@ -309,23 +309,55 @@ ${when(v.isRecord, () => html`
 
   ${when(v.quickCheck, () => html`
     <div style="background:#fff;border:2px solid #0C2340;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
-      ${when(v.quickCheck.showCheck, () => html`
+      ${when(v.plateRead, () => html`
         <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <div style="font-size:13px;font-weight:800;color:#0C2340">ทะเบียนตรงกับรถไหม</div>
-          <div style="font-family:'JetBrains Mono',monospace;font-size:24px;font-weight:800;color:#0C2340;line-height:1.2">${v.quickCheck.registered}</div>
+          <div style="font-size:13px;font-weight:800;color:#0C2340">ทะเบียนที่ลงไว้กับป้ายนี้${v.plateRead.required ? html` <span style="color:#B3261E">· ต้องตรวจ</span>` : ''}</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:24px;font-weight:800;color:#0C2340;line-height:1.2">${v.plateRead.registered}</div>
         </div>
-        ${when(v.quickCheck.ok, () => html`
-          <div style="background:#E4F4E8;color:#1B7F3B;border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">✓ ทะเบียนตรงกัน · บันทึกแล้ว</div>`)}
-        ${when(v.quickCheck.saving, () => html`
-          <div style="background:#F7F8FB;color:#5B6B85;border-radius:4px;padding:10px 12px;font-weight:700;font-size:15px">กำลังบันทึก…</div>`)}
-        ${when(v.quickCheck.notChecked, () => html`
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-            <button onClick=${v.quickCheck.onOk} style="background:#1B7F3B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:17px;cursor:pointer;min-height:52px">✓ ตรงกัน</button>
-            <label style="display:flex;align-items:center;justify-content:center;text-align:center;background:#B3261E;color:#fff;border-radius:6px;padding:6px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px;box-sizing:border-box;line-height:1.2">
-              ✗ ไม่ตรง ถ่ายรูป
-              <input type="file" accept="image/*" capture="environment" onChange=${v.quickCheck.onMismatch} style="display:none" />
+        ${when(v.plateRead.block, () => html`
+          <div style="background:#FDECEA;color:#B3261E;border-left:5px solid #B3261E;border-radius:4px;padding:10px 12px;font-weight:800;font-size:14px">${v.plateRead.block}</div>`)}
+        ${when(v.plateRead.doneText, () => html`
+          <div style="background:#F7F8FB;color:${v.plateRead.doneColor};border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">${v.plateRead.doneText}</div>`)}
+        ${when(v.plateRead.busy, () => html`
+          <div style="background:#F7F8FB;color:#5B6B85;border-radius:4px;padding:10px 12px;font-weight:700;font-size:15px">${v.plateRead.busy}</div>`)}
+        ${when(v.plateRead.result, () => html`
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${when(v.plateRead.result.photo, () => html`<img src=${v.plateRead.result.photo} alt="รูปทะเบียน" style="width:100%;max-height:200px;object-fit:contain;background:#0C2340;border-radius:4px" />`)}
+            ${when(v.plateRead.result.note, () => html`<div style="font-size:13px;font-weight:700;color:#9A5B00">${v.plateRead.result.note}</div>`)}
+            <label style="display:flex;flex-direction:column;gap:4px">
+              <span style="font-size:12px;color:#5B6B85">ทะเบียนบนรถ · ${v.plateRead.result.how}</span>
+              <input value=${v.plateRead.result.read} onChange=${v.plateRead.result.setRead} placeholder="เช่น 1กข 1234" style="font-size:22px;font-weight:800;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:52px;font-family:'JetBrains Mono',monospace" />
             </label>
-          </div>`)}`)}
+            <div style="background:${v.plateRead.result.lookBg};color:${v.plateRead.result.lookColor};border-radius:4px;padding:10px 12px;font-weight:800;font-size:15px">${v.plateRead.result.lookText}</div>
+            ${when(v.plateRead.result.hasClosest, () => html`
+              <div style="font-size:12px;color:#5B6B85">ทะเบียนในระบบที่ใกล้ที่สุด (แตะถ้าเป็นทะเบียนของรถคันนี้)</div>
+              ${each(v.plateRead.result.closest, x => html`
+                <button onClick=${x.pick} style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-radius:6px;padding:8px 12px;cursor:pointer;min-height:48px;text-align:left">
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:800">${x.plate}</span><span style="font-size:13px;color:#5B6B85">${x.line}</span>
+                </button>`)}`)}
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              ${when(v.plateRead.result.canMatch, () => html`
+                <button onClick=${v.plateRead.result.onMatch} disabled=${v.plateRead.result.saving} style="background:#1B7F3B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">${v.plateRead.result.saving ? 'กำลังบันทึก…' : v.plateRead.result.matchLabel}</button>`)}
+              ${when(v.plateRead.result.canReport, () => html`
+                <button onClick=${v.plateRead.result.onReport} style="background:#B3261E;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">✗ ไม่ตรง แจ้งความผิด</button>`)}
+            </div>
+          </div>`)}
+        ${when(v.plateRead.canTake, () => html`
+          <label style="display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;background:#0C2340;color:#fff;border-radius:6px;padding:10px 8px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-sizing:border-box">
+            ${I('camera', 22, { stroke: 2 })}${v.plateRead.takeLabel}
+            <input type="file" accept="image/*" capture="environment" onChange=${v.plateRead.onPhoto} style="display:none" />
+          </label>
+          <label style="font-size:13px;color:#0C2340;text-decoration:underline;cursor:pointer;align-self:center">
+            เลือกรูปจากคลังรูปภาพ
+            <input type="file" accept="image/*" onChange=${v.plateRead.onPhoto} style="display:none" />
+          </label>`)}
+        ${when(v.plateRead.canSkip, () => html`
+          <button onClick=${v.plateRead.toggleSkip} style="background:none;border:0;color:#5B6B85;font-size:13px;text-decoration:underline;cursor:pointer;align-self:center;padding:4px">ไม่มีรถให้ตรวจ</button>
+          ${when(v.plateRead.skipOpen, () => html`
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+              ${each(v.plateRead.skips, x => html`<button onClick=${x.pick} style="background:#F7F8FB;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-radius:6px;padding:8px;font-weight:700;font-size:14px;cursor:pointer;min-height:48px">${x.label}</button>`)}
+            </div>`)}`)}
+`)}
       <div style="font-size:13px;font-weight:800;color:#0C2340;margin-top:2px">แจ้งเรื่องอื่น (เปิดกล้องทันที)</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
         ${each(v.quickCheck.others, o => html`

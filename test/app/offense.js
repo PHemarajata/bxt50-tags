@@ -128,17 +128,21 @@ export function withOffense(Base) {
       } : false;
       const isChecks = !!S.role && S.screen === 'checks';
       const all = S.checks || [], cf = S.checkFilter || 'all';
-      const shown = all.filter(c => cf === 'all' || (cf === 'bad' ? c.result === 'ไม่ตรง' : c.result === 'ตรง'));
-      const bad = all.filter(c => c.result === 'ไม่ตรง').length;
+      // Three results since plate reading: ตรง, ไม่ตรง, ไม่ได้ตรวจ (no car to check, with a reason).
+      const shown = all.filter(c => cf === 'all' || (cf === 'bad' ? c.result === 'ไม่ตรง' : cf === 'skip' ? c.result === 'ไม่ได้ตรวจ' : c.result === 'ตรง'));
+      const bad = all.filter(c => c.result === 'ไม่ตรง').length, skipped = all.filter(c => c.result === 'ไม่ได้ตรวจ').length;
       const checksView = isChecks ? {
         loading: S.checks == null, error: S.checksErr || false,
-        summary: 'ทั้งหมด ' + all.length + ' ครั้ง · ตรง ' + (all.length - bad) + ' · ไม่ตรง ' + bad,
+        summary: 'ทั้งหมด ' + all.length + ' ครั้ง · ตรง ' + (all.length - bad - skipped) + ' · ไม่ตรง ' + bad + (skipped ? ' · ไม่ได้ตรวจ ' + skipped : ''),
         empty: S.checks != null && shown.length === 0,
-        filters: [['all', 'ทั้งหมด'], ['bad', 'ไม่ตรง'], ['ok', 'ตรง']].map(([id, label]) => ({ label, pick: () => this.setState({ checkFilter: id }), bg: cf === id ? '#0C2340' : '#fff', fg: cf === id ? '#fff' : '#0C2340' })),
+        filters: [['all', 'ทั้งหมด'], ['bad', 'ไม่ตรง'], ['ok', 'ตรง'], ['skip', 'ไม่ได้ตรวจ']].map(([id, label]) => ({ label, pick: () => this.setState({ checkFilter: id }), bg: cf === id ? '#0C2340' : '#fff', fg: cf === id ? '#fff' : '#0C2340' })),
         list: shown.map(c => {
-          const isBad = c.result === 'ไม่ตรง', ps = (S.checkPhotos || {});
+          const isBad = c.result === 'ไม่ตรง', isSkip = c.result === 'ไม่ได้ตรวจ', ps = (S.checkPhotos || {});
+          const how = [c.read_plate && 'ระบบอ่านได้ ' + c.read_plate, c.read_method && 'ได้ทะเบียนจาก: ' + c.read_method].filter(Boolean).join(' · ');
           return {
-            checkId: c.check_id, violationId: c.violation_id || '', scanId: c.scan_id || '', serial: c.serial, datetime: c.datetime, color: isBad ? '#B3261E' : '#1B7F3B', result: isBad ? '✗ ทะเบียนไม่ตรง' : '✓ ทะเบียนตรง',
+            checkId: c.check_id, violationId: c.violation_id || '', scanId: c.scan_id || '', serial: c.serial, datetime: c.datetime,
+            color: isBad ? '#B3261E' : isSkip ? '#5F6B7A' : '#1B7F3B',
+            result: isBad ? '✗ ทะเบียนไม่ตรง' : isSkip ? '– ไม่ได้ตรวจ · ' + (c.skip_reason || 'ไม่ระบุเหตุ') : '✓ ทะเบียนตรง' + (how ? ' · ' + how : ''),
             unit: ['ห้อง ' + (c.room_no || '—'), c.address_no && 'บ้านเลขที่ ' + c.address_no].filter(Boolean).join(' · '),
             registered: c.registered_plate || 'ไม่มีในระบบ', seen: isBad ? (c.seen_plate || 'ดูในรูป') : false,
             by: 'ตรวจโดย ' + (c.checked_by || '—') + (c.violation_id ? ' · ' + c.violation_id : ''),
