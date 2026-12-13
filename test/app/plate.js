@@ -313,14 +313,14 @@ export function withPlateRead(Base) {
       } catch (err) { this.setState({ teach: { phase: 'done', plate: '', cuts: [], failed: true } }); }
     }
     setTeachCh(i, val) {
-      const ch = String(val || '').replace(/[^ก-ฮ]/g, '').slice(-1);
+      const ch = String(val || '').replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/[^0-9ก-ฮ]/g, '').slice(-1); // a digit too: a leading 3 can be cut out as a letter
       this.setState(st => ({ teach: st.teach && { ...st.teach, cuts: st.teach.cuts.map((c, j) => (j === i ? { ...c, ch } : c)) }, teachMsg: '' }));
     }
     async saveTeach() {
       const S = this.state, t = S.teach;
       if (!t || S.teachSaving) return;
-      const letters = t.cuts.filter(c => c.gl && /^[ก-ฮ]$/.test(c.ch)).map(c => ({ ch: c.ch, g: c.gl.g, ar: c.gl.ar }));
-      if (!letters.length) { this.setState({ teachMsg: 'ใส่ตัวอักษรใต้รูปอย่างน้อย 1 ตัว' }); return; }
+      const letters = t.cuts.filter(c => c.gl && /^[0-9ก-ฮ]$/.test(c.ch)).map(c => ({ ch: c.ch, g: c.gl.g, ar: c.gl.ar }));
+      if (!letters.length) { this.setState({ teachMsg: 'ใส่ตัวอักษรหรือตัวเลขใต้รูปอย่างน้อย 1 ตัว' }); return; }
       this.setState({ teachSaving: true, teachMsg: '' });
       try {
         const j = await this.post({ action: 'teachLetters', letters });
@@ -391,7 +391,7 @@ export function withPlateRead(Base) {
             again: () => { this.setState({ teach: null, teachMsg: '' }); this.startPlateCam('teach'); },
           } : false,
           msg: S.teachMsg || false,
-          learned: P.THAI_LETTERS.split('').filter(ch => counts[ch]).map(ch => ({ ch, n: counts[ch] })),
+          learned: (P.DIGITS + P.THAI_LETTERS).split('').filter(ch => counts[ch]).map(ch => ({ ch, n: counts[ch] })),
         };
       }
       if (!v.quickCheck || !v.quickCheck.showCheck) return { ...out, plateRead: false };
