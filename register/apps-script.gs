@@ -808,10 +808,15 @@ function planRegistry() {
     // Second vehicle (orange tag) and the rental note
     const paysRent = !!g(r, 'rent');
     if (paysRent) {
-      if (!/^(CO|MO)/.test(serial)) flag('ออกป้ายคันแรก', arrears ? 'มีป้ายส้มแต่ไม่มีป้าย CO หรือ MO และค้างชำระค่าส่วนกลาง ยังออกป้ายคันแรกไม่ได้จนกว่าจะชำระ ป้ายส้มถูกระงับไว้' : 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ไม่มีป้าย CO หรือ MO สำหรับรถคันแรก ต้องออกป้ายคันแรก');
+      if (!/^(CO|MO)/.test(serial)) flag('ออกป้ายคันแรก', arrears ? 'มีป้ายส้มแต่ไม่มีป้าย CO หรือ MO และค้างชำระค่าส่วนกลาง ยังออกป้ายคันแรกและเลขป้ายส้มไม่ได้จนกว่าจะชำระ' : 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ไม่มีป้าย CO หรือ MO สำหรับรถคันแรก ต้องออกป้ายคันแรก');
       // Orange tags in use today carry no QR and no number. The import gives each one the next OR serial,
       // so it can be looked up by plate now and reissued with a QR later (P, 6 Dec 2026).
-      if (!orSerial) pendingOR.push({ house, room, status: arrears || /^(CO|MO)/.test(serial) ? 'ใช้งาน' : 'รอรับ', rent: g(r, 'rent').replace(/,/g, ''), start: g(r, 'rent_start'), pf: plateFields(p2) });
+      // A unit in arrears gets no OR serial until it pays (P, 13 Dec 2026). Its plate is kept and the office gets an item.
+      if (!orSerial && arrears) {
+        addPlates(g(r, 'plate2'), 'จักรยานยนต์', 'สติ๊กเกอร์เก่า');
+        item('แจ้งมารับป้ายใหม่', 'ค้างชำระค่าส่วนกลาง จึงยังไม่ออกเลขป้ายส้ม (OR) ให้ เมื่อชำระแล้วให้ออกเลข OR (เมนู Add orange tag (OR) serials) และแจ้งให้มารับป้ายส้มใหม่');
+        P.info.push([house, 'ค้างชำระค่าส่วนกลาง ไม่ออกเลขป้ายส้ม (OR) ให้ บันทึกทะเบียนรถคันที่ 2 ไว้ใน Plates']);
+      } else if (!orSerial) pendingOR.push({ house, room, status: /^(CO|MO)/.test(serial) ? 'ใช้งาน' : 'รอรับ', rent: g(r, 'rent').replace(/,/g, ''), start: g(r, 'rent_start'), pf: plateFields(p2) });
       if (g(r, 'rent_start') && !/\d/.test(g(r, 'rent_start'))) flag('หาวันเริ่มเช่า', 'วันเริ่มเช่าจอดเขียนว่า "' + g(r, 'rent_start') + '" ไม่มีวันที่และปี');
     } else if (rentNote.yes) {
       if (tenantUnit) flag('แจ้งเจ้าของเรื่องกติกา', 'ห้องผู้เช่ามีหมายเหตุว่าใช้สิทธิ์คันที่ 2 ซึ่งกติกาไม่อนุญาต แจ้งเจ้าของว่าผู้เช่ามีรถได้ 1 คัน และเจ้าของกับผู้เช่าอยู่ห้องเดียวกันพร้อมกันไม่ได้');
