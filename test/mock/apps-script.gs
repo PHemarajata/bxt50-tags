@@ -103,7 +103,7 @@ function newSession(u) {
   return token;
 }
 
-function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 3, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
+function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 5, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
 
 // POST JSON (text/plain). Actions:
 //  bootstrap    { key, user_id, name, new_pin }           → only when Users tab is empty: creates the first office user
@@ -111,11 +111,16 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 3, use
 //  data         { key, token }                            → register for this role (guard: limited fields, violation counts only)
 //  log          { key, token, serial, detail }           → records a record view
 //  updateTag    { key, token, pin, client:'desk', serial, fields } → office only, desktop page only; pin re-verified; committee rules checked
-//  addViolation { key, token, pin, fields, photos_b64:[≥2] }   → guard or office; pin re-verified
+//  addViolation { key, token, pin, fields, photos_b64:[≥1] }   → guard or office; pin re-verified
+//  updateViolation { key, token, pin, violation_id, serial, fields } → office only; pin re-verified; close or edit one violation (changed fields only)
 //  deskData     { key, token }                            → office and committee: units, tags, plates, open items
 //  updateUnit   { key, token, pin, client:'desk', room_no, fields } → office only, desktop page only
 //  savePlate    { key, token, pin, client:'desk', fields } → office only, desktop page only (row given = edit, else add)
 //  saveOpenItem { key, token, pin, client:'desk', fields } → office only, desktop page only (item_id given = edit, else add)
+//  deskLog      { key, token, room_no? }                  → office and committee: who changed what (from Access), newest first
+//  removeDeskRecord  { key, token, pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed
+//  restoreDeskRecord { key, token, pin, client:'desk', kind, room_no|row|item_id } → office only; clears the removed mark
+//  addSerials   { key, token, pin, client:'desk', type:CO|MO|CR|MR|OR, count } → office only; new blank ป้าย serials
 //  listUsers    { key, token }                            → office only; [{user_id,name,role,active,last_login}]
 //  setPin       { key, token, pin, user_id, new_pin }     → office only; pin = office's own PIN; new_pin 4 digits, unique
 //  setActive    { key, token, pin, user_id, active }      → office only
@@ -178,7 +183,8 @@ function doPost(e) {
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
     if (b.action === 'deskData') return (s.role === 'office' || s.role === 'committee') ? out(getDeskData(s)) : deny();
-    // Violations are reported from a phone by guards or the office, with at least 2 photos.
+    if (b.action === 'deskLog') return (s.role === 'office' || s.role === 'committee') ? out(deskLog(b, s)) : deny();
+    // Violations are reported from a phone by guards or the office, with at least 1 photo (2 preferred).
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
       if (!pinOk()) return out({ ok: false, error: 'pin' });
@@ -187,7 +193,7 @@ function doPost(e) {
       return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
-    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem'];
+    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials'];
     if (DESK.indexOf(b.action) >= 0) {
       if (s.role !== 'office') return deny();
       if (b.client !== 'desk') { logAccess(s, 'denied', b.serial || b.room_no || '', b.action + ' from phone'); return out({ ok: false, error: 'desk only' }); }
@@ -196,13 +202,17 @@ function doPost(e) {
       if (b.action === 'updateUnit') return out(updateUnit(b, s));
       if (b.action === 'savePlate') return out(savePlate(b, s));
       if (b.action === 'saveOpenItem') return out(saveOpenItem(b, s));
+      if (b.action === 'removeDeskRecord') return out(removeDeskRecord(b, s));
+      if (b.action === 'restoreDeskRecord') return out(restoreDeskRecord(b, s));
+      if (b.action === 'addSerials') return out(addSerials(b, s));
     }
-    const OFFICE = ['listUsers', 'setPin', 'setActive', 'addUser', 'reinvite', 'cancelInvite'];
+    const OFFICE = ['updateViolation', 'listUsers', 'setPin', 'setActive', 'addUser', 'reinvite', 'cancelInvite'];
     if (OFFICE.indexOf(b.action) >= 0) {
       if (s.role !== 'office') { logAccess(s, 'denied', b.serial || (b.fields || {}).serial, b.action); return out({ ok: false, error: 'office only' }); }
       if (b.action === 'listUsers') return out({ ok: true, users: users().map(u => ({ user_id: u.user_id, name: u.name, role: u.role, active: u.active, last_login: u.last_login, pending: !!u.invite_hash, invite_exp: u.invite_exp ? thaiDate(u.invite_exp) : '', expired: !!u.invite_hash && u.invite_exp < Date.now() })) });
       const u = users().find(x => x.user_id === s.user_id && x.active);
       if (!u || u.pin_hash !== hashPin(b.pin || '')) return out({ ok: false, error: 'pin' });
+      if (b.action === 'updateViolation') return out(updateViolation(b, s));
       if (b.action === 'setPin') return out(setPin(b, s));
       if (b.action === 'setActive') return out(setActive(b, s));
       if (b.action === 'addUser') return out(addUser(b, s));
@@ -255,6 +265,60 @@ function addViolation(b, s) {
   sh.appendRow(rowVals);
   logAccess(s, 'violation', f.serial, id + ' | ' + photos.length + ' photos | ' + Object.keys(f).filter(k => ['violation_id', 'serial', 'photos'].indexOf(k) < 0 && String(f[k]).trim()).map(k => k + ': "' + f[k] + '"').join(' | '));
   return { ok: true, violation_id: id, photos: f.photos };
+}
+
+// Close or edit one violation (office only). doPost has already taken the lock, checked the session
+// and re-verified the office PIN. The app sends only the fields that changed. The first save adds
+// close_note, closed_by, closed_at, updated_by and updated_at at the right end of Violations
+// (English key in row 1, Thai label in row 2). Each change is logged in Access as
+// close_violation or edit_violation.
+const VIO_EDITABLE = ['type', 'notes', 'datetime', 'reported_by', 'resolved', 'close_note'];
+const VIO_EXTRA = { close_note: 'บันทึกการปิดเรื่อง / Closing note', closed_by: 'ปิดเรื่องโดย / Closed by', closed_at: 'วันที่ปิดเรื่อง / Closed at', updated_by: 'แก้ไขล่าสุดโดย / Updated by', updated_at: 'แก้ไขล่าสุดเมื่อ / Updated at' };
+
+function updateViolation(b, s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('Violations');
+  if (!sh) return { ok: false, error: 'no Violations tab' };
+  let col = headerMap(sh);
+  if (!col.violation_id) return { ok: false, error: 'violation_id column not found' };
+  Object.keys(VIO_EXTRA).forEach(k => {
+    if (col[k]) return;
+    const c = sh.getLastColumn() + 1;
+    sh.getRange(1, c).setValue(k); sh.getRange(2, c).setValue(VIO_EXTRA[k]).setFontWeight('bold');
+  });
+  col = headerMap(sh);
+
+  const id = String(b.violation_id || '').trim();
+  if (!id || sh.getLastRow() < 3) return { ok: false, error: 'not found' };
+  const ids = sh.getRange(3, col.violation_id, sh.getLastRow() - 2, 1).getDisplayValues().map(r => String(r[0]).trim());
+  const i = ids.indexOf(id); if (i < 0) return { ok: false, error: 'not found' };
+  const row = i + 3;
+  const cur = sh.getRange(row, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+  const get = k => (col[k] ? String(cur[col[k] - 1]).trim() : '');
+  if (b.serial && col.serial && get('serial') !== String(b.serial).trim()) return { ok: false, error: 'not found' };
+
+  const isYes = v => /^(ใช่|yes|y|true|1)$/i.test(String(v || '').trim());
+  const f = b.fields || {};
+  const after = k => (f[k] !== undefined && f[k] !== null ? String(f[k]).trim() : get(k));
+  if (/^อื่น/.test(after('type')) && !after('notes')) return { ok: false, error: 'กรุณาระบุรายละเอียดสำหรับ "อื่น ๆ"' };
+  const wasOpen = !isYes(get('resolved')), nowOpen = !isYes(after('resolved'));
+  if (wasOpen && !nowOpen && !after('close_note')) return { ok: false, error: 'กรุณาบันทึกการปิดเรื่อง' };
+
+  // Write only cells that change, so dates and other columns in the row are left as they are.
+  const written = [], changes = [];
+  const put = (k, v) => {
+    if (!col[k]) return;
+    const before = get(k); if (before === v) return;
+    sh.getRange(row, col[k]).setValue(v); written.push(k); changes.push(k + ': "' + before + '" → "' + v + '"');
+  };
+  VIO_EDITABLE.forEach(k => { if (f[k] !== undefined && f[k] !== null) put(k, String(f[k]).trim()); });
+  if (!written.length) return { ok: true, violation_id: id, row, written };
+  const who = s.name + ' (' + s.user_id + ')', now = thaiNow();
+  if (wasOpen && !nowOpen) { put('closed_by', who); put('closed_at', now); }
+  if (!wasOpen && nowOpen) { put('closed_by', ''); put('closed_at', ''); } // reopened
+  sh.getRange(row, col.updated_by).setValue(who);
+  sh.getRange(row, col.updated_at).setValue(now);
+  logAccess(s, wasOpen && !nowOpen ? 'close_violation' : 'edit_violation', get('serial'), id + ' | ' + changes.join(' | '));
+  return { ok: true, violation_id: id, row, written };
 }
 
 function setPin(b, s) {
@@ -473,7 +537,7 @@ function ensureRegistryTabs() {
 function readRows(name, keyField) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
-  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o[keyField]);
+  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o[keyField] && !o.removed_at);
 }
 function unitMap() { const m = {}; readRows('Units', 'room_no').forEach(u => { m[u.room_no] = u; }); return m; }
 const personName = (u, who) => u[who + '_company'] && who === 'owner' ? u.owner_company : [u[who + '_title'], u[who + '_first_name'], u[who + '_last_name']].filter(Boolean).join(' ').replace(/^(นาย|นาง|นางสาว) /, '$1');
@@ -562,7 +626,7 @@ function getDeskData(s) {
   logAccess(s, 'load_desk', '', tags.length + ' tags');
   return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items: readRows('OpenItems', 'item_id'),
     lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
-    can_edit: s.role === 'office' };
+    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS };
 }
 function writeFields(sh, row, fields, who, allowed) {
   const col = headerMap(sh), changes = [];
@@ -578,6 +642,12 @@ function updateUnit(b, s) {
   const sh = ensureTab('Units'); const room = String(b.room_no || '').trim(); if (!/^\d+$/.test(room)) return { ok: false, error: 'เลขห้องไม่ถูกต้อง' };
   const units = unitMap(); const cur = units[room] || { room_no: room };
   const f = Object.assign({}, b.fields || {}); delete f.room_no; delete f.updated_by; delete f.updated_at;
+  REMOVE_COLS.forEach(d => { delete f[d[0]]; });
+  if (!cur._row) {
+    if (removedRows('Units').some(x => x.room_no === room)) return { ok: false, error: 'ห้อง ' + room + ' ถูกลบไว้ กู้คืนจากแท็บรายการที่ลบก่อน' };
+    if (!/^\d+\/\d+$/.test(String(f.address_no || '').trim())) return { ok: false, error: 'ห้องใหม่ต้องมีบ้านเลขที่ เช่น 3/34' };
+    if (Object.keys(units).some(k => units[k].address_no === String(f.address_no).trim())) return { ok: false, error: 'บ้านเลขที่ ' + f.address_no + ' มีอยู่แล้ว' };
+  }
   ['owner_phone', 'owner_phone_2', 'tenant_phone', 'tenant_phone_2'].forEach(k => { if (k in f) f[k] = normPhone(f[k]); });
   const next = Object.assign({}, cur, f);
   const held = readTab('Tags').filter(t => t.room_no === room && isHeld(t.tag_status)).map(t => tagSide(t.serial));
@@ -596,6 +666,8 @@ function savePlate(b, s) {
   if (f.plate_state && PLATE_STATES.indexOf(f.plate_state) < 0) return { ok: false, error: 'สถานะทะเบียนต้องเลือกจากรายการ' };
   f.recorded_by = s.name + ' (' + s.user_id + ')'; f.recorded_at = thaiNow();
   let row = +b.row || 0;
+  if (row && !readRows('Plates', 'room_no').some(x => x._row === row)) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
+  REMOVE_COLS.forEach(d => { delete f[d[0]]; });
   if (!row) { sh.appendRow(TAB_DEFS.Plates.map(d => '')); row = sh.getLastRow(); }
   const changes = writeFields(sh, row, f, '', TAB_DEFS.Plates.map(d => d[0]));
   logAccess(s, 'edit_plate', '', f.room_no + ' | ' + changes.join(' | '));
@@ -638,20 +710,44 @@ function newTagRow(col, width, serial, fields) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ONE-TIME IMPORT from the office registry workbook (v7 layout)
-// 1. In this spreadsheet: File → Import → Upload the workbook → "Insert new sheet(s)".
-//    Rename the main tab (ฐานข้อมูลทะเบียนรถลูกบ้าน) to Registry, and the review tab (รายการรอตรวจสอบ) to Review.
+// ONE-TIME IMPORT from the office registry workbook, v8 layout (ลิสต์คุณโบว์หลังอัพเดตล่าสุด, 12 Dec 2026)
+// 1. In this spreadsheet: File → Import → Upload ทะเบียนรถลูกบ้าน_และสิทธิ์จอดรถ_2569-v8.xlsx → "Insert new sheet(s)".
+//    Rename the main tab (ฐานข้อมูลทะเบียนรถลูกบ้าน) to Registry. The clean table v8-units-clean.csv also works as the
+//    Registry tab: it has the same headers. Do not import the old review tab (รายการรอตรวจสอบ, 5 Dec 2026): v8 column T
+//    (เรื่องที่ยังรอนิติฯ ตอบ) replaces it. A tab named Review is ignored and listed in the report.
 // 2. Menu Tag Register → "Import registry: preview". Nothing is written except the "Import report" tab.
 // 3. Fix what the report asks in the workbook, import again, and repeat until the report is clean enough.
-// 4. Menu → "Import registry: apply". Units, Tags, Plates and OpenItems are filled. Delete the Registry and Review tabs after.
+// 4. Menu → "Import registry: apply". Units, Tags, Plates and OpenItems are filled. Delete the Registry tab after.
+// Columns are found by the start of their header text, so their order does not matter. The import stops if a v8
+// column is missing, so the older list (ลิสต์คุณโบว์, v7) cannot be imported by mistake.
+// v8 columns S to Y:  S สถานะตรวจ v8          not stored (column T says the same thing per unit)
+//                     T เรื่องที่ยังรอนิติฯ ตอบ    one open OpenItems row per unit, and the unit's juristic_priority
+//                     U สิ่งที่แก้ใน v8           not stored (history stays in the workbook's บันทึกการแก้ไข v8 tab)
+//                     V เบอร์เจ้าของร่วม          Units.owner_phone, ahead of column K
+//                     W ชื่อผู้เช่า, X เบอร์ผู้เช่า   Units.tenant_title, tenant_first_name, tenant_last_name, tenant_phone(_2)
+//                     Y สัญญาเช่าสิ้นสุด          Units.lease_end, and expiry_date and lease_end on the unit's CR and MR tags
 // Free-text notes are split into fields. A note part the import does not recognise is kept in notes and listed in the report.
 // ─────────────────────────────────────────────────────────────────────────────
 const REG_HEAD = { address_no: 'บ้านเลขที่', room_no: 'ยูนิตที่', resident_type: 'สถานะผู้อยู่อาศัย', fee: 'สถานะค่าส่วนกลาง',
-  serial: ['เลขป้าย', 'นัมเบอร์ป้าย', 'นัมเบอร์คูปอง'], // the last spelling only reads v7's old header
-  status: 'สถานะสติ๊กเกอร์', name: 'ชื่อ-นามสกุล', phone: 'เบอร์โทรศัพท์', plate1: 'ทะเบียนรถยนต์', plate2: 'ทะเบียนมอเตอร์ไซค์', rent: 'ค่าเช่าจอด',
-  rent_start: 'วันเริ่มสัญญาเช่าจอด', notes: 'หมายเหตุ', check: 'ผลตรวจเทียบ', or_serial: ['เลขป้ายส้ม', 'เลขบัตรส้ม'] };
+  serial: 'นัมเบอร์ป้าย', status: 'สถานะสติ๊กเกอร์', name: 'ชื่อ-นามสกุล', phone: 'เบอร์โทรศัพท์', plate1: 'ทะเบียนรถยนต์', plate2: 'ทะเบียนมอเตอร์ไซค์', rent: 'ค่าเช่าจอด',
+  rent_start: 'วันเริ่มสัญญาเช่าจอด', notes: 'หมายเหตุ', check: 'ผลตรวจเทียบ', or_serial: 'เลขป้ายส้ม',
+  v8_state: 'สถานะตรวจ v8', open_q: 'เรื่องที่ยังรอนิติฯ ตอบ', v8_change: 'สิ่งที่แก้ใน v8', owner_phone: 'เบอร์เจ้าของร่วม',
+  tenant_name: 'ชื่อผู้เช่า', tenant_phone: 'เบอร์ผู้เช่า', lease_end: 'สัญญาเช่าสิ้นสุด' };
 const REG_STATUS = { 'อัปเดตแล้ว (ปี 69)': 'ใช้งาน', 'รอดำเนินการ / ยังไม่รับ': 'รอรับ', 'หมดอายุ / ระงับสิทธิ์': 'หมดอายุ', 'ยกเลิก / คืนสติ๊กเกอร์แล้ว': 'ยกเลิก' };
-const REG_SOURCE = 'ทะเบียน v7';
+// The office calls v8 ลิสต์คุณโบว์หลังอัพเดตล่าสุด. This text goes in Plates.source and in updated_by.
+const REG_SOURCE = 'ลิสต์คุณโบว์หลังอัพเดตล่าสุด';
+const REG_SOURCES = [REG_SOURCE, 'ทะเบียน v7']; // a rerun never appends the plates twice
+// v8 column T is free text. Each part (split on " / ") is matched to a fixed issue. The first match in this list wins
+// for the part, and the most urgent of the unit's issues becomes its juristic_priority. Text that matches nothing
+// keeps a blank issue and is listed in the report.
+const V8_ISSUES = [[/ป้ายแดง/, 'รอป้ายทะเบียนถาวร'], [/ป้ายส้ม|คันที่ 2/, 'ยืนยันรถและป้ายส้ม'], [/วันเริ่มเช่า/, 'หาวันเริ่มเช่า'],
+  [/แจ้งเจ้าของเรื่องกติกา/, 'แจ้งเจ้าของเรื่องกติกา'], [/อยู่กับห้องไหน|ใช้ป้ายไหน/, 'ตรวจสอบป้ายซ้ำ'], [/ใครอยู่/, 'ยืนยันผู้ครอบครอง'],
+  [/ชื่อ|เบอร์|สิ้นสุดสัญญา/, 'ยืนยันชื่อและเบอร์'], [/ทะเบียน|ใบเซ็นรับ|สมุดออกป้าย/, 'ตรวจทะเบียนกับใบเซ็นรับ']];
+const v8Issues = text => String(text || '').split(' / ').map(part => (V8_ISSUES.find(x => x[0].test(part)) || [null, ''])[1]);
+// "31 ต.ค. 2570" → "31 ต.ค. 70", the form the app and the office page use.
+const shortBE = v => String(v || '').trim().replace(/^(\d{1,2} \S+) 25(\d\d)$/, '$1 $2');
+// "3/34 ห้อง 303" for anything the office reads.
+const unitLabel = (house, room) => house && room ? house + ' ห้อง ' + room : house || room || '';
 function importRegistryPreview() { importRegistry(false); }
 function importRegistryApply() {
   const ui = SpreadsheetApp.getUi();
@@ -689,18 +785,33 @@ function planRegistry() {
   const reg = readRegTab('Registry', 'ยูนิตที่', REG_HEAD);
   if (!reg) return { error: 'No tab named "Registry". Import the registry main tab into this spreadsheet and name it Registry.' };
   if (reg.error) return { error: reg.error };
-  const need = ['address_no', 'room_no', 'resident_type', 'fee', 'serial', 'status', 'name', 'phone', 'plate1', 'plate2', 'rent', 'rent_start', 'notes'];
-  const miss = need.filter(k => reg.missing.indexOf(k) >= 0); if (miss.length) return { error: 'Registry columns not found: ' + miss.map(k => [].concat(REG_HEAD[k])[0]).join(', ') };
+  const need = ['address_no', 'room_no', 'resident_type', 'fee', 'serial', 'status', 'name', 'phone', 'plate1', 'plate2', 'rent', 'rent_start', 'notes', 'check', 'or_serial'];
+  const needV8 = ['v8_state', 'open_q', 'owner_phone', 'tenant_name', 'tenant_phone', 'lease_end'];
+  const miss = need.filter(k => reg.missing.indexOf(k) >= 0); if (miss.length) return { error: 'Registry columns not found: ' + miss.map(k => REG_HEAD[k]).join(', ') };
+  const missV8 = needV8.filter(k => reg.missing.indexOf(k) >= 0);
+  if (missV8.length) return { error: 'The Registry tab is not ' + REG_SOURCE + ' (v8). Columns not found: ' + missV8.map(k => REG_HEAD[k]).join(', ') };
   const g = reg.get; const rows = reg.rows.filter(r => /^\d+$/.test(g(r, 'room_no')));
-  const review = readRegTab('Review', 'ยูนิตที่', { room_no: 'ยูนิตที่', address_no: 'บ้านเลขที่', serial: 'เลขสติ๊กเกอร์', question: 'ประเด็น', action: 'สิ่งที่ขอ', answer: 'ผลการตรวจสอบ' });
 
-  const P = { units: [], tags: [], plates: [], items: [], problems: [], info: [] };
+  const P = { units: [], tags: [], plates: [], items: [], problems: [], info: [], v8: { open: 0, changed: 0, lease: {} } };
+  if (SpreadsheetApp.getActive().getSheetByName('Review')) P.info.push(['', 'ไม่ได้ใช้แท็บ Review (รายการรอตรวจสอบ 5 ธ.ค. 69) เพราะคอลัมน์ T ของ' + REG_SOURCE + 'ใช้แทนแล้ว ลบแท็บนี้ได้']);
+  const pendingOR = [], pendingFirst = [];
   const count = {}; rows.forEach(r => [g(r, 'serial'), g(r, 'or_serial')].forEach(x => { x = x.toUpperCase().replace(/\s+/g, ''); if (x) count[x] = (count[x] || 0) + 1; }));
   const byRoom = {};
   rows.forEach(r => {
     const room = g(r, 'room_no'), house = g(r, 'address_no');
     const pri = [], notesLeft = [], item = (issue, question, state, answer) => P.items.push({ room_no: room, serial: '', issue_type: issue, question, requested_action: '', answer: answer || '', item_state: state || 'เปิด' });
-    const flag = (issue, question) => { pri.push(issue); item(issue, question); };
+    // v8 column T holds the questions still open with the office. A rule below that finds the same issue for this unit
+    // only raises its priority, so the office does not get the same question twice.
+    const openQ = g(r, 'open_q'), openIssues = openQ ? v8Issues(openQ) : [];
+    const flag = (issue, question) => { pri.push(issue); if (openIssues.indexOf(issue) < 0) item(issue, question); };
+    if (openQ) {
+      openIssues.filter(Boolean).forEach(x => pri.push(x));
+      const top = PRIORITIES.find(x => openIssues.indexOf(x) >= 0) || '';
+      item(top, openQ);
+      P.v8.open++;
+      if (openIssues.indexOf('') >= 0) P.info.push([unitLabel(house, room), 'เรื่องที่ยังรอนิติฯ ตอบ (คอลัมน์ T) มีบางส่วนที่ไม่ตรงกับเรื่องในรายการ บันทึกเป็นเรื่องเปิดโดยเว้นช่องเรื่องไว้: "' + openQ + '"']);
+    }
+    if (g(r, 'v8_change')) P.v8.changed++;
     const tenantUnit = g(r, 'resident_type') === TENANT, arrears = g(r, 'fee') === ARREARS;
     const u = { room_no: room, address_no: house, resident_type: g(r, 'resident_type'), common_fee_status: g(r, 'fee'), developer_owned: 'ไม่' };
 
@@ -708,12 +819,28 @@ function planRegistry() {
     const nm = splitName(g(r, 'name'));
     if (nm.company) u.owner_company = nm.company; else { u.owner_title = nm.title || ''; u.owner_first_name = nm.first || ''; u.owner_last_name = nm.last || ''; }
     if (nm.incomplete) flag('ยืนยันชื่อและเบอร์', 'ชื่อเจ้าของในทะเบียนไม่ครบ (คำนำหน้า ชื่อ หรือนามสกุล): "' + g(r, 'name') + '"');
-    const phoneParts = g(r, 'phone').split(/[,/]/).map(x => x.trim()).filter(Boolean);
-    const phones = phoneParts.filter(x => /^0\d{8,9}$/.test(x.replace(/\D/g, ''))).map(normPhone);
-    const phoneText = phoneParts.filter(x => !/^0\d{8,9}$/.test(x.replace(/\D/g, '')));
+    const isPhone = x => /^0\d{8,9}$/.test(x.replace(/\D/g, '')), digits = x => String(x).replace(/\D/g, '');
+    const phoneList = col => g(r, col).split(/[,/]/).map(x => x.trim()).filter(Boolean);
+    const phoneParts = phoneList('phone');
+    const kPhones = phoneParts.filter(isPhone).map(normPhone), phoneText = phoneParts.filter(x => !isPhone(x));
+    const vPhones = phoneList('owner_phone').filter(isPhone).map(normPhone), xPhones = phoneList('tenant_phone').filter(isPhone).map(normPhone);
+    // Column V is the owner's number the office confirmed in v8. Column K is the v7 number, which is sometimes the
+    // tenant's (then it is also in column X). K is used for the owner only when V is empty.
+    const kLeft = kPhones.filter(x => xPhones.map(digits).indexOf(digits(x)) < 0);
+    const phones = vPhones.length ? vPhones : kLeft;
+    if (vPhones.length) kLeft.filter(x => vPhones.map(digits).indexOf(digits(x)) < 0).forEach(x => P.problems.push([unitLabel(house, room), 'เบอร์ ' + x + ' ในคอลัมน์ K ไม่ตรงกับเบอร์เจ้าของร่วม (คอลัมน์ V) หรือเบอร์ผู้เช่า (คอลัมน์ X) ไม่ได้นำเข้า ถ้ายังใช้อยู่ให้เพิ่มเองที่หน้าทะเบียน']));
     u.owner_phone = phones[0] || ''; u.owner_phone_2 = phones[1] || '';
-    if (phones.length > 2) P.problems.push([house, 'มีเบอร์โทรมากกว่า 2 เบอร์ เก็บได้ 2 เบอร์แรก']);
-    if (tenantUnit) flag('ยืนยันชื่อและเบอร์', 'ห้องให้เช่า: ยืนยันว่าชื่อและเบอร์ในทะเบียนเป็นของเจ้าของหรือผู้เช่า และขอข้อมูลของอีกฝ่าย (ผู้เช่าที่มีรถต้องมีชื่อ เบอร์ และวันสิ้นสุดสัญญา)');
+    if (phones.length > 2) P.problems.push([unitLabel(house, room), 'มีเบอร์เจ้าของมากกว่า 2 เบอร์ เก็บได้ 2 เบอร์แรก']);
+    // Tenant (columns W, X, Y)
+    const tn = g(r, 'tenant_name') ? splitName(g(r, 'tenant_name')) : null;
+    if (tn) { u.tenant_title = tn.title || ''; u.tenant_first_name = tn.first || tn.company || ''; u.tenant_last_name = tn.last || ''; }
+    u.tenant_phone = xPhones[0] || ''; u.tenant_phone_2 = xPhones[1] || '';
+    if (xPhones.length > 2) P.problems.push([unitLabel(house, room), 'มีเบอร์ผู้เช่ามากกว่า 2 เบอร์ เก็บได้ 2 เบอร์แรก']);
+    u.lease_end = shortBE(g(r, 'lease_end'));
+    if (u.lease_end) P.v8.lease[room] = u.lease_end;
+    if (!tenantUnit && (tn || xPhones.length || u.lease_end)) P.info.push([unitLabel(house, room), 'ห้องเจ้าของร่วมมีข้อมูลผู้เช่าในคอลัมน์ W ถึง Y นำเข้าไว้ที่ข้อมูลผู้เช่าของห้อง']);
+    // A tenant with a vehicle needs a name, a phone and a lease end. Column T usually asks for these already.
+    if (tenantUnit && (!tn || tn.incomplete || !xPhones.length)) flag('ยืนยันชื่อและเบอร์', 'ห้องให้เช่า: ยังไม่มีชื่อ นามสกุล หรือเบอร์ผู้เช่าครบ (ผู้เช่าที่มีรถต้องมีชื่อ เบอร์ และวันสิ้นสุดสัญญา)');
 
     // Tag status (a "not collected" remark may sit in the phone or notes column)
     const serial = g(r, 'serial').toUpperCase().replace(/\s+/g, ''), orSerial = g(r, 'or_serial').toUpperCase().replace(/\s+/g, '');
@@ -723,7 +850,7 @@ function planRegistry() {
     phoneText.forEach(t => { if (notCollected(t)) status = serial ? 'รอรับ' : status; else notesLeft.push(t); });
 
     // Notes (column P), split on |
-    const plates = [], rentNote = { yes: false };
+    const plates = [], rentNote = { yes: false }; let firstMoto = false;
     const addPlates = (txt, cls, state, removed) => txt.split(/,/).map(x => x.trim()).filter(x => x && x !== '-').forEach(x => {
       const sp = splitPlate(x) || {}; plates.push({ room_no: room, plate_letters: sp.plate_letters || '', plate_number: sp.plate_number || '', plate_province: '', vehicle_class: cls, plate_state: state, source: REG_SOURCE, removed_on: removed || '' });
       if (sp.raw) P.problems.push([house, 'ทะเบียน "' + x + '" แยกหมวดและเลขไม่ได้ (บันทึกใน Plates โดยว่างไว้)']);
@@ -732,7 +859,7 @@ function planRegistry() {
       let m;
       if (/^ห้องโครงการ/.test(t)) u.developer_owned = 'ใช่';
       else if (/ใช้สิทธิ์คันที่ 2 เช่าจอดมอเตอร์ไซค์/.test(t)) rentNote.yes = true;
-      else if (/^ใช้สิทธิ์คันที่ 1 เป็นรถมอเตอร์ไซค์/.test(t)) { /* MO or MR already says this */ }
+      else if (/^ใช้สิทธิ์คันที่ 1 เป็นรถมอเตอร์ไซค์/.test(t)) firstMoto = true;
       else if ((m = t.match(/^ข้อมูลเดิมมีทะเบียนรถยนต์เกินสิทธิ์:\s*(.*)$/))) addPlates(m[1], 'รถยนต์', 'เกินสิทธิ์');
       else if ((m = t.match(/^ข้อมูลเดิมมีทะเบียนมอเตอร์ไซค์เพิ่ม:\s*(.*)$/))) addPlates(m[1], 'จักรยานยนต์', 'เกินสิทธิ์');
       else if ((m = t.match(/^นำ\s*(.+?)\s*ออกจากระบบแล้ว\s*\(([^)]*)\)/))) addPlates(m[1], '', 'ถอดออกแล้ว', m[2]);
@@ -749,7 +876,8 @@ function planRegistry() {
       if (/^ใบเซ็นรับ: ลายมืออ่านได้ว่า/.test(t)) item('ตรวจทะเบียนกับใบเซ็นรับ', t, 'ปิด', 'คงข้อมูลตามทะเบียน');
       else if (/^แก้ไขแล้ว:/.test(t)) item('ตรวจทะเบียนกับใบเซ็นรับ', t, 'ปิด', 'แก้ไขแล้ว');
       else if (/ป้ายแดง/.test(t)) { temporary = 'ใช่'; flag('รอป้ายทะเบียนถาวร', t); }
-      else if (/^ติดตาม:/.test(t)) { if (!review) flag(/ซ้ำ/.test(t) ? 'ตรวจสอบป้ายซ้ำ' : /ยังไม่รับ/.test(t) ? 'แจ้งมารับป้ายใหม่' : /เจ้าของร่วม|ชื่อ/.test(t) ? 'ยืนยันผู้ครอบครอง' : 'ตรวจทะเบียนกับใบเซ็นรับ', t.replace(/^ติดตาม:\s*/, '')); }
+      // 5 Dec follow-ups: v8 settled them or carried them into column T, so each one is kept as a closed item.
+      else if (/^ติดตาม:/.test(t)) item(/ซ้ำ/.test(t) ? 'ตรวจสอบป้ายซ้ำ' : /ยังไม่รับ/.test(t) ? 'แจ้งมารับป้ายใหม่' : /เจ้าของร่วม|ชื่อ/.test(t) ? 'ยืนยันผู้ครอบครอง' : 'ตรวจทะเบียนกับใบเซ็นรับ', t.replace(/^ติดตาม:\s*/, ''), 'ปิด', openQ ? 'เรื่องที่ยังค้างอยู่ย้ายไปที่เรื่องเปิดของห้องนี้ (' + REG_SOURCE + ' คอลัมน์ T)' : 'แก้แล้วใน' + REG_SOURCE);
       else item('ตรวจทะเบียนกับใบเซ็นรับ', t, 'ปิด', 'หมายเหตุจากการตรวจเทียบ');
     });
 
@@ -764,7 +892,13 @@ function planRegistry() {
       P.tags.push({ serial, fields: Object.assign({ room_no: room, address_no: house, tag_status: status, vehicle_no: '1', plate_temporary: temporary }, plateFields(p1), { notes: notesLeft.join(' | ') }) });
       if (arrears && isHeld(status)) P.info.push([house, 'ค้างชำระค่าส่วนกลาง ถือ ' + serial + ' · บันทึกไว้ และแอปแสดงว่าระงับสิทธิ์']);
     } else if (!serial) {
-      if (g(r, 'plate1') && g(r, 'plate1') !== '-') {
+      if (p1 && !p1.raw && !arrears && !rawStatus) {
+        // Column L is the unit's first-vehicle entitlement (P, 6 Dec 2026). With no new tag yet, the import gives
+        // it the next blank CO/MO/CR/MR serial, active, so guards find it by plate. The office still hands over the sticker.
+        // A unit that rents an orange tag but never had a first tag gets รอรับ: it must collect both before parking (P, 5 Dec 2026).
+        pendingFirst.push({ house, room, moto: firstMoto, tenant: tenantUnit, pf: plateFields(p1), temporary, note: notesLeft.join(' | '), wait: !!g(r, 'rent') });
+        flag('แจ้งมารับป้ายใหม่', 'ทะเบียนคันที่ 1 ใช้งานแล้ว แต่ยังใช้สติ๊กเกอร์เก่า แจ้งให้มารับป้ายใหม่ตามเลขที่ระบบออกให้');
+      } else if (g(r, 'plate1') && g(r, 'plate1') !== '-') {
         addPlates(g(r, 'plate1'), '', 'สติ๊กเกอร์เก่า');
         if (!arrears) flag('แจ้งมารับป้ายใหม่', 'มีทะเบียนรถแต่ไม่มีป้ายใหม่ (น่าจะเป็นสติ๊กเกอร์เก่าจากนิติฯ ชุดแรก) ตรวจว่ายังใช้งานอยู่หรือไม่ และแจ้งให้มารับป้ายใหม่เพื่อจอดต่อ');
         else item('แจ้งมารับป้ายใหม่', 'มีทะเบียนรถแต่ไม่มีป้ายใหม่ และค้างชำระค่าส่วนกลาง ต้องชำระก่อนรับป้าย');
@@ -774,8 +908,15 @@ function planRegistry() {
     // Second vehicle (orange tag) and the rental note
     const paysRent = !!g(r, 'rent');
     if (paysRent) {
-      if (!/^(CO|MO)/.test(serial)) flag('ออกป้ายคันแรก', 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ไม่มีป้าย CO หรือ MO สำหรับรถคันแรก ต้องออกป้ายคันแรกและบันทึกเลขป้ายส้ม' + (arrears ? ' (ต้องชำระค่าส่วนกลางก่อน)' : ''));
-      if (!orSerial) item('ยืนยันรถและป้ายส้ม', 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ยังไม่มีเลขป้ายส้มในทะเบียน');
+      if (!/^(CO|MO)/.test(serial)) flag('ออกป้ายคันแรก', arrears ? 'มีป้ายส้มแต่ไม่มีป้าย CO หรือ MO และค้างชำระค่าส่วนกลาง ยังออกป้ายคันแรกและเลขป้ายส้มไม่ได้จนกว่าจะชำระ' : 'จ่ายค่าเช่าจอดมอเตอร์ไซค์ แต่ไม่มีป้าย CO หรือ MO สำหรับรถคันแรก ต้องออกป้ายคันแรก');
+      // Orange tags in use today carry no QR and no number. The import gives each one the next OR serial,
+      // so it can be looked up by plate now and reissued with a QR later (P, 6 Dec 2026).
+      // A unit in arrears gets no OR serial until it pays (P, 13 Dec 2026). Its plate is kept and the office gets an item.
+      if (!orSerial && arrears) {
+        addPlates(g(r, 'plate2'), 'จักรยานยนต์', 'สติ๊กเกอร์เก่า');
+        item('แจ้งมารับป้ายใหม่', 'ค้างชำระค่าส่วนกลาง จึงยังไม่ออกเลขป้ายส้ม (OR) ให้ เมื่อชำระแล้วให้ออกเลข OR (เมนู Add orange tag (OR) serials) และแจ้งให้มารับป้ายส้มใหม่');
+        P.info.push([house, 'ค้างชำระค่าส่วนกลาง ไม่ออกเลขป้ายส้ม (OR) ให้ บันทึกทะเบียนรถคันที่ 2 ไว้ใน Plates']);
+      } else if (!orSerial) pendingOR.push({ house, room, status: /^(CO|MO)/.test(serial) ? 'ใช้งาน' : 'รอรับ', rent: g(r, 'rent').replace(/,/g, ''), start: g(r, 'rent_start'), pf: plateFields(p2) });
       if (g(r, 'rent_start') && !/\d/.test(g(r, 'rent_start'))) flag('หาวันเริ่มเช่า', 'วันเริ่มเช่าจอดเขียนว่า "' + g(r, 'rent_start') + '" ไม่มีวันที่และปี');
     } else if (rentNote.yes) {
       if (tenantUnit) flag('แจ้งเจ้าของเรื่องกติกา', 'ห้องผู้เช่ามีหมายเหตุว่าใช้สิทธิ์คันที่ 2 ซึ่งกติกาไม่อนุญาต แจ้งเจ้าของว่าผู้เช่ามีรถได้ 1 คัน และเจ้าของกับผู้เช่าอยู่ห้องเดียวกันพร้อมกันไม่ได้');
@@ -789,7 +930,7 @@ function planRegistry() {
 
     // Plates that match the unit's current tag are not "on file without a tag".
     // A listed extra plate that is the same as a plate now on this unit's tag is not kept twice.
-    const current = [p1, orSerial ? p2 : null].filter(x => x && !x.raw).map(x => x.plate_letters + x.plate_number);
+    const current = [p1, orSerial || paysRent ? p2 : null].filter(x => x && !x.raw).map(x => x.plate_letters + x.plate_number);
     plates.filter(x => x.plate_state === 'สติ๊กเกอร์เก่า' || current.indexOf(x.plate_letters + x.plate_number) < 0).forEach(x => P.plates.push(x));
     u.juristic_priority = PRIORITIES.find(x => pri.indexOf(x) >= 0) || '';
     u.notes = serial ? '' : notesLeft.join(' | ');
@@ -797,11 +938,39 @@ function planRegistry() {
     P.units.push(u); byRoom[room] = u;
   });
 
-  // The review tab, when present, supplies the open questions for the juristic office.
-  if (review && !review.error) review.rows.filter(r => /^\d+$/.test(review.get(r, 'room_no'))).forEach(r => {
-    const room = review.get(r, 'room_no');
-    P.items.push({ room_no: room, serial: review.get(r, 'serial').replace(/\s+/g, ''), issue_type: 'ตรวจทะเบียนกับใบเซ็นรับ', question: review.get(r, 'question'), requested_action: review.get(r, 'action'), answer: review.get(r, 'answer'), item_state: review.get(r, 'answer') ? 'ปิด' : 'เปิด' });
+  // Serials for orange tags that have none: after the highest OR in the registry or in Tags.
+  const tagRows = readTab('Tags');
+  // First-vehicle plates (column L) that have no new tag: the next blank serial of the right type.
+  const pool = {};
+  tagRows.filter(t => /^(CO|MO|CR|MR)\d{3}$/.test(t.serial) && !t.room_no && !isHeld(t.tag_status) && !count[t.serial]).map(t => t.serial).sort().forEach(sn => (pool[sn.slice(0, 2)] = pool[sn.slice(0, 2)] || []).push(sn));
+  pendingFirst.forEach(o => {
+    const ty = (o.moto ? 'M' : 'C') + (o.tenant ? 'R' : 'O');
+    const had = tagRows.find(t => t.serial.slice(0, 2) === ty && t.room_no === o.room && String(t.vehicle_no) !== '2' && !count[t.serial]);
+    const sn = had ? had.serial : (pool[ty] || []).shift();
+    if (!sn) {
+      // Keep the plate so guards can still find the unit by it. A rerun after blank serials are added gives it a tag.
+      P.plates.push({ room_no: o.room, plate_letters: o.pf.plate_letters || '', plate_number: o.pf.plate_number || '', plate_province: o.pf.plate_province || '', vehicle_class: o.moto ? 'จักรยานยนต์' : 'รถยนต์', plate_state: 'สติ๊กเกอร์เก่า', source: REG_SOURCE, removed_on: '' });
+      P.problems.push([o.house, 'ไม่มีเลข ' + ty + ' ว่างในแท็บ Tags สำหรับทะเบียนคันที่ 1 ' + o.pf.plate + ' บันทึกทะเบียนไว้ใน Plates เป็นสติ๊กเกอร์เก่า เพิ่มเลขป้ายว่างในแท็บ Tags แล้วนำเข้าอีกครั้งเพื่อออกป้าย']);
+      return;
+    }
+    P.tags.push({ serial: sn, fields: Object.assign({ room_no: o.room, address_no: o.house, tag_status: o.wait ? 'รอรับ' : 'ใช้งาน', vehicle_no: '1', plate_temporary: o.temporary }, o.pf, { notes: o.note }) });
+    P.info.push([o.house, 'ทะเบียนคันที่ 1 ' + o.pf.plate + ' ยังไม่มีป้ายใหม่ ออกเลข ' + sn + (o.wait ? ' (รอรับ: ต้องมารับป้ายคันแรกและป้ายส้มก่อนจอด)' : ' (ใช้งาน)')]);
   });
+
+  // Blank OR rows already in Tags are used first.
+  const freeOR = tagRows.filter(t => /^OR\d{3}$/.test(t.serial) && !t.room_no && !isHeld(t.tag_status) && !count[t.serial]).map(t => t.serial).sort();
+  let orMax = Object.keys(count).concat(tagRows.map(t => t.serial)).reduce((m, x) => { const k = /^OR(\d{3})$/.exec(x); return k ? Math.max(m, +k[1]) : m; }, 0);
+  pendingOR.forEach(o => {
+    // A rerun keeps the serial the unit already got.
+    const had = tagRows.find(t => /^OR\d{3}$/.test(t.serial) && t.room_no === o.room && !count[t.serial]);
+    const sn = had ? had.serial : freeOR.shift() || 'OR' + ('00' + (++orMax)).slice(-3);
+    P.tags.push({ serial: sn, fields: Object.assign({ room_no: o.room, address_no: o.house, tag_status: o.status, vehicle_no: '2', parking_rent_baht: o.rent, parking_rent_start: o.start, plate_temporary: '' }, o.pf, { notes: '' }) });
+    P.info.push([o.house, 'ป้ายส้มเดิมไม่มี QR และไม่มีเลข ออกเลข ' + sn + ' ให้ (' + o.status + ')']);
+  });
+
+  // Tenant tags (CR, MR) expire on the lease end in column Y. Without a lease end they stay open-ended (P, 12 Dec 2026).
+  P.tags.forEach(t => { const e = P.v8.lease[t.fields.room_no]; if (e && /^(CR|MR)/.test(t.serial)) Object.assign(t.fields, { expiry_date: e, lease_end: e }); });
+  P.tags.filter(t => /^(CR|MR)/.test(t.serial) && isHeld(t.fields.tag_status) && !P.v8.lease[t.fields.room_no]).forEach(t => P.info.push([unitLabel(t.fields.address_no, t.fields.room_no), t.serial + ' เป็นป้ายผู้เช่าแต่ยังไม่มีวันสิ้นสุดสัญญาเช่า (คอลัมน์ Y) ป้ายจึงยังไม่มีวันหมดอายุ']));
   return P;
 }
 
@@ -811,15 +980,17 @@ function importRegistry(apply) {
   ensureRegistryTabs();
   const unitsSh = ss.getSheetByName('Units'), tagsSh = ss.getSheetByName('Tags'), platesSh = ss.getSheetByName('Plates'), itemsSh = ss.getSheetByName('OpenItems');
   const units = unitMap(); const tags = {}; readTab('Tags').forEach(t => { tags[t.serial] = t; });
-  const platesDone = readRows('Plates', 'room_no').some(x => x.source === REG_SOURCE), itemsDone = readRows('OpenItems', 'item_id').length > 0;
+  const platesDone = readRows('Plates', 'room_no').some(x => REG_SOURCES.indexOf(x.source) >= 0), itemsDone = readRows('OpenItems', 'item_id').length > 0;
   const report = [];
+  const label = {}; P.units.forEach(u => { label[u.address_no] = unitLabel(u.address_no, u.room_no); label[u.room_no] = label[u.address_no]; });
+  const lab = x => label[x] || x;
   P.units.forEach(u => Object.keys(u).forEach(k => { const before = units[u.room_no] ? String(units[u.room_no][k] || '') : ''; if (before !== String(u[k] || '')) report.push(['แก้ไข', 'Units', u.room_no, k, before, u[k]]); }));
   P.tags.forEach(t => Object.keys(t.fields).forEach(k => { const before = tags[t.serial] ? String(tags[t.serial][k] || '') : ''; if (before !== String(t.fields[k] || '')) report.push([tags[t.serial] ? 'แก้ไข' : 'เพิ่มใหม่', 'Tags', t.serial, k, before, t.fields[k]]); }));
   Object.keys(tags).forEach(sn => { if (isHeld(tags[sn].tag_status) && !P.tags.some(t => t.serial === sn)) P.problems.push([tags[sn].address_no || tags[sn].room_no || '', sn + ' ใช้งานอยู่ในแท็บ Tags แต่ไม่มีในทะเบียน']); });
-  const counts = 'Units ' + P.units.length + ' · Tags ' + P.tags.length + ' · Plates ' + (platesDone ? 'skipped (already imported)' : P.plates.length) + ' · OpenItems ' + (itemsDone ? 'skipped (tab not empty)' : P.items.length + ' (' + P.items.filter(i => i.item_state === 'เปิด').length + ' open)');
+  const counts = REG_SOURCE + ' (v8) · Units ' + P.units.length + ' · Tags ' + P.tags.length + ' · Plates ' + (platesDone ? 'skipped (already imported)' : P.plates.length) + ' · OpenItems ' + (itemsDone ? 'skipped (tab not empty)' : P.items.length + ' (' + P.items.filter(i => i.item_state === 'เปิด').length + ' open, ' + P.v8.open + ' from column T)') + ' · column U change notes not stored: ' + P.v8.changed + ' units';
   let rep = ss.getSheetByName('Import report'); if (!rep) rep = ss.insertSheet('Import report'); rep.clear();
   const outRows = [['รายการ', 'แท็บ', 'ห้อง/เลขป้าย', 'ช่อง', 'ค่าเดิม', 'ค่าใหม่ / รายละเอียด'], ['สรุป', '', '', '', '', counts]]
-    .concat(P.problems.map(x => ['ต้องแก้', 'Registry', x[0], '', '', x[1]]), P.info.map(x => ['แจ้งให้ทราบ', 'Registry', x[0], '', '', x[1]]), report);
+    .concat(P.problems.map(x => ['ต้องแก้', 'Registry', lab(x[0]), '', '', x[1]]), P.info.map(x => ['แจ้งให้ทราบ', 'Registry', lab(x[0]), '', '', x[1]]), report);
   rep.getRange(1, 1, outRows.length, 6).setValues(outRows); rep.getRange(1, 1, 1, 6).setFontWeight('bold'); rep.setFrozenRows(1);
   const summary = (apply ? 'Imported. ' : 'Preview only, nothing written. ') + counts + '. ' + P.problems.length + ' to fix, ' + report.length + ' field changes. See the "Import report" tab.';
   if (!apply) return ui.alert(summary);
@@ -1046,7 +1217,7 @@ function scanReport(b, s) {
   const photos = urls.slice(0, 4).map(photoData).filter(Boolean);
   if (check) delete check.photos;
   logAccess(s, 'view_report', scan.serial, scan.scan_id);
-  return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, edited_at: v.edited_at || '', edited_by: v.edited_by || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
+  return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, edited_at: v.edited_at || v.updated_at || '', edited_by: v.edited_by || v.updated_by || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
 }
 
 function replaceVioPhotos(b, s) {
@@ -1155,7 +1326,20 @@ function editRow(name, match, fields, allowed, s) {
 function editScan(b, s) {
   const id = String(b.scan_id || '').trim();
   const scan = rowsOf('Scans').find(x => x.scan_id === id); if (!scan) return { ok: false, error: 'not found' };
-  const log = [];
+  const log = [], yes = v => /^(ใช่|yes|y|true|1)$/i.test(String(v || '').trim());
+  // Check every violation before writing anything, so a refused edit leaves the sheet as it was.
+  // Live (13 Dec 2026): closing a violation here follows the same rule as the ปิดเรื่อง button (updateViolation):
+  // a closing note is required, and closed_by and closed_at are filled in. Reopening clears them.
+  const vios = rowsOf('Violations'), plan = [];
+  for (const v of (b.violations || [])) {
+    if ('resolved' in v && ['ใช่', 'ไม่'].indexOf(v.resolved) < 0) return { ok: false, error: 'resolved' };
+    if ('type' in v && !String(v.type || '').trim()) return { ok: false, error: 'type' };
+    const cur = vios.find(o => o.violation_id === String(v.violation_id || '') && o.scan_id === id);
+    if (!cur) return { ok: false, error: 'violation not found' };
+    const closing = 'resolved' in v && !yes(cur.resolved) && yes(v.resolved), reopening = 'resolved' in v && yes(cur.resolved) && !yes(v.resolved);
+    if (closing && !String(v.close_note || '').trim()) return { ok: false, error: 'close_note' };
+    plan.push({ v, closing, reopening });
+  }
   if (b.check) {
     const c = b.check; if (c.result && ['ตรง', 'ไม่ตรง'].indexOf(c.result) < 0) return { ok: false, error: 'result' };
     if (c.result === 'ตรง') c.seen_plate = '';
@@ -1163,13 +1347,151 @@ function editScan(b, s) {
     if (ch === null) return { ok: false, error: 'check not found' };
     ch.forEach(x => log.push(c.check_id + ' ' + x));
   }
-  for (const v of (b.violations || [])) {
-    if ('resolved' in v && ['ใช่', 'ไม่'].indexOf(v.resolved) < 0) return { ok: false, error: 'resolved' };
-    if ('type' in v && !String(v.type || '').trim()) return { ok: false, error: 'type' };
-    const ch = editRow('Violations', o => o.violation_id === String(v.violation_id || '') && o.scan_id === id, v, ['type', 'notes', 'resolved'], s);
+  if (plan.some(p => p.closing || p.reopening)) {
+    const sh = SpreadsheetApp.getActive().getSheetByName('Violations');
+    ensureCols(sh, ['close_note', 'closed_by', 'closed_at'], [VIO_EXTRA.close_note, VIO_EXTRA.closed_by, VIO_EXTRA.closed_at]);
+  }
+  const who = s.name + ' (' + s.user_id + ')', now = thaiNow();
+  for (const p of plan) {
+    const v = p.v, f = { ...v };
+    if (p.closing) Object.assign(f, { close_note: String(v.close_note).trim(), closed_by: who, closed_at: now });
+    else delete f.close_note;
+    if (p.reopening) Object.assign(f, { closed_by: '', closed_at: '' });
+    const ch = editRow('Violations', o => o.violation_id === String(v.violation_id || '') && o.scan_id === id, f, ['type', 'notes', 'resolved', 'close_note', 'closed_by', 'closed_at'], s);
     if (ch === null) return { ok: false, error: 'violation not found' };
     ch.forEach(x => log.push(v.violation_id + ' ' + x));
+    if (p.closing) logAccess(s, 'close_violation', scan.serial, v.violation_id + ' | ' + String(v.close_note).trim());
   }
   if (log.length) logAccess(s, 'edit_scan', scan.serial, id + ' | ' + log.join(' | '));
   return { ok: true, changed: log.length };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Office portal (13 Dec 2026, test copy first). Read-outs and removals for the desktop page (office/).
+// Rows are never deleted. A removal marks the row with removed_at, removed_by and remove_reason (same columns as the
+// scan records), the row drops out of every list, and the office can restore it from the portal or by clearing
+// removed_at in the sheet. Every change is logged in Access, which the portal reads back as the change log.
+// ─────────────────────────────────────────────────────────────────────────────
+const LOG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_item', 'close_violation', 'edit_violation', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials'];
+const LOG_READ = 5000, LOG_KEEP = 1500;
+function deskLog(b, s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('Access'); if (!sh || sh.getLastRow() < 3) return { ok: true, log: [] };
+  const last = sh.getLastRow(), first = Math.max(3, last - LOG_READ + 1);
+  const vals = sh.getRange(first, 1, last - first + 1, 7).getDisplayValues();
+  const tagRoom = {}; readTab('Tags').forEach(t => { tagRoom[t.serial] = t.room_no; });
+  const itemRoom = {}; readRows('OpenItems', 'item_id').concat(removedRows('OpenItems')).forEach(i => { itemRoom[i.item_id] = i.room_no; });
+  const want = String(b.room_no || '').trim();
+  const log = [];
+  for (let i = vals.length - 1; i >= 0 && log.length < LOG_KEEP; i--) {
+    const r = vals[i], action = String(r[4]).trim(); if (LOG_ACTIONS.indexOf(action) < 0) continue;
+    const serial = String(r[5]).trim(), detail = String(r[6]), rooms = [];
+    const add = x => { x = String(x || '').trim(); if (/^\d+$/.test(x) && rooms.indexOf(x) < 0) rooms.push(x); };
+    const head = detail.split(' | ')[0].trim();
+    if (['edit_unit', 'edit_plate', 'remove_record', 'restore_record'].indexOf(action) >= 0) add(head.split(' ')[0]);
+    if (action === 'edit_item') add(itemRoom[head]);
+    if (serial) serial.split(',').forEach(x => add(tagRoom[x.trim()]));
+    (detail.match(/room_no: "(\d*)" → "(\d*)"/g) || []).forEach(m => { const x = m.match(/"(\d*)" → "(\d*)"/); add(x[1]); add(x[2]); });
+    if (want && rooms.indexOf(want) < 0) continue;
+    log.push({ at: String(r[0]), user_id: String(r[1]), name: String(r[2]), action, serial, detail, rooms });
+  }
+  return { ok: true, log, more: first > 3 };
+}
+function removedRows(name) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.removed_at);
+}
+function deskRemoved() { return { units: removedRows('Units'), plates: removedRows('Plates'), items: removedRows('OpenItems') }; }
+function deskVios() {
+  return readTab('Violations').map(v => ({ violation_id: v.violation_id, serial: v.serial, datetime: v.datetime, type: v.type, notes: v.notes, reported_by: v.reported_by,
+    resolved: v.resolved, close_note: v.close_note || '', closed_by: v.closed_by || '', closed_at: v.closed_at || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length }));
+}
+// Marks (or clears) the removed columns on the rows that match. match gets the row object with _row.
+function setRemoved(name, match, s, reason, restore) {
+  const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return [];
+  const sh = ensureCols(sh0, REMOVE_COLS.map(d => d[0]), REMOVE_COLS.map(d => d[1])); const col = headerMap(sh);
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  const now = thaiNow(), by = s.name + ' (' + s.user_id + ')', done = [];
+  vals.slice(2).forEach((r, i) => {
+    const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); });
+    if (!!o.removed_at !== !!restore || !match(o)) return;
+    sh.getRange(o._row, col.removed_at).setValue(restore ? '' : now); sh.getRange(o._row, col.removed_by).setValue(restore ? '' : by); sh.getRange(o._row, col.remove_reason).setValue(restore ? '' : reason);
+    done.push(o);
+  });
+  return done;
+}
+const plateLabel = p => [p.plate_letters, p.plate_number].filter(Boolean).join(' ') + (p.plate_province ? ' ' + p.plate_province : '');
+function removeDeskRecord(b, s) {
+  const reason = String(b.reason || '').trim(); if (REMOVE_REASONS.indexOf(reason) < 0) return { ok: false, error: 'กรุณาเลือกเหตุผลที่ลบ' };
+  const kind = String(b.kind || '');
+  if (kind === 'unit') {
+    const room = String(b.room_no || '').trim(); if (!unitMap()[room]) return { ok: false, error: 'ไม่พบห้องนี้ อาจถูกลบไปแล้ว' };
+    const held = readTab('Tags').filter(t => t.room_no === room && isHeld(t.tag_status)).map(t => t.serial);
+    if (held.length) return { ok: false, error: 'ห้อง ' + room + ' ยังมีป้าย ' + held.join(', ') + ' อยู่ เปลี่ยนสถานะป้ายหรือย้ายป้ายก่อน' };
+    const u = setRemoved('Units', o => o.room_no === room, s, reason);
+    const p = setRemoved('Plates', o => o.room_no === room, s, reason), it = setRemoved('OpenItems', o => o.room_no === room, s, reason);
+    logAccess(s, 'remove_record', '', room + ' | unit ' + (u[0] || {}).address_no + (p.length ? ' + ' + p.length + ' plates' : '') + (it.length ? ' + ' + it.length + ' items' : '') + ' | ' + reason);
+    return { ok: true, removed: u.length + p.length + it.length };
+  }
+  if (kind === 'plate') {
+    const row = +b.row || 0, room = String(b.room_no || '').trim();
+    const done = setRemoved('Plates', o => o._row === row && o.room_no === room, s, reason);
+    if (!done.length) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
+    logAccess(s, 'remove_record', '', room + ' | plate ' + plateLabel(done[0]) + ' | ' + reason);
+    return { ok: true, removed: 1 };
+  }
+  if (kind === 'item') {
+    const id = String(b.item_id || '').trim();
+    const done = setRemoved('OpenItems', o => o.item_id === id, s, reason);
+    if (!done.length) return { ok: false, error: 'ไม่พบงานติดตามนี้ อาจถูกลบไปแล้ว' };
+    logAccess(s, 'remove_record', done[0].serial || '', done[0].room_no + ' | item ' + id + ' | ' + reason);
+    return { ok: true, removed: 1 };
+  }
+  return { ok: false, error: 'kind' };
+}
+function restoreDeskRecord(b, s) {
+  const kind = String(b.kind || '');
+  if (kind === 'unit') {
+    const room = String(b.room_no || '').trim();
+    if (unitMap()[room]) return { ok: false, error: 'มีห้อง ' + room + ' อยู่ในทะเบียนแล้ว กู้คืนซ้ำไม่ได้' };
+    const gone = removedRows('Units').filter(o => o.room_no === room); if (!gone.length) return { ok: false, error: 'ไม่พบห้องที่ลบไว้' };
+    const at = gone[gone.length - 1].removed_at;
+    const u = setRemoved('Units', o => o.room_no === room && o._row === gone[gone.length - 1]._row, s, '', true);
+    const p = setRemoved('Plates', o => o.room_no === room && o.removed_at === at, s, '', true), it = setRemoved('OpenItems', o => o.room_no === room && o.removed_at === at, s, '', true);
+    logAccess(s, 'restore_record', '', room + ' | unit ' + (u[0] || {}).address_no + (p.length ? ' + ' + p.length + ' plates' : '') + (it.length ? ' + ' + it.length + ' items' : ''));
+    return { ok: true, restored: u.length + p.length + it.length };
+  }
+  if (kind === 'plate') {
+    const row = +b.row || 0;
+    const gone = removedRows('Plates').find(o => o._row === row); if (!gone) return { ok: false, error: 'ไม่พบทะเบียนที่ลบไว้' };
+    if (!unitMap()[gone.room_no]) return { ok: false, error: 'ห้อง ' + gone.room_no + ' ถูกลบอยู่ กู้คืนห้องก่อน' };
+    const done = setRemoved('Plates', o => o._row === row, s, '', true);
+    logAccess(s, 'restore_record', '', done[0].room_no + ' | plate ' + plateLabel(done[0]));
+    return { ok: true, restored: 1 };
+  }
+  if (kind === 'item') {
+    const id = String(b.item_id || '').trim();
+    const gone = removedRows('OpenItems').find(o => o.item_id === id); if (!gone) return { ok: false, error: 'ไม่พบงานติดตามที่ลบไว้' };
+    if (!unitMap()[gone.room_no]) return { ok: false, error: 'ห้อง ' + gone.room_no + ' ถูกลบอยู่ กู้คืนห้องก่อน' };
+    setRemoved('OpenItems', o => o.item_id === id, s, '', true);
+    logAccess(s, 'restore_record', gone.serial || '', gone.room_no + ' | item ' + id);
+    return { ok: true, restored: 1 };
+  }
+  return { ok: false, error: 'kind' };
+}
+// New blank ป้าย serials (status ยังไม่ออก, no unit), numbered after the highest of that type. Up to 20 at a time.
+function addSerials(b, s) {
+  const type = String(b.type || '').toUpperCase(), n = parseInt(b.count, 10);
+  if (!TYPE_INFO[type]) return { ok: false, error: 'ประเภทป้ายต้องเป็น CO, MO, CR, MR หรือ OR' };
+  if (!(n >= 1 && n <= 20)) return { ok: false, error: 'เพิ่มได้ครั้งละ 1 ถึง 20 เลข' };
+  const sh = SpreadsheetApp.getActive().getSheetByName('Tags'); const col = headerMap(sh);
+  const all = sh.getLastRow() >= 3 ? sh.getRange(3, col.serial, sh.getLastRow() - 2, 1).getDisplayValues().map(r => String(r[0]).trim()) : [];
+  const re = new RegExp('^' + type + '(\\d{3})$');
+  const max = all.reduce((m, x) => { const g = x.match(re); return g ? Math.max(m, +g[1]) : m; }, 0);
+  if (max + n > 999) return { ok: false, error: 'เลขป้าย ' + type + ' เกิน 999' };
+  const rows = [], made = [];
+  for (let i = 1; i <= n; i++) { const serial = type + ('00' + (max + i)).slice(-3); made.push(serial); rows.push(newTagRow(col, sh.getLastColumn(), serial, Object.assign({ tag_status: 'ยังไม่ออก' }, type === 'OR' ? { vehicle_no: '2' } : {}))); }
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  logAccess(s, 'add_serials', made.join(','), made[0] + ' ถึง ' + made[made.length - 1]);
+  return { ok: true, serials: made };
 }
