@@ -138,6 +138,11 @@ ${when(v.lightScreen, () => html`
     </button>`)}
 </div>
 <div style="height:3px;background:linear-gradient(90deg,#E8762B 0 115px,#16304F 115px)"></div>
+${when(v.navBar, () => html`
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px;background:#fff;border-bottom:1px solid rgba(12,35,64,.12)">
+    <button onClick=${v.navBar.back} disabled=${!v.navBar.canBack} style="flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:6px 4px;color:${v.navBar.canBack ? '#0C2340' : '#B8C0CC'};font-weight:800;font-size:14px;cursor:${v.navBar.canBack ? 'pointer' : 'default'};min-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.navBar.backLabel}</button>
+    <button onClick=${v.navBar.fwd} disabled=${!v.navBar.canFwd} style="flex:1;min-width:0;text-align:right;background:transparent;border:0;padding:6px 4px;color:${v.navBar.canFwd ? '#0C2340' : '#B8C0CC'};font-weight:800;font-size:14px;cursor:${v.navBar.canFwd ? 'pointer' : 'default'};min-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.navBar.fwdLabel}</button>
+  </div>`)}
 
 ${when(v.isLogin, () => html`
 <div style="padding:24px 20px 32px;display:flex;flex-direction:column;gap:18px;flex:1">
@@ -590,7 +595,7 @@ ${when(v.isScans, () => html`
 
 ${when(v.isReport, () => html`
 <div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
-  <button onClick=${v.reportView.back} style=${S_BACK}>← กลับไปรายการสแกน</button>
+  <button onClick=${v.reportView.back} style=${S_BACK}>← กลับ</button>
   ${when(v.reportView.loading, () => html`<div style="font-size:14px;color:#5B6B85">กำลังสร้างรายงาน…</div>`)}
   ${when(v.reportView.error, () => html`<div style=${S_ERR}>${v.reportView.error}</div>`)}
   ${when(v.reportView.saved, () => html`
