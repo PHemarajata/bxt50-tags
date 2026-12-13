@@ -190,6 +190,18 @@ and the office page both use it, so they always match. The 12-hour cap since sig
 A phone already signed in may ask for the PIN once more after this build loads, then keeps 60. The live script still says 5 until this
 is ported.
 
+## Back and forward
+
+Build 34 (P's wish list item 5, 14 Dec 2026). Before this, the phone's back gesture and every "← กลับ" went to the
+scanner, so someone reading the scan list lost their place. Now a bar under the header has "‹" (back) and "›"
+(forward), each naming the screen it goes to, such as "‹ รายการสแกน" or "CO001 ›". The app keeps the screens moved
+through since the scanner, so back returns to the previous screen with the list's filter and scroll as they were, and
+forward returns to the screen just left. The phone's back gesture and the browser's back button do the same as "‹",
+close the plate camera or the screen light first, and stay on the scanner instead of leaving the app.
+Forward never reopens a ป้าย from the scanner (that would log a second scan and ask for a second plate check) and
+never reopens a form. A guard still has to finish the plate check before leaving a ป้าย, with the bar too.
+The code is in `app/nav.js`, and the bar in `app/view.js`.
+
 ## Version
 
 ## Photo storage
