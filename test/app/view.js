@@ -494,7 +494,7 @@ ${when(v.isTeach, () => html`
       <div style="font-size:13px;color:#5B6B85">ระบบอ่านได้ <b style="color:#0C2340;font-size:15px">${v.teachView.result.plate}</b></div>
       ${when(v.teachView.result.note, () => html`<div style=${S_ERR}>${v.teachView.result.note}</div>`)}
       ${when(v.teachView.result.canSave, () => html`<div style="display:flex;flex-direction:column;gap:10px">
-        <div style="font-size:13px;color:#13233B">ตัวอักษรที่ตัดออกมา ใส่ตัวที่ถูกใต้แต่ละรูป ช่องที่เว้นว่างจะไม่บันทึก</div>
+        <div style="font-size:13px;color:#13233B">ตัวอักษรที่ตัดออกมา ใส่ตัวที่ถูกใต้แต่ละรูป ถ้ารูปเป็นตัวเลข ใส่ตัวเลขได้ ช่องที่เว้นว่างจะไม่บันทึก</div>
         <div style="display:flex;gap:12px;flex-wrap:wrap">
           ${each(v.teachView.result.cuts, c => html`
             <div style="display:flex;flex-direction:column;align-items:center;gap:6px">

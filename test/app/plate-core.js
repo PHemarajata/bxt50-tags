@@ -331,13 +331,20 @@ export async function readPlate(img, ocr, opt = {}) {
     if (n2.length === f.numberCount) num = n2;
   }
   // The letters, one at a time. A group of 3 usually starts with a digit (1กข), but old plates have 3 letters.
+  // Shapes the office taught as digits (P, 13 Dec 2026: a leading 3 cut out as a letter) only ever decide the leading
+  // digit. Letters are matched against taught letters only, so a digit shape never turns into a letter.
+  const all = opt.samples || [], digitSamples = all.filter(s => s && /^[0-9]$/.test(s.ch)), letterSamples = all.filter(s => s && /^[ก-ฮ]$/.test(s.ch));
   let lead = '', rest = f.letters;
   if (f.letters.length === 3) {
-    const d = await ocr(cropFor(g, f.letters[0], sc), 10, DIGITS), t = await ocr(cropFor(g, f.letters[0], sc), 10, THAI_LETTERS);
-    // Car plates with 3 characters before the number start with a digit (1กข to 9ฮฮ), and the reader often takes a
-    // 3 for ง or a 1 for ไ, so a digit wins unless the reader is far surer of a letter.
-    const dd = first(d.text), tt = first(t.text);
-    if (dd && (d.conf >= Math.min(20, t.conf - 40) || LOOKS_LIKE[tt] === dd)) { lead = dd; rest = f.letters.slice(1); }
+    const gl0 = digitSamples.length ? glyphOf(g, f.letters[0]) : null, k0 = gl0 ? classifyLetter(gl0, all) : null;
+    if (k0 && /^[0-9]$/.test(k0.ch)) { lead = k0.ch; rest = f.letters.slice(1); }
+    else {
+      const d = await ocr(cropFor(g, f.letters[0], sc), 10, DIGITS), t = await ocr(cropFor(g, f.letters[0], sc), 10, THAI_LETTERS);
+      // Car plates with 3 characters before the number start with a digit (1กข to 9ฮฮ), and the reader often takes a
+      // 3 for ง or a 1 for ไ, so a digit wins unless the reader is far surer of a letter.
+      const dd = first(d.text), tt = first(t.text);
+      if (dd && (d.conf >= Math.min(20, t.conf - 40) || LOOKS_LIKE[tt] === dd)) { lead = dd; rest = f.letters.slice(1); }
+    }
   }
   // Each letter is also cut out as a small shape (glyphOf). Letters the guards have confirmed before (opt.samples,
   // shared through the Sheet) are tried first, because plates squash tall letters such as ฎ ฐ ญ ป ฟ and the general
@@ -345,7 +352,7 @@ export async function readPlate(img, ocr, opt = {}) {
   // reads[i] is what was read for glyphs[i] (the teach-letters screen shows them side by side).
   let letters = '', learned = 0; const glyphs = [], reads = [];
   for (const c of rest) {
-    const gl = glyphOf(g, c), k = gl && opt.samples && opt.samples.length ? classifyLetter(gl, opt.samples) : null;
+    const gl = glyphOf(g, c), k = gl && letterSamples.length ? classifyLetter(gl, letterSamples) : null;
     const ch = k ? k.ch : first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text) || first((await ocr(cropFor(g, c, sc, true), 10, THAI_LETTERS)).text);
     if (k) learned++;
     glyphs.push(gl); reads.push(ch); letters += ch;

@@ -912,10 +912,11 @@ const LETTER_HEX = 320;
 function letterShapeOk(x) { return new RegExp('^[0-9a-f]{' + LETTER_HEX + '}$').test(String(x.g)) && +x.ar > 0.05 && +x.ar < 5; }
 // Teach letters (P, 13 Dec 2026): the office teaches letters from any plate, also one not in the register. Only the
 // letter and its shape come in, at most 3 (a plate has 1 to 3 letters). No photo, no plate, no check record.
+// A digit is taken too (build 27): a leading digit cut out as a letter is taught as that digit.
 function teachLetters(b, s) {
   const list = Array.isArray(b.letters) ? b.letters.slice(0, 3) : [];
   if (!list.length) return { ok: false, error: 'ไม่มีตัวอักษรให้บันทึก' };
-  if (!list.every(x => x && /^[ก-ฮ]$/.test(String(x.ch)) && letterShapeOk(x))) return { ok: false, error: 'ตัวอักษรไม่ถูกต้อง ใส่ได้ช่องละ 1 ตัว (ก-ฮ)' };
+  if (!list.every(x => x && /^[0-9ก-ฮ]$/.test(String(x.ch)) && letterShapeOk(x))) return { ok: false, error: 'ใส่ได้ช่องละ 1 ตัว (ก-ฮ หรือ 0-9)' };
   storeLetters(list, s, 'สอน');
   logAccess(s, 'letters_taught', '', list.map(x => x.ch).join(''));
   return { ok: true, learned: list.length };
