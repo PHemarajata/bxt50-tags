@@ -27,6 +27,33 @@ class App extends withPlateRead(withNav(withLight(withScans(withOffense(withRegi
   // Wait for the script check to reach this.state before load() reads it. Without this, a phone that reopens the
   // app with a saved sign-in loads before the check lands, and shows the sample list instead of the register.
   async pingScript() { await super.pingScript(); await new Promise(r => this.setState({}, r)); }
+  // Never show the sample register as if it were real (P's wish list item 4, 13 Dec 2026). With a saved sign-in, a
+  // reopen whose script check failed used to load demo/tags-demo.csv, so a real ป้าย such as CO001 read as not issued.
+  // Now the app checks the script once more, and if it still can't reach it, it keeps the register empty (or keeps the
+  // real one it already had) and says the register did not load. The sample list stays for ?demo=1 only.
+  demoOn() { return this.guideDemo() || this.props.demoData === true; }
+  async load() {
+    if (this.demoOn() || this.state.script === 'ok') return super.load();
+    // The first check is still running. componentDidMount loads again once it lands.
+    if (this.state.script === 'checking') { this.setState(st => st.sync === 'live' ? null : { sync: 'loading' }); return; }
+    const u = this.state.user;
+    if (u && u.token) {
+      this.setState(st => st.sync === 'live' ? null : { sync: 'loading' });
+      await this.pingScript();
+      if (this.state.script === 'ok') return super.load();
+    }
+    this.setState(st => st.sync === 'live' ? { sync: 'error' } : { tags: [], vios: [], sync: u && u.token ? 'error' : 'locked' });
+  }
+  // With no register loaded, a lookup would say "ไม่พบเลขป้าย" for a real ป้าย. Say the register isn't loaded instead.
+  go(serial, ...rest) {
+    if (!this.demoOn() && !(this.state.tags || []).length) {
+      const msg = this.state.sync === 'loading' ? 'ทะเบียนยังโหลดไม่เสร็จ กรุณารอสักครู่แล้วลองอีกครั้ง'
+        : 'ยังโหลดทะเบียนไม่ได้ จึงตรวจป้ายไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วกด "โหลดใหม่" ด้านล่าง';
+      if (this.state.lookupError !== msg) this.setState({ lookupError: msg });
+      return false;
+    }
+    return super.go(serial, ...rest);
+  }
   // Sign-out time: the script's current IDLE_MINUTES (60, P, 13 Dec 2026) wins over the number saved at sign-in, so a
   // phone that signed in under an older script (5 minutes) moves to the new time without signing in again.
   idleMin() { return (this.state.script === 'ok' && +this.state.idleMin) || super.idleMin(); }
