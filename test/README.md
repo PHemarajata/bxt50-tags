@@ -219,6 +219,12 @@ gesture or the sign-out button leaves it. Reloading or closing the tab asks too.
 touched, leaves without asking. Pulling the page down at the top no longer reloads it. To try it: open a ป้าย, tap
 "บันทึกการกระทำผิด", take a photo, then tap "← กลับ". Then pull the page down from the top on any screen.
 
+## Sign in on the 4th digit
+
+Build 37 (P's wish list item 8, 14 Dec 2026). The sign-in screen signs in as soon as the 4th PIN digit is typed, with no
+need to tap "เข้าใช้งาน" (the button still works). A wrong PIN empties the box as before, so the next 4 digits are a new
+try. The boxes for setting a new PIN do not do this.
+
 ## Version
 
 ## Photo storage
