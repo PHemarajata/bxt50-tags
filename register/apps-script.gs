@@ -23,7 +23,7 @@
 const PROPS = PropertiesService.getScriptProperties();
 const WRITE_KEY = PROPS.getProperty('WRITE_KEY');
 if (!WRITE_KEY) throw new Error('Set the WRITE_KEY script property (Project Settings → Script Properties).');
-const IDLE_MINUTES = 5;     // auto sign-out after this many minutes with no activity (app + server)
+const IDLE_MINUTES = 60;    // auto sign-out after this many minutes with no activity (app, office page and server). P, 13 Dec 2026: 60
 const SESSION_HOURS = 12;   // hard cap: sign in again after this many hours regardless of activity
 const INVITE_HOURS = 48;    // how long an invite / PIN-reset link stays valid
 const MAX_FAILED = 10;      // failed PIN / invite attempts (all devices) before sign-in pauses
@@ -103,7 +103,7 @@ function newSession(u) {
   return token;
 }
 
-function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 3, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
+function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 4, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
 
 // POST JSON (text/plain). Actions:
 //  bootstrap    { key, user_id, name, new_pin }           → only when Users tab is empty: creates the first office user
@@ -151,6 +151,30 @@ function doPost(e) {
     if (b.action === 'photo') return out(getPhoto(b, s));
     if (b.action === 'data') return out(getData(s));
     if (b.action === 'log') { logAccess(s, 'view', b.serial, b.detail || ''); return out({ ok: true }); }
+    // Plate checks (11 Dec 2026): guards and the office record every check, the list is open to every signed-in role.
+    // Plate reading (13 Dec 2026): a match carries the plate photo and what the phone read; a skip carries a reason.
+    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(plateCheckAction(b, s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'plateChecks') return out(listPlateChecks(s));
+    if (b.action === 'teachLetters') return s.role === 'office' ? out(teachLetters(b, s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'importLetters') return s.role === 'office' ? out(importLetters(b, s)) : out({ ok: false, error: 'office only' });
+    // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
+    if (b.action === 'scan') return out(addScan(b, s));
+    if (b.action === 'scans') return out(listScans(s));
+    if (b.action === 'scanReport') return out(scanReport(b, s));
+    if (b.action === 'scanExport') return out(scanExport(b, s));
+    // Swap the photos of a violation already saved, e.g. for clearer ones from the camera roll. Old files stay in Drive.
+    if (b.action === 'replaceVioPhotos') return (s.role === 'office' || s.role === 'guard') ? out(replaceVioPhotos(b, s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'checkPhoto') return out(getCheckPhoto(b, s));
+    // Remove records (11 Dec 2026): office only. Rows stay in the sheet, marked removed with who, when and why, and
+    // drop out of every list, report and export. Photos stay in Drive.
+    if (b.action === 'editScan') {
+      if (s.role !== 'office') { logAccess(s, 'denied', '', b.action); return out({ ok: false, error: 'office only' }); }
+      return out(editScan(b, s));
+    }
+    if (b.action === 'removeScan' || b.action === 'removeCheck') {
+      if (s.role !== 'office') { logAccess(s, 'denied', '', b.action); return out({ ok: false, error: 'office only' }); }
+      return out(removeRecords(b, s));
+    }
     const pinOk = () => { const u = users().find(x => x.user_id === s.user_id && x.active); return !!u && u.pin_hash === hashPin(b.pin || ''); };
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
@@ -159,7 +183,9 @@ function doPost(e) {
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
       if (!pinOk()) return out({ ok: false, error: 'pin' });
-      return out(addViolation(b, s));
+      const r = addViolation(b, s);
+      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s, (b.fields || {}).scan_id, plateReadFields(b.plate_read));
+      return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
     const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem'];
@@ -220,7 +246,7 @@ function addViolation(b, s) {
   const photos = (b.photos_b64 || []).filter(Boolean);
   if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูป' };
   if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
-  const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos'], ['รูปถ่าย / Photos']); const col = headerMap(sh);
+  const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos', 'scan_id'], ['รูปถ่าย / Photos', 'การสแกน / Scan']); const col = headerMap(sh);
   const n = Math.max(0, sh.getLastRow() - 2) + 1; const id = 'V' + ('0000' + n).slice(-4);
   const f = Object.assign({}, b.fields || {}); if (!String(f.datetime || '').trim()) f.datetime = thaiNow(); f.violation_id = id;
   if (!String(f.reported_by || '').trim()) f.reported_by = s.name;
@@ -230,7 +256,7 @@ function addViolation(b, s) {
   Object.keys(f).forEach(k => { if (col[k]) rowVals[col[k] - 1] = f[k] == null ? '' : String(f[k]); });
   sh.appendRow(rowVals);
   logAccess(s, 'violation', f.serial, id + ' | ' + photos.length + ' photos | ' + Object.keys(f).filter(k => ['violation_id', 'serial', 'photos'].indexOf(k) < 0 && String(f[k]).trim()).map(k => k + ': "' + f[k] + '"').join(' | '));
-  return { ok: true, violation_id: id };
+  return { ok: true, violation_id: id, photos: f.photos };
 }
 
 // Close or edit one violation (office only). doPost has already taken the lock, checked the session
@@ -390,7 +416,7 @@ function readTab(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
   const keys = vals[0].map(k => String(k).trim());
-  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.serial);
+  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.serial && !o.removed_at);
 }
 function getData(s) {
   let tags = readTab('Tags'), vios = readTab('Violations');
@@ -406,7 +432,9 @@ function getData(s) {
     vios = vios.map(v => ({ serial: v.serial }));
   }
   logAccess(s, 'load_register', '', tags.length + ' tags');
-  return { ok: true, tags, vios, units: unitList };
+  const out = { ok: true, tags, vios, units: unitList };
+  if (s.role === 'guard' || s.role === 'office') out.letters = letterSamples(); // learned plate letters, see saveLetters
+  return out;
 }
 
 function locked() { return !!CacheService.getScriptCache().get('lock'); }
@@ -974,4 +1002,350 @@ function importRegistry(apply) {
   if (!itemsDone) append(itemsSh, TAB_DEFS.OpenItems, P.items.map((x, i) => Object.assign(x, { item_id: 'OI' + ('000' + (i + 1)).slice(-4), opened_on: stamp, closed_on: x.item_state === 'ปิด' ? stamp : '', closed_by: x.item_state === 'ปิด' ? who : '' })));
   logAccess({ user_id: 'import', name: who, role: 'office' }, 'import_registry', '', counts);
   ui.alert(summary);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PLATE CHECKS (11 Dec 2026, test copy first). After a scan, a guard or the office says whether the plate on the car
+// matches the plate on file. Both answers go in the PlateChecks tab. A mismatch is also a violation with photos,
+// and its row here points to that violation. Port to register/apps-script.gs before the live app gets the feature.
+// ─────────────────────────────────────────────────────────────────────────────
+const PLATECHECK_DEF = [['check_id', 'เลขที่ / ID'], ['datetime', 'วัน-เวลา / Date-time'], ['serial', 'เลขป้าย / Tag'], ['room_no', 'เลขห้อง / Unit'],
+  ['address_no', 'บ้านเลขที่ / House no.'], ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['seen_plate', 'ทะเบียนที่พบ / Plate seen'],
+  ['result', 'ผลตรวจ / Result'], ['violation_id', 'เลขที่การกระทำผิด / Violation'], ['photos', 'รูปถ่าย / Photos'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['scan_id', 'การสแกน / Scan'],
+  ['read_plate', 'ทะเบียนที่ระบบอ่านได้ / Plate read from photo'], ['read_method', 'ได้ทะเบียนจาก / Plate from'], ['skip_reason', 'เหตุที่ไม่ได้ตรวจ / Not checked because']];
+// Results: ตรง, ไม่ตรง (also a violation), ไม่ได้ตรวจ (no car to check, with a reason). read_method: สแกนสด (live camera), อ่านจากรูป, พิมพ์เอง, เลือกจากรายการ.
+const PLATE_SKIP_REASONS = ['ไม่มีรถจอดอยู่', 'ถ่ายรูปไม่ได้'], PLATE_READ_METHODS = ['สแกนสด', 'อ่านจากรูป', 'พิมพ์เอง', 'เลือกจากรายการ'];
+function plateReadFields(r) {
+  r = r || {}; const m = String(r.method || '');
+  return { read_plate: String(r.read || '').slice(0, 30), read_method: PLATE_READ_METHODS.indexOf(m) >= 0 ? m : '' };
+}
+function plateCheckAction(b, s) {
+  if (b.result === 'ไม่ได้ตรวจ') {
+    if (PLATE_SKIP_REASONS.indexOf(String(b.skip_reason || '')) < 0) return { ok: false, error: 'เลือกเหตุที่ไม่ได้ตรวจ' };
+    return addPlateCheck(b.serial, 'ไม่ได้ตรวจ', '', '', '', s, b.scan_id, { skip_reason: b.skip_reason });
+  }
+  // A match needs the plate photo, so every saved check can be looked at again.
+  const photos = (b.photos_b64 || []).filter(Boolean).slice(0, 1);
+  if (!photos.length) return { ok: false, error: 'ต้องมีรูปทะเบียนรถ 1 รูป' };
+  const serial = String(b.serial || '').trim().toUpperCase(), stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
+  const urls = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', 'plate_' + serial + '_' + stamp + '_' + (k + 1) + '.jpg')).getUrl()).join('\n');
+  const res = addPlateCheck(serial, 'ตรง', String(b.seen || '').slice(0, 30), '', urls, s, b.scan_id, plateReadFields({ read: b.read, method: b.method }));
+  if (res.ok && Array.isArray(b.letters) && b.letters.length) res.learned = saveLetters(b.letters, serial, String(b.seen || ''), s);
+  return res;
+}
+
+// ── Letter learning (P, 13 Dec 2026) ─────────────────────────────────────────
+// Plates squash tall Thai letters (ฎ ฐ ญ ป ฟ ...) and the phone's reader gets them wrong. When a guard confirms that
+// the plate on the car is the ป้าย's registered plate, the phone sends the shape of each letter (a 32 x 40 grid of
+// dark and light cells, 320 hex characters, one letter only, never the plate or the photo) labelled with the
+// registered letter. They are kept in the LetterSamples tab and sent to every guard and office phone with the
+// register, so a letter one phone learned is read right on all of them. Only shapes whose letters match the ป้าย's
+// registered plate letter for letter are kept, and only the newest LETTER_KEEP of each letter.
+const LETTER_KEEP = 12;
+const LETTER_DEF = [['datetime', 'วัน-เวลา / Date-time'], ['letter', 'ตัวอักษร / Letter'], ['shape', 'รูปตัวอักษร / Shape'], ['ratio', 'กว้างต่อสูง / Width-height'], ['checked_by', 'ผู้ตรวจ / Checked by'], ['source', 'ที่มา / Source']];
+function letterTab() {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('LetterSamples');
+  if (!sh) { sh = ss.insertSheet('LetterSamples'); sh.getRange(1, 1, 1, LETTER_DEF.length).setValues([LETTER_DEF.map(d => d[0])]); sh.getRange(2, 1, 1, LETTER_DEF.length).setValues([LETTER_DEF.map(d => d[1])]); sh.setFrozenRows(2); }
+  return ensureCols(sh, LETTER_DEF.map(d => d[0]), LETTER_DEF.map(d => d[1]));
+}
+function plateLetters(p) {
+  const n = String(p || '').replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d)).replace(/[^0-9ก-ฮ]/g, '');
+  const m = n.match(/^\d?([ก-ฮ]{1,3})\d{1,4}$/); return m ? m[1] : '';
+}
+function saveLetters(list, serial, seen, s) {
+  const tag = readTab('Tags').find(t => t.serial === serial) || {};
+  const reg = plateLetters(tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(''));
+  // The guard confirmed this plate, so the plate seen must be the registered one, and the letters must line up.
+  if (!reg || plateLetters(seen) !== reg || list.length !== reg.length) return 0;
+  const ok = list.every((x, i) => x && x.ch === reg[i] && letterShapeOk(x));
+  if (!ok) return 0;
+  storeLetters(list, s, 'ตรวจป้าย');
+  logAccess(s, 'letters_learned', serial, list.map(x => x.ch).join(''));
+  return list.length;
+}
+// Shapes are 32 x 40 cells (320 hex characters) from build 24. Older 16 x 20 shapes are no longer sent to phones.
+const LETTER_HEX = 320;
+function letterShapeOk(x) { return new RegExp('^[0-9a-f]{' + LETTER_HEX + '}$').test(String(x.g)) && +x.ar > 0.05 && +x.ar < 5; }
+// Teach letters (P, 13 Dec 2026): the office teaches letters from any plate, also one not in the register. Only the
+// letter and its shape come in, at most 3 (a plate has 1 to 3 letters). No photo, no plate, no check record.
+// A digit is taken too (build 27): a leading digit cut out as a letter is taught as that digit.
+function teachLetters(b, s) {
+  const list = Array.isArray(b.letters) ? b.letters.slice(0, 3) : [];
+  if (!list.length) return { ok: false, error: 'ไม่มีตัวอักษรให้บันทึก' };
+  if (!list.every(x => x && /^[0-9ก-ฮ]$/.test(String(x.ch)) && letterShapeOk(x))) return { ok: false, error: 'ใส่ได้ช่องละ 1 ตัว (ก-ฮ หรือ 0-9)' };
+  storeLetters(list, s, 'สอน');
+  logAccess(s, 'letters_taught', '', list.map(x => x.ch).join(''));
+  return { ok: true, learned: list.length };
+}
+// Import letters (P, 13 Dec 2026: "bring character recognition training data there as well"). The letters taught on
+// the test site live in that phone's copy of the test data. The office saves them there as a file (บันทึกเป็นไฟล์ on
+// the teach-letters screen) and loads the file here on the live app. Only letters and shapes, never a photo or a
+// plate. Each shape is checked like a taught one, a shape already in the tab is skipped, rows are written in one go,
+// and the newest LETTER_KEEP of each letter are kept. Source column: นำเข้า.
+function importLetters(b, s) {
+  const list = Array.isArray(b.letters) ? b.letters.slice(0, 500) : [];
+  if (!list.length) return { ok: false, error: 'ไม่มีตัวอักษรในไฟล์' };
+  const good = list.filter(x => x && /^[0-9ก-ฮ]$/.test(String(x.ch)) && letterShapeOk(x));
+  const have = {}; letterSamples().forEach(x => { have[x.ch + '|' + x.g] = 1; });
+  const fresh = good.filter(x => { const k = x.ch + '|' + x.g; if (have[k]) return false; have[k] = 1; return true; });
+  if (fresh.length) {
+    const sh = letterTab(), col = headerMap(sh), now = thaiNow(), w = sh.getLastColumn();
+    const rows = fresh.map(x => { const row = new Array(w).fill(''); const f = { datetime: now, letter: x.ch, shape: x.g, ratio: Math.round(+x.ar * 100) / 100, checked_by: s.name, source: 'นำเข้า' };
+      Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; }); return row; });
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, w).setValues(rows);
+    storeLetters([], s, 'นำเข้า'); // trims each letter to the newest LETTER_KEEP
+  }
+  logAccess(s, 'letters_imported', '', fresh.length + ' new of ' + list.length);
+  return { ok: true, added: fresh.length, skipped: list.length - fresh.length, letters: letterSamples() };
+}
+function storeLetters(list, s, source) {
+  const sh = letterTab(), col = headerMap(sh), now = thaiNow();
+  list.forEach(x => { const row = new Array(sh.getLastColumn()).fill(''); const f = { datetime: now, letter: x.ch, shape: x.g, ratio: Math.round(+x.ar * 100) / 100, checked_by: s.name, source };
+    Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; }); sh.appendRow(row); });
+  // Keep the newest LETTER_KEEP of each letter.
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(), li = vals[0].indexOf('letter'), seenN = {}, drop = [];
+  for (let r = vals.length - 1; r >= 2; r--) { const ch = vals[r][li]; seenN[ch] = (seenN[ch] || 0) + 1; if (seenN[ch] > LETTER_KEEP) drop.push(r + 1); }
+  drop.forEach(r => sh.deleteRow(r)); // drop is highest row first, so earlier deletes do not move later ones
+}
+function letterSamples() {
+  const sh = SpreadsheetApp.getActive().getSheetByName('LetterSamples'); if (!sh || sh.getLastRow() < 3) return [];
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(), k = vals[0];
+  const li = k.indexOf('letter'), si = k.indexOf('shape'), ri = k.indexOf('ratio');
+  return vals.slice(2).filter(r => r[si].length === LETTER_HEX && /^[0-9a-f]+$/.test(r[si]) && r[li]).map(r => ({ ch: r[li], g: r[si], ar: +r[ri] || 1 }));
+}
+function plateCheckTab() {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('PlateChecks');
+  if (!sh) { sh = ss.insertSheet('PlateChecks'); sh.getRange(1, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[0])]); sh.getRange(2, 1, 1, PLATECHECK_DEF.length).setValues([PLATECHECK_DEF.map(d => d[1])]); sh.setFrozenRows(2); }
+  return ensureCols(sh, PLATECHECK_DEF.map(d => d[0]), PLATECHECK_DEF.map(d => d[1]));
+}
+function addPlateCheck(serial, result, seen, violationId, photos, s, scanId, extra) {
+  serial = String(serial || '').trim().toUpperCase(); if (!serial) return { ok: false, error: 'serial' };
+  const tag = readTab('Tags').find(t => t.serial === serial) || {};
+  const sh = plateCheckTab(); const col = headerMap(sh);
+  const id = 'PC' + ('0000' + (Math.max(0, sh.getLastRow() - 2) + 1)).slice(-4);
+  const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
+  const f = { check_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
+    seen_plate: seen || '', result, violation_id: violationId || '', photos: photos || '', checked_by: s.name, scan_id: scanId || '' };
+  Object.assign(f, extra || {});
+  const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
+  sh.appendRow(row);
+  logAccess(s, 'plate_check', serial, id + ' | ' + result);
+  return { ok: true, check_id: id, datetime: f.datetime };
+}
+function listPlateChecks(s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('PlateChecks'); if (!sh || sh.getLastRow() < 3) return { ok: true, checks: [] };
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0];
+  const checks = vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { o[k] = String(r[j]).trim(); }); o.photo_count = o.photos ? o.photos.split('\n').filter(Boolean).length : 0; delete o.photos; return o; }).filter(o => !o.removed_at).reverse().slice(0, 500);
+  return { ok: true, checks };
+}
+function getCheckPhoto(b, s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('PlateChecks'); if (!sh) return { ok: false, error: 'no checks' };
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const k = vals[0];
+  const r = vals.slice(2).find(x => x[k.indexOf('check_id')] === String(b.check_id)); if (!r) return { ok: false, error: 'not found' };
+  const url = String(r[k.indexOf('photos')] || '').split('\n').filter(Boolean)[+b.n || 0]; const m = url && url.match(/[-\w]{25,}/); if (!m) return { ok: false, error: 'no photo' };
+  const blob = DriveApp.getFileById(m[0]).getBlob();
+  logAccess(s, 'view_photo', r[k.indexOf('serial')], String(b.check_id));
+  return { ok: true, data: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SCAN LOG (11 Dec 2026, test copy first). Each tag a person opens, or a number that is not in the register,
+// is one row in Scans with the result shown on screen at that moment. Plate checks and violations made from that
+// screen carry its scan_id, so one scan's report can list everything that happened. Port with PLATE CHECKS.
+// ─────────────────────────────────────────────────────────────────────────────
+const SCAN_DEF = [['scan_id', 'เลขที่ / ID'], ['datetime', 'วัน-เวลา / Date-time'], ['serial', 'เลขป้าย / Tag'], ['room_no', 'เลขห้อง / Unit'], ['address_no', 'บ้านเลขที่ / House no.'],
+  ['registered_plate', 'ทะเบียนที่ลงไว้ / Plate on file'], ['tag_status', 'สถานะในทะเบียน / Tag status'], ['result', 'ผล / Result'], ['result_text', 'ข้อความที่แสดง / Shown'],
+  ['source', 'วิธี / Source'], ['scanned_by', 'ผู้สแกน / Scanned by'], ['role', 'บทบาท / Role']];
+function simpleTab(name, def) {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName(name);
+  if (!sh) { sh = ss.insertSheet(name); sh.getRange(1, 1, 1, def.length).setValues([def.map(d => d[0])]); sh.getRange(2, 1, 1, def.length).setValues([def.map(d => d[1])]); sh.setFrozenRows(2); }
+  return ensureCols(sh, def.map(d => d[0]), def.map(d => d[1]));
+}
+function rowsOf(name) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  return vals.slice(2).map(r => { const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => !o.removed_at);
+}
+function addScan(b, s) {
+  const serial = String(b.serial || '').trim().toUpperCase().slice(0, 40); if (!serial) return { ok: false, error: 'serial' };
+  const tag = readTab('Tags').find(t => t.serial === serial) || {};
+  const sh = simpleTab('Scans', SCAN_DEF); const col = headerMap(sh);
+  const id = 'SC' + ('00000' + (Math.max(0, sh.getLastRow() - 2) + 1)).slice(-5);
+  const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
+  const result = !tag.serial ? 'ไม่พบ' : (b.ok ? 'ผ่าน' : 'ไม่ผ่าน');
+  const f = { scan_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
+    tag_status: tag.tag_status || '', result, result_text: String(b.text || '').slice(0, 200), source: b.camera ? 'สแกน QR' : 'พิมพ์เลขป้าย', scanned_by: s.name, role: s.role };
+  const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
+  sh.appendRow(row);
+  return { ok: true, scan_id: id, datetime: f.datetime };
+}
+function listScans(s) {
+  const checks = rowsOf('PlateChecks'), vios = rowsOf('Violations');
+  const scans = rowsOf('Scans').reverse().slice(0, 500).map(x => {
+    const c = checks.filter(k => k.scan_id === x.scan_id).pop();
+    return { ...x, plate_result: c ? c.result : '', offenses: vios.filter(v => v.scan_id === x.scan_id).length };
+  });
+  return { ok: true, scans };
+}
+function photoData(url) {
+  const m = String(url || '').match(/[-\w]{25,}/); if (!m) return '';
+  try { const blob = DriveApp.getFileById(m[0]).getBlob(); return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()); } catch (e) { return ''; }
+}
+function scanReport(b, s) {
+  const scan = rowsOf('Scans').find(x => x.scan_id === String(b.scan_id)); if (!scan) return { ok: false, error: 'not found' };
+  const check = rowsOf('PlateChecks').filter(k => k.scan_id === scan.scan_id).pop() || null;
+  const vios = rowsOf('Violations').filter(v => v.scan_id === scan.scan_id);
+  const urls = []; vios.forEach(v => String(v.photos || '').split('\n').filter(Boolean).forEach(u => urls.push(u)));
+  // A matched plate check has its own plate photo. Show it first (a ไม่ตรง check shares the violation's photos).
+  if (check && check.result === 'ตรง') String(check.photos || '').split('\n').filter(Boolean).reverse().forEach(u => urls.unshift(u));
+  const photos = urls.slice(0, 4).map(photoData).filter(Boolean);
+  if (check) delete check.photos;
+  logAccess(s, 'view_report', scan.serial, scan.scan_id);
+  return { ok: true, scan, check, violations: vios.map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes, resolved: v.resolved, datetime: v.datetime, edited_at: v.edited_at || v.updated_at || '', edited_by: v.edited_by || v.updated_by || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length })), photos, photo_total: urls.length };
+}
+
+function replaceVioPhotos(b, s) {
+  const photos = (b.photos_b64 || []).filter(Boolean);
+  if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูป' };
+  if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
+  const sh = SpreadsheetApp.getActive().getSheetByName('Violations'); const col = headerMap(sh);
+  const ids = sh.getRange(3, col.violation_id, Math.max(1, sh.getLastRow() - 2), 1).getValues().map(r => String(r[0]).trim());
+  const i = ids.indexOf(String(b.violation_id)); if (i < 0) return { ok: false, error: 'not found' };
+  const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
+  const urls = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', b.violation_id + '_' + stamp + '_r' + (k + 1) + '.jpg')).getUrl()).join('\n');
+  sh.getRange(i + 3, col.photos).setValue(urls);
+  const pc = SpreadsheetApp.getActive().getSheetByName('PlateChecks');
+  if (pc && pc.getLastRow() > 2) { const pcol = headerMap(pc); const v = pc.getRange(3, pcol.violation_id, pc.getLastRow() - 2, 1).getValues(); v.forEach((r, j) => { if (String(r[0]) === String(b.violation_id)) pc.getRange(j + 3, pcol.photos).setValue(urls); }); }
+  logAccess(s, 'replace_photos', '', b.violation_id + ' | ' + photos.length + ' photos');
+  return { ok: true, count: photos.length };
+}
+
+// Line list for the Excel export: one row per scan with its plate check and violations, and up to 4 photos per scan.
+// b.today limits it to scans made today (Bangkok time). Photos come as data so the phone can embed them.
+function scanExport(b, s) {
+  const checks = rowsOf('PlateChecks'), vios = rowsOf('Violations');
+  const today = thaiNow().split(' ').slice(0, 3).join(' ');
+  let scans = rowsOf('Scans'); if (b.today) scans = scans.filter(x => x.datetime.split(' ').slice(0, 3).join(' ') === today);
+  scans = scans.slice(-300);
+  const rows = scans.map(x => {
+    const c = checks.filter(k => k.scan_id === x.scan_id).pop() || {};
+    const v = vios.filter(k => k.scan_id === x.scan_id);
+    const urls = []; v.forEach(k => String(k.photos || '').split('\n').filter(Boolean).forEach(u => urls.push(u)));
+    if (c.result === 'ตรง') String(c.photos || '').split('\n').filter(Boolean).reverse().forEach(u => urls.unshift(u));
+    return { ...x, plate_result: c.result || '', seen_plate: c.seen_plate || '', read_plate: c.read_plate || '', read_method: c.read_method || '', skip_reason: c.skip_reason || '', violation_ids: v.map(k => k.violation_id).join(', '),
+      violation_types: v.map(k => k.type).join(', '), violation_notes: v.map(k => k.notes).filter(Boolean).join(' | '),
+      resolved: v.map(k => k.resolved).join(', '), photo_urls: urls, photos: b.photos === false ? [] : urls.slice(0, 4).map(photoData) };
+  });
+  logAccess(s, 'export_scans', '', rows.length + ' scans');
+  return { ok: true, rows, today };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Remove records (11 Dec 2026, test copy). Marks rows removed instead of deleting them, so the sheet keeps the
+// history and the office can undo it by clearing removed_at. Port to register/apps-script.gs with the rest.
+// removeScan: the scan, its plate checks and its violations. removeCheck: the plate check and the violation it raised.
+// ─────────────────────────────────────────────────────────────────────────────
+const REMOVE_REASONS = ['ทดสอบระบบ', 'บันทึกซ้ำ', 'บันทึกผิด'];
+const REMOVE_COLS = [['removed_at', 'ลบเมื่อ / Removed at'], ['removed_by', 'ลบโดย / Removed by'], ['remove_reason', 'เหตุผลที่ลบ / Reason']];
+function markRemoved(name, match, s, reason) {
+  const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return [];
+  const sh = ensureCols(sh0, REMOVE_COLS.map(d => d[0]), REMOVE_COLS.map(d => d[1])); const col = headerMap(sh);
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  const done = [], now = thaiNow(), by = s.name + ' (' + s.user_id + ')';
+  vals.slice(2).forEach((r, i) => {
+    const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); });
+    if (o.removed_at || !match(o)) return;
+    sh.getRange(i + 3, col.removed_at).setValue(now); sh.getRange(i + 3, col.removed_by).setValue(by); sh.getRange(i + 3, col.remove_reason).setValue(reason);
+    done.push(o);
+  });
+  return done;
+}
+function removeRecords(b, s) {
+  const reason = String(b.reason || '').trim();
+  if (REMOVE_REASONS.indexOf(reason) < 0) return { ok: false, error: 'reason' };
+  let scans = [], checks = [], vios = [];
+  if (b.action === 'removeScan') {
+    const id = String(b.scan_id || '').trim(); if (!id) return { ok: false, error: 'scan_id' };
+    scans = markRemoved('Scans', o => o.scan_id === id, s, reason);
+    if (!scans.length) return { ok: false, error: 'not found' };
+    checks = markRemoved('PlateChecks', o => o.scan_id === id, s, reason);
+    vios = markRemoved('Violations', o => o.scan_id === id, s, reason);
+  } else {
+    const id = String(b.check_id || '').trim(); if (!id) return { ok: false, error: 'check_id' };
+    checks = markRemoved('PlateChecks', o => o.check_id === id, s, reason);
+    if (!checks.length) return { ok: false, error: 'not found' };
+    const vid = checks[0].violation_id;
+    if (vid) vios = markRemoved('Violations', o => o.violation_id === vid, s, reason);
+  }
+  const ids = [].concat(scans.map(x => x.scan_id), checks.map(x => x.check_id), vios.map(x => x.violation_id));
+  logAccess(s, 'remove', (scans[0] || checks[0] || {}).serial || '', ids.join(', ') + ' | ' + reason);
+  return { ok: true, removed: ids };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Edit records (11 Dec 2026, test copy). Office only. Fixes the plate check and the violations of one scan.
+// Each changed row gets edited_at, edited_by and a line in edit_log ("field: before → after"), and the access log
+// gets the same. Port to register/apps-script.gs with the rest.
+// ─────────────────────────────────────────────────────────────────────────────
+const EDIT_COLS = [['edited_at', 'แก้ไขล่าสุด / Edited at'], ['edited_by', 'แก้ไขโดย / Edited by'], ['edit_log', 'ประวัติการแก้ไข / Edit log']];
+function editRow(name, match, fields, allowed, s) {
+  const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return null;
+  const sh = ensureCols(sh0, EDIT_COLS.map(d => d[0]), EDIT_COLS.map(d => d[1])); const col = headerMap(sh);
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  const i = vals.slice(2).findIndex(r => { const o = {}; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return !o.removed_at && match(o); });
+  if (i < 0) return null;
+  const row = i + 3, changes = [];
+  allowed.forEach(k => {
+    if (!(k in fields) || !col[k]) return;
+    const cell = sh.getRange(row, col[k]); const before = String(cell.getValue()).trim(); const after = String(fields[k] == null ? '' : fields[k]).trim().slice(0, 500);
+    if (before !== after) { cell.setValue(after); changes.push(k + ': "' + before + '" → "' + after + '"'); }
+  });
+  if (changes.length) {
+    const now = thaiNow(); sh.getRange(row, col.edited_at).setValue(now); sh.getRange(row, col.edited_by).setValue(s.name + ' (' + s.user_id + ')');
+    const logCell = sh.getRange(row, col.edit_log); const old = String(logCell.getValue() || '');
+    logCell.setValue((old ? old + '\n' : '') + now + ' ' + s.name + ': ' + changes.join(' | '));
+  }
+  return changes;
+}
+function editScan(b, s) {
+  const id = String(b.scan_id || '').trim();
+  const scan = rowsOf('Scans').find(x => x.scan_id === id); if (!scan) return { ok: false, error: 'not found' };
+  const log = [], yes = v => /^(ใช่|yes|y|true|1)$/i.test(String(v || '').trim());
+  // Check every violation before writing anything, so a refused edit leaves the sheet as it was.
+  // Live (13 Dec 2026): closing a violation here follows the same rule as the ปิดเรื่อง button (updateViolation):
+  // a closing note is required, and closed_by and closed_at are filled in. Reopening clears them.
+  const vios = rowsOf('Violations'), plan = [];
+  for (const v of (b.violations || [])) {
+    if ('resolved' in v && ['ใช่', 'ไม่'].indexOf(v.resolved) < 0) return { ok: false, error: 'resolved' };
+    if ('type' in v && !String(v.type || '').trim()) return { ok: false, error: 'type' };
+    const cur = vios.find(o => o.violation_id === String(v.violation_id || '') && o.scan_id === id);
+    if (!cur) return { ok: false, error: 'violation not found' };
+    const closing = 'resolved' in v && !yes(cur.resolved) && yes(v.resolved), reopening = 'resolved' in v && yes(cur.resolved) && !yes(v.resolved);
+    if (closing && !String(v.close_note || '').trim()) return { ok: false, error: 'close_note' };
+    plan.push({ v, closing, reopening });
+  }
+  if (b.check) {
+    const c = b.check; if (c.result && ['ตรง', 'ไม่ตรง'].indexOf(c.result) < 0) return { ok: false, error: 'result' };
+    if (c.result === 'ตรง') c.seen_plate = '';
+    const ch = editRow('PlateChecks', o => o.check_id === String(c.check_id || ''), c, ['result', 'seen_plate'], s);
+    if (ch === null) return { ok: false, error: 'check not found' };
+    ch.forEach(x => log.push(c.check_id + ' ' + x));
+  }
+  if (plan.some(p => p.closing || p.reopening)) {
+    const sh = SpreadsheetApp.getActive().getSheetByName('Violations');
+    ensureCols(sh, ['close_note', 'closed_by', 'closed_at'], [VIO_EXTRA.close_note, VIO_EXTRA.closed_by, VIO_EXTRA.closed_at]);
+  }
+  const who = s.name + ' (' + s.user_id + ')', now = thaiNow();
+  for (const p of plan) {
+    const v = p.v, f = { ...v };
+    if (p.closing) Object.assign(f, { close_note: String(v.close_note).trim(), closed_by: who, closed_at: now });
+    else delete f.close_note;
+    if (p.reopening) Object.assign(f, { closed_by: '', closed_at: '' });
+    const ch = editRow('Violations', o => o.violation_id === String(v.violation_id || '') && o.scan_id === id, f, ['type', 'notes', 'resolved', 'close_note', 'closed_by', 'closed_at'], s);
+    if (ch === null) return { ok: false, error: 'violation not found' };
+    ch.forEach(x => log.push(v.violation_id + ' ' + x));
+    if (p.closing) logAccess(s, 'close_violation', scan.serial, v.violation_id + ' | ' + String(v.close_note).trim());
+  }
+  if (log.length) logAccess(s, 'edit_scan', scan.serial, id + ' | ' + log.join(' | '));
+  return { ok: true, changed: log.length };
 }

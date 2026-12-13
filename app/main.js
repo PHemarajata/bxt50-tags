@@ -4,7 +4,14 @@ import { view } from './view.js';
 import { withRegistry } from './registry.js';
 import { withNav } from './nav.js';
 import { withViolationEdit } from './vio-edit.js';
+import { withOffense } from './offense.js';
+import { withScans } from './scans.js';
+import { withLight } from './light.js';
+import { withPlateRead } from './plate.js';
 import CONFIG from '../config.js';
+
+// Lowest Apps Script version (v in its doGet reply) that has every action this build uses.
+const MIN_SCRIPT_V = 4;
 
 // Thai copy for the connection error. Shown on the login screen when the Apps Script cannot be reached.
 const CONN_ERR = {
@@ -23,7 +30,13 @@ const SCRIPT_TEXT = {
 // withNav adds the rescan button, keeps the browser back button inside the app, and switches the camera off
 // when the page is hidden (app/nav.js).
 // withViolationEdit adds closing and editing a violation, office only (app/vio-edit.js).
-class App extends withViolationEdit(withNav(withRegistry(AppLogic))) {
+// withOffense adds the plate check and one-tap offense reports on the record screen (app/offense.js).
+// withScans saves every scan, makes a report image for each one and the Excel export (app/scans.js, app/export.js).
+// withLight adds the flashlight mode on the scan screen (app/light.js).
+// withPlateRead reads the plate and checks it against the ป้าย's plate. Guards must do it before the next scan
+// (app/plate.js). It sits outside withNav so it can hold the next-scan and back buttons.
+// These four came from the test site (/test/, builds 11 to 29), where P tried them on a phone.
+class App extends withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(AppLogic))))))) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
@@ -78,7 +91,16 @@ class App extends withViolationEdit(withNav(withRegistry(AppLogic))) {
   }
   // Wait for the script check to reach this.state before load() reads it. Without this, a phone that reopens the
   // app with a saved sign-in loads before the check lands, and shows the sample list instead of the register.
-  async pingScript() { await super.pingScript(); await new Promise(r => this.setState({}, r)); }
+  async pingScript() {
+    await super.pingScript();
+    await new Promise(r => this.setState({}, r));
+    // The scan log, plate checks and letter learning need script version 4 (Dec 2026). An older script would leave
+    // guards stuck at the required plate check, so treat it as out of date and say so on the sign-in screen.
+    if (this.state.script === 'ok' && !(+this.state.scriptV >= MIN_SCRIPT_V)) await new Promise(r => this.setState({ script: 'old' }, r));
+  }
+  // Sign-out time: the script's current IDLE_MINUTES (60, P, 13 Dec 2026) wins over the number saved at sign-in, so a
+  // phone that signed in under an older script (5 minutes) moves to the new time without signing in again.
+  idleMin() { return (this.state.script === 'ok' && +this.state.idleMin) || super.idleMin(); }
   render() { return view(this.renderVals()); }
 }
 

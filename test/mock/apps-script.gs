@@ -155,6 +155,7 @@ function doPost(e) {
     if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(plateCheckAction(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'plateChecks') return out(listPlateChecks(s));
     if (b.action === 'teachLetters') return s.role === 'office' ? out(teachLetters(b, s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'importLetters') return s.role === 'office' ? out(importLetters(b, s)) : out({ ok: false, error: 'office only' });
     // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
     if (b.action === 'scan') return out(addScan(b, s));
     if (b.action === 'scans') return out(listScans(s));
@@ -920,6 +921,27 @@ function teachLetters(b, s) {
   storeLetters(list, s, 'สอน');
   logAccess(s, 'letters_taught', '', list.map(x => x.ch).join(''));
   return { ok: true, learned: list.length };
+}
+// Import letters (P, 13 Dec 2026: "bring character recognition training data there as well"). The letters taught on
+// the test site live in that phone's copy of the test data. The office saves them there as a file (บันทึกเป็นไฟล์ on
+// the teach-letters screen) and loads the file here on the live app. Only letters and shapes, never a photo or a
+// plate. Each shape is checked like a taught one, a shape already in the tab is skipped, rows are written in one go,
+// and the newest LETTER_KEEP of each letter are kept. Source column: นำเข้า.
+function importLetters(b, s) {
+  const list = Array.isArray(b.letters) ? b.letters.slice(0, 500) : [];
+  if (!list.length) return { ok: false, error: 'ไม่มีตัวอักษรในไฟล์' };
+  const good = list.filter(x => x && /^[0-9ก-ฮ]$/.test(String(x.ch)) && letterShapeOk(x));
+  const have = {}; letterSamples().forEach(x => { have[x.ch + '|' + x.g] = 1; });
+  const fresh = good.filter(x => { const k = x.ch + '|' + x.g; if (have[k]) return false; have[k] = 1; return true; });
+  if (fresh.length) {
+    const sh = letterTab(), col = headerMap(sh), now = thaiNow(), w = sh.getLastColumn();
+    const rows = fresh.map(x => { const row = new Array(w).fill(''); const f = { datetime: now, letter: x.ch, shape: x.g, ratio: Math.round(+x.ar * 100) / 100, checked_by: s.name, source: 'นำเข้า' };
+      Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; }); return row; });
+    sh.getRange(sh.getLastRow() + 1, 1, rows.length, w).setValues(rows);
+    storeLetters([], s, 'นำเข้า'); // trims each letter to the newest LETTER_KEEP
+  }
+  logAccess(s, 'letters_imported', '', fresh.length + ' new of ' + list.length);
+  return { ok: true, added: fresh.length, skipped: list.length - fresh.length, letters: letterSamples() };
 }
 function storeLetters(list, s, source) {
   const sh = letterTab(), col = headerMap(sh), now = thaiNow();

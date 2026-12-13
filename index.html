@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="ds/tokens/typography.css">
 <link rel="stylesheet" href="ds/tokens/spacing.css">
 <link rel="stylesheet" href="ds/tokens/base.css">
-<link rel="stylesheet" href="app/app.css">
+<link rel="stylesheet" href="app/app.css?v=30">
 </head>
 <body>
 <div id="root"></div>
@@ -21,7 +21,29 @@
 <script src="vendor/htm-3.1.1.umd.js"></script>
 <script src="vendor/qrcode-generator-1.4.4.min.js"></script>
 <script src="vendor/jsQR-1.4.0.js"></script>
-<script src="app/runtime.js"></script>
-<script type="module" src="app/main.js"></script>
+<!-- Every file of the app carries the build number (?v=), so a phone loads one build as a whole. Without it a phone
+     can mix files it kept from the last build with new ones for a few minutes after an update, and a screen can break
+     (seen on the test site, 13 Dec 2026). Raise v in every line here and in office/index.html with each change. -->
+<script type="importmap">
+{"imports": {
+  "./app/cast.js": "./app/cast.js?v=30",
+  "./app/export.js": "./app/export.js?v=30",
+  "./app/icons.js": "./app/icons.js?v=30",
+  "./app/light.js": "./app/light.js?v=30",
+  "./app/logic.js": "./app/logic.js?v=30",
+  "./app/main.js": "./app/main.js?v=30",
+  "./app/nav.js": "./app/nav.js?v=30",
+  "./app/offense.js": "./app/offense.js?v=30",
+  "./app/plate-core.js": "./app/plate-core.js?v=30",
+  "./app/plate.js": "./app/plate.js?v=30",
+  "./app/registry.js": "./app/registry.js?v=30",
+  "./app/scans.js": "./app/scans.js?v=30",
+  "./app/view.js": "./app/view.js?v=30",
+  "./app/vio-edit.js": "./app/vio-edit.js?v=30",
+  "./config.js": "./config.js?v=30"
+}}
+</script>
+<script src="app/runtime.js?v=30"></script>
+<script type="module" src="app/main.js?v=30"></script>
 </body>
 </html>

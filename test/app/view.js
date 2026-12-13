@@ -514,6 +514,17 @@ ${when(v.isTeach, () => html`
         ${each(v.teachView.learned, x => html`<span style="background:#fff;border:1px solid rgba(12,35,64,.25);border-radius:99px;padding:4px 10px;font-size:14px;font-weight:700;color:#0C2340">${x.ch} ${x.n}</span>`)}
       </div>
     </div>`)}
+  <div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid rgba(12,35,64,.12);padding-top:12px">
+    <div style="font-size:13px;font-weight:700;color:#0C2340">ย้ายตัวอักษรที่สอนไว้ไปอีกระบบ</div>
+    <div style="font-size:12px;color:#5B6B85">บันทึกเป็นไฟล์ในเครื่องที่สอนไว้ แล้วเปิดแอปอีกระบบ (ระบบจริงหรือระบบทดสอบ) เข้าหน้านี้ แล้วกด นำเข้าจากไฟล์ ไฟล์มีแค่รูปตัวอักษร ไม่มีรูปถ่ายหรือทะเบียน</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button onClick=${v.teachView.exportLetters || undefined} disabled=${!v.teachView.exportLetters} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:10px 6px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px;opacity:${v.teachView.exportLetters ? 1 : .45}">บันทึกเป็นไฟล์</button>
+      <label style="display:flex;align-items:center;justify-content:center;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;font-weight:800;font-size:14px;min-height:44px;cursor:pointer;text-align:center">
+        ${v.teachView.importing ? 'กำลังนำเข้า…' : 'นำเข้าจากไฟล์'}
+        <input type="file" accept=".json,application/json" onChange=${v.teachView.importLetters} style="display:none" />
+      </label>
+    </div>
+  </div>
 </div>`)}
 
 ${when(v.isScans, () => html`
