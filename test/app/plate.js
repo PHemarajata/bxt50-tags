@@ -55,9 +55,9 @@ async function photoAndPixels(file) {
   return { photo: save, pixels: px.getContext('2d').getImageData(0, 0, px.width, px.height) };
 }
 const ocrWith = w => async (im, psm, wl) => { await w.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: wl }); const d = (await w.recognize(toCanvas(im))).data; return { text: d.text, conf: d.confidence }; };
-export async function readPlateFromFile(file, moto) {
+export async function readPlateFromFile(file, moto, samples) {
   const { photo, pixels } = await photoAndPixels(file);
-  const r = await P.readPlate(pixels, ocrWith(await getEngine()), { moto });
+  const r = await P.readPlate(pixels, ocrWith(await getEngine()), { moto, samples });
   return { photo, ...r };
 }
 
@@ -108,9 +108,9 @@ export function withPlateRead(Base) {
       const serial = this.state.serial;
       this.setState({ pr: { serial, phase: window.Tesseract ? 'reading' : 'loading', photo: '', read: '', ocr: '', method: '' }, prBlock: false, prSkip: false, quickMsg: '' });
       try {
-        const r = await readPlateFromFile(f, isMoto(serial));
+        const r = await readPlateFromFile(f, isMoto(serial), this.letters);
         if (this.state.serial !== serial) return;
-        this.setState({ pr: { serial, phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
+        this.setState({ pr: { serial, phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
       } catch (err) {
         // The photo still counts: the guard can type the plate.
         let photo = '';
@@ -166,7 +166,7 @@ export function withPlateRead(Base) {
             const save = document.createElement('canvas'), s2 = Math.min(1, 1280 / Math.max(canvas.width, canvas.height));
             save.width = Math.round(canvas.width * s2); save.height = Math.round(canvas.height * s2);
             save.getContext('2d').drawImage(canvas, 0, 0, save.width, save.height);
-            const shot = { phase: 'done', photo: save.toDataURL('image/jpeg', 0.72), read: r.plate, ocr: r.plate, found: true, method: 'สแกนสด' };
+            const shot = { phase: 'done', photo: save.toDataURL('image/jpeg', 0.72), read: r.plate, ocr: r.plate, found: true, glyphs: r.glyphs, method: 'สแกนสด' };
             this.stopPlateCam();
             // Plate first: open the QR scanner straight away so the guard only has to point at the ป้าย next.
             if (target === 'pf') this.setState({ pf: shot, lookupError: '' }, () => { if (this.state.screen === 'scan' && this.state.pf) try { this.startCam(); } catch (e) {} });
@@ -179,7 +179,7 @@ export function withPlateRead(Base) {
         await new Promise(res => setTimeout(res, 60));
       }
     }
-    readFrame(px, ocr, moto) { return P.readPlate(px, ocr, { moto }); }
+    readFrame(px, ocr, moto) { return P.readPlate(px, ocr, { moto, samples: this.letters }); }
     stopPlateCam() {
       const st = this.pcStream; this.pcStream = null;
       if (st) st.getTracks().forEach(t => t.stop());
@@ -205,9 +205,9 @@ export function withPlateRead(Base) {
       this.setState({ pf: { phase: window.Tesseract ? 'reading' : 'loading', photo: '', read: '', ocr: '', method: '' }, lookupError: '' });
       try {
         // The ป้าย is not known yet, so try a car plate first and a two-row motorcycle plate if that finds nothing.
-        let r = await readPlateFromFile(f, false);
-        if (!r.norm) { const m = await readPlateFromFile(f, true); if (m.norm) r = m; }
-        this.setState({ pf: { phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
+        let r = await readPlateFromFile(f, false, this.letters);
+        if (!r.norm) { const m = await readPlateFromFile(f, true, this.letters); if (m.norm) r = m; }
+        this.setState({ pf: { phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
       } catch (err) {
         let photo = '';
         try { photo = (await photoAndPixels(f)).photo; } catch (e2) {}
@@ -238,8 +238,15 @@ export function withPlateRead(Base) {
       const body = result === 'ไม่ได้ตรวจ'
         ? { action: 'plateCheck', serial, result, skip_reason: reason }
         : { action: 'plateCheck', serial, result, seen: pr.read, read: pr.ocr, method: pr.method, photos_b64: pr.photo ? [pr.photo.split(',')[1]] : [] };
+      // Letter learning (P, 13 Dec 2026): when the plate on the car is confirmed as the ป้าย's registered plate, the
+      // shape of each letter goes with the check, labelled with the registered letter. The Sheet keeps them and every
+      // phone gets them with the register, so a letter fixed once is read right on every guard phone.
+      const rec = this.plateRec() || {};
+      const learn = result === 'ตรง' && pr.glyphs && P.normPlate(pr.read) && P.normPlate(pr.read) === P.normPlate(rec.plate) ? P.learnSamples(pr.glyphs, rec.plate) : [];
+      if (learn.length) body.letters = learn;
       try {
         const j = await this.post(body);
+        if (j && j.ok && learn.length) this.letters = [...(this.letters || []), ...learn];
         this.setState(j && j.ok ? { prSaving: false, prDone: result, prBlock: false, prSkip: false, plateOk: result === 'ตรง' ? serial : S.plateOk } : { prSaving: false, quickMsg: (j && j.error) || 'บันทึกไม่สำเร็จ ลองอีกครั้ง' });
       } catch (e) { this.setState({ prSaving: false, quickMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
     }
@@ -256,6 +263,7 @@ export function withPlateRead(Base) {
       const S = this.state, pr = S.pr;
       if (body && body.action === 'addViolation' && S.quick && S.quick.plate && pr && pr.serial === S.serial) body = { ...body, plate_read: { read: pr.ocr || '', method: pr.method || '' } };
       const j = await super.post(body);
+      if (body && body.action === 'data' && j && j.ok && Array.isArray(j.letters)) this.letters = j.letters;
       if (body && body.action === 'addViolation' && j && j.ok && S.quick && S.quick.plate) this.setState({ prDone: 'ไม่ตรง', prBlock: false });
       return j;
     }

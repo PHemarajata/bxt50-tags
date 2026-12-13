@@ -159,6 +159,81 @@ export function cropFor(img, box, scale, gray) {
   return { data: out, width: OW, height: OH };
 }
 
+// ── learned letters ─────────────────────────────────────────────────────────
+// A letter's shape as a 16 x 20 grid of dark and light cells (hex, 80 characters) plus its width to height ratio.
+// A few hundred bytes per letter. It is one letter, never the plate.
+export const GW = 16, GH = 20;
+const TALL = 'ฎฏฐญฤปฝฟฬ'; // letters that reach above or below the line in print and are squashed on plates
+export function glyphOf(img, box) {
+  const full = img.g ? img : toGray(img);
+  const bw = Math.min(box.w, full.width - box.x), bh = Math.min(box.h, full.height - box.y);
+  if (bw < 4 || bh < 8) return null;
+  const c = new Float32Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) c[y * bw + x] = full.g[(box.y + y) * full.width + box.x + x];
+  const H = 60, W = Math.max(8, Math.round(bw * H / bh)), r = resizeGray({ g: c, width: bw, height: bh }, W, H);
+  const m = darkMask(r, Math.max(15, Math.round(H * 0.9)), 0.15);
+  // The box has a margin (findPlate's cbox), so neighbours and the plate border can show at its edges.
+  const padX = (H / 1.44) * 0.12;
+  const cs = components(m, W, H).filter(k => k.area >= 6 && k.cx > padX * 0.7 && k.cx < W - padX * 0.7 && !(k.h <= 3 && k.w > W * 0.5) && !(k.x0 === 0 && k.x1 === W - 1));
+  if (!cs.length) return null;
+  const main = cs.reduce((a, b) => (b.area > a.area ? b : a));
+  const parts = cs.filter(k => k === main || (Math.min(k.x1, main.x1) - Math.max(k.x0, main.x0) > 0.3 * Math.min(k.w, main.w)));
+  const ux0 = Math.min(...parts.map(k => k.x0)), ux1 = Math.max(...parts.map(k => k.x1)), uy0 = Math.min(...parts.map(k => k.y0)), uy1 = Math.max(...parts.map(k => k.y1));
+  const uw = ux1 - ux0 + 1, uh = uy1 - uy0 + 1;
+  if (uh < 8) return null;
+  let hex = '';
+  for (let gy = 0; gy < GH; gy++) {
+    for (let gx = 0; gx < GW; gx += 4) {
+      let nib = 0;
+      for (let b = 0; b < 4; b++) {
+        const x0 = ux0 + Math.floor((gx + b) * uw / GW), x1 = Math.max(x0 + 1, ux0 + Math.floor((gx + b + 1) * uw / GW));
+        const y0 = uy0 + Math.floor(gy * uh / GH), y1 = Math.max(y0 + 1, uy0 + Math.floor((gy + 1) * uh / GH));
+        let d = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { d += m[y * W + x]; n++; }
+        if (d / n >= 0.3) nib |= 8 >> b;
+      }
+      hex += nib.toString(16);
+    }
+  }
+  return { g: hex, ar: Math.round(uw / uh * 100) / 100 };
+}
+function glyphBits(hex) {
+  const b = new Uint8Array(GW * GH);
+  for (let i = 0; i < hex.length; i++) { const v = parseInt(hex[i], 16); for (let k = 0; k < 4; k++) b[i * 4 + k] = (v >> (3 - k)) & 1; }
+  return b;
+}
+function grow(b) {
+  const o = new Uint8Array(b.length);
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) if (b[y * GW + x])
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < GH && xx >= 0 && xx < GW) o[yy * GW + xx] = 1; }
+  return o;
+}
+const bitCache = new Map();
+function prep(gl) { let v = bitCache.get(gl.g); if (!v) { const b = glyphBits(gl.g); v = { b, gb: grow(b), n: b.reduce((a, x) => a + x, 0) }; if (bitCache.size > 4000) bitCache.clear(); bitCache.set(gl.g, v); } return v; }
+// 0 = same shape. Each cell that differs counts 1, or 0.35 when the other shape has a dark cell right next to it
+// (a stroke a little thicker or shifted), over all dark cells. Tried on drawn letters squashed like a plate's:
+// the same letter scores about 0.016 (0.025 for 9 in 10), other letters mostly 0.03 and up.
+export function glyphDist(a, b) {
+  const A = prep(a), B = prep(b); let miss = 0;
+  for (let i = 0; i < A.b.length; i++) if (A.b[i] !== B.b[i]) miss += (A.b[i] ? B.gb[i] : A.gb[i]) ? 0.35 : 1;
+  return miss / Math.max(1, A.n + B.n);
+}
+// The learned letter for a shape, or null when no sample is close enough or two letters are about as close.
+export const LEARN_MAX = 0.035, LEARN_GAP = 0.01;
+export function classifyLetter(gl, samples) {
+  const best = {};
+  for (const s of samples) { if (!s || !s.ch || !s.g) continue; const d = glyphDist(gl, s); if (best[s.ch] === undefined || d < best[s.ch]) best[s.ch] = d; }
+  const ranked = Object.keys(best).sort((x, y) => best[x] - best[y]);
+  if (!ranked.length || best[ranked[0]] > LEARN_MAX) return null;
+  if (ranked.length > 1 && best[ranked[1]] - best[ranked[0]] < LEARN_GAP) return null;
+  return { ch: ranked[0], d: best[ranked[0]] };
+}
+// After a confirmed match: pair each letter shape with the registered plate's letter. Nothing when the counts differ.
+export function learnSamples(glyphs, registered) {
+  const m = normPlate(registered).match(/^\d?([ก-ฮ]{1,3})\d{1,4}$/);
+  if (!m || !Array.isArray(glyphs) || glyphs.length !== m[1].length) return [];
+  return glyphs.map((gl, i) => (gl && /^[0-9a-f]{80}$/.test(gl.g) ? { ch: m[1][i], g: gl.g, ar: gl.ar } : null)).filter(Boolean);
+}
+
 // ── reading ─────────────────────────────────────────────────────────────────
 // ocr(img, psm, whitelist) → { text, conf } is the OCR engine (Tesseract on the phone, the same in tests).
 // opt.moto: the ป้าย is for a motorcycle (MO, MR, OR), whose plate has the letters above the number.
@@ -185,10 +260,17 @@ export async function readPlate(img, ocr, opt = {}) {
     const d = await ocr(cropFor(g, f.letters[0], sc), 10, DIGITS), t = await ocr(cropFor(g, f.letters[0], sc), 10, THAI_LETTERS);
     if (first(d.text) && d.conf >= t.conf - 15) { lead = first(d.text); rest = f.letters.slice(1); }
   }
-  let letters = '';
-  for (const c of rest) letters += first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text);
+  // Each letter is also cut out as a small shape (glyphOf). Letters the guards have confirmed before (opt.samples,
+  // shared through the Sheet) are tried first, because plates squash tall letters such as ฎ ฐ ญ ป ฟ and the general
+  // Thai model reads those wrong. The shapes go back with the result, so a confirmed check can teach the next read.
+  let letters = '', learned = 0; const glyphs = [];
+  for (const c of rest) {
+    const gl = glyphOf(g, c), k = gl && opt.samples && opt.samples.length ? classifyLetter(gl, opt.samples) : null;
+    glyphs.push(gl);
+    if (k) { letters += k.ch; learned++; } else letters += first((await ocr(cropFor(g, c, sc), 10, THAI_LETTERS)).text);
+  }
   const norm = lead + letters + num;
-  return { found: true, ok: /^\d?[ก-ฮ]{1,3}\d{1,4}$/.test(norm), plate: prettyPlate(norm), norm, box: f.line };
+  return { found: true, ok: /^\d?[ก-ฮ]{1,3}\d{1,4}$/.test(norm), plate: prettyPlate(norm), norm, box: f.line, glyphs, learned };
 }
 
 // ── text ────────────────────────────────────────────────────────────────────
@@ -245,7 +327,7 @@ function lev(a, b) {
 // Letters OCR often swaps on plates. Swapping these costs less than other changes.
 const LOOKALIKE = ['ขช', 'คด', 'คค', 'บป', 'บษ', 'ปษ', 'ผพ', 'พฟ', 'ผฝ', 'ฎฏ', 'ถภ', 'ลส', 'มน', 'ซช', 'ฆม', 'ทห', 'ฑท', 'ฒฆ', 'ฬพ', 'ศส', 'ฐธ', 'ฌญ', 'กถ', 'กภ', 'วจ', 'ดต', 'รจ', 'อฮ', 'อย', 'ฮฐ', 'นฉ', '38', '56', '17', '06', '09', '89', '35'];
 const LOOK = new Set(LOOKALIKE.flatMap(p => [p, p[1] + p[0]]));
-function cost(a, b) { return a === b ? 0 : LOOK.has(a + b) ? 0.5 : 1; }
+function cost(a, b) { return a === b ? 0 : LOOK.has(a + b) || (TALL.includes(a) && /[ก-ฮ]/.test(b)) || (TALL.includes(b) && /[ก-ฮ]/.test(a)) ? 0.5 : 1; }
 export function plateDistance(a, b) {
   a = normPlate(a); b = normPlate(b);
   const v = Array.from({ length: b.length + 1 }, (_, i) => i);

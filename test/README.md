@@ -56,6 +56,17 @@ own and stops when two frames in a row give the same plate, or at once when it r
 That frame is kept as the plate photo, and the comparison shows right away. The camera screen has a torch button
 (when the phone allows it), "ถ่ายรูปแทน" for a still photo, and ยกเลิก. Checks made this way save the method สแกนสด.
 
+Letter learning (P, 13 Dec 2026): plates squash Thai letters that reach above or below the line in print (ฎ ฏ ฐ ญ ฤ ป ฝ ฟ
+ฬ), and the phone's Thai model reads them wrong. Each read also cuts every letter out as a small shape (16 x 20 cells,
+one letter, never the whole plate or the photo). When a guard saves ตรง and the plate text equals the ป้าย's registered
+plate, those shapes go with the check, labelled with the registered letters. The script checks they line up with the
+registered plate, keeps the newest 12 of each letter in a LetterSamples tab, and sends them to guard and office
+phones with the register. Reading then tries the learned shapes before the Thai model, so a letter fixed once is read
+right on every phone. A shape is only used when it is clearly closer to one learned letter than to any other. The
+register check also treats a tall letter read as another letter as close (ใกล้เคียง), not a different plate. In the
+test system each browser has its own copy of the data, so learning is shared between phones only once this is live.
+Tried on drawn letters squashed like a plate's, not yet on real plates.
+
 Plate first (P, 13 Dec 2026, for night shifts when the plate is easier to read than the QR): the scan screen
 has "เริ่มจากสแกนทะเบียนรถ (กลางคืน)" (live scan, or "หรือถ่ายรูปทะเบียนแทน" for a photo). After the plate is read, the
 QR scanner opens on its own. The guard corrects the plate text if needed, and must then scan the ป้าย's QR or type its
