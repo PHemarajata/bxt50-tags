@@ -211,6 +211,14 @@ with no browser buttons, so the "‹ ›" bar is the way back. On iPhone the hom
 asks for the test key once: in Safari, tap the purple bar's button that sends the office link, copy that link, and
 paste it into the key box. `sw.js` here is a copy of the live one with its own cache names.
 
+## Unsaved forms and pull-to-refresh
+
+Build 36 (P's wish list item 7, 14 Dec 2026). A violation form with anything entered and not saved (a photo, a changed
+field, the PIN or the tick) asks "ทิ้งข้อมูลที่ยังไม่ได้บันทึกหรือไม่" before "← กลับ", the "‹" bar, the phone's back
+gesture or the sign-out button leaves it. Reloading or closing the tab asks too. A saved form, or one opened and not
+touched, leaves without asking. Pulling the page down at the top no longer reloads it. To try it: open a ป้าย, tap
+"บันทึกการกระทำผิด", take a photo, then tap "← กลับ". Then pull the page down from the top on any screen.
+
 ## Version
 
 ## Photo storage
