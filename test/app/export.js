@@ -28,7 +28,7 @@ export async function buildScanWorkbook(rows, title) {
   const cols = [
     ['scan_id', 'เลขที่การสแกน', 11], ['datetime', 'วัน-เวลา', 19], ['serial', 'เลขป้าย', 9], ['room_no', 'เลขห้อง', 8], ['address_no', 'บ้านเลขที่', 9],
     ['result', 'ผล', 14], ['result_text', 'ข้อความที่แสดง', 30], ['tag_status', 'สถานะในทะเบียน', 12], ['registered_plate', 'ทะเบียนที่ลงไว้', 14],
-    ['plate_result', 'ตรวจทะเบียน', 11], ['seen_plate', 'ทะเบียนที่พบ', 13], ['violation_ids', 'เลขที่การกระทำผิด', 13], ['violation_types', 'ประเภทการกระทำผิด', 28],
+    ['plate_result', 'ตรวจทะเบียน', 11], ['seen_plate', 'ทะเบียนที่พบ', 13], ['read_plate', 'ระบบอ่านได้', 13], ['read_method', 'ได้ทะเบียนจาก', 13], ['skip_reason', 'เหตุที่ไม่ได้ตรวจ', 15], ['violation_ids', 'เลขที่การกระทำผิด', 13], ['violation_types', 'ประเภทการกระทำผิด', 28],
     ['violation_notes', 'รายละเอียด', 34], ['resolved', 'ปิดเรื่องแล้ว', 9], ['source', 'วิธี', 11], ['scanned_by', 'ผู้สแกน', 14], ['role', 'บทบาท', 9],
     ['photo_count', 'จำนวนรูป', 8], ['photo_links', 'ลิงก์รูป', 12],
   ];

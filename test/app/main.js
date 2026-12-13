@@ -6,6 +6,7 @@ import { withNav } from './nav.js';
 import { withOffense } from './offense.js';
 import { withScans } from './scans.js';
 import { withLight } from './light.js';
+import { withPlateRead } from './plate.js';
 import CONFIG from '../config.js';
 
 // withRegistry adds orange tags, suspension, violation photos, and moves tag editing to the desktop page (app/registry.js).
@@ -14,7 +15,9 @@ import CONFIG from '../config.js';
 // withOffense adds the plate check and one-tap offense reports on the record screen (app/offense.js).
 // withScans saves every scan and makes a report image for each one (app/scans.js).
 // withLight adds the flashlight mode on the scan screen (app/light.js).
-class App extends withNav(withLight(withScans(withOffense(withRegistry(AppLogic))))) {
+// withPlateRead reads the plate from a photo and checks it against the ป้าย's plate. Guards must do it before the next
+// scan (app/plate.js). It sits outside withNav so it can hold the next-scan and back buttons.
+class App extends withPlateRead(withNav(withLight(withScans(withOffense(withRegistry(AppLogic)))))) {
   componentDidUpdate(prevProps, prevState) {
     super.componentDidUpdate(prevProps, prevState);
     // Start each new screen at the top (a tag result opened from low on the page used to open scrolled down).
