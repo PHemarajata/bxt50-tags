@@ -12,6 +12,9 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `config.js` | Settings: Apps Script URL, write key, tag year, demo mode, invite address. |
 | `app/logic.js` | All app behaviour (sign-in, PIN lockout, scanning, Apps Script calls, saving). Copied unchanged from the Claude Design file of 15 Oct 2026. The only change since is wording: บัตร became ป้าย (5 Dec 2026). |
 | `app/view.js` | The screens, written as HTML-like templates. Edit here to change wording or layout. |
+| `app/offense.js`, `app/plate.js`, `app/plate-core.js` | Plate check after each scan (required for guards), plate reading on the phone, plate-first start for night shifts, quick offense reports, and the teach-letters screen (office). From the test site, builds 11 to 29. |
+| `app/scans.js`, `app/export.js`, `app/light.js` | Scan list and one-page scan reports, the Excel export, office edits and removals of scan records, and the flashlight mode. |
+| `app/vio-edit.js` | Closing and editing a violation from the ป้าย screen (office). |
 | `app/registry.js` | Registry rules on the phone app: suspended tags (guards see only "ระงับสิทธิ์จอด", never the reason), รอรับ status, OR tags, no tag edits on phones, and violation photos (at least 1, 2 preferred, camera or camera roll). |
 | `office/` | Desktop page for the juristic office (edit) and the committee (read only), served at `/office/`. Units, tags, plates and follow-up items. It refuses screens narrower than 900 px. |
 | `app/cast.js` | Which committee pet appears on which screen. |
@@ -20,8 +23,8 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `app/app.css` | A few app-wide styles. |
 | `ds/` | Design system tokens and the JetBrains Mono font, copied unchanged. |
 | `assets/` | Brixton logo and the pet artwork (resized WebP copies of the design system cuts). |
-| `vendor/` | React 18.3.1, htm, qrcode-generator and jsQR, pinned and stored here so the app never depends on an outside server staying up. |
-| `register/apps-script.gs` | The Apps Script backend (v3) that reads and writes the Google Sheet, copied from the live script on 5 Dec 2026. The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
+| `vendor/` | React 18.3.1, htm, qrcode-generator, jsQR, ExcelJS 4.4.0 (MIT, loaded only for an export) and Tesseract.js 5.1.1 with its Thai model (Apache-2.0, `vendor/tesseract/`, loaded only when a plate is read), pinned and stored here so the app never depends on an outside server staying up. |
+| `register/apps-script.gs` | The Apps Script backend (v4) that reads and writes the Google Sheet, copied from the live script on 5 Dec 2026. The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
 | `demo/tags-demo.csv` | Seven sample serials with no personal data, used only in demo mode. |
 | `guide/` | The Thai user guide (A4, three sections: office, committee, guard). Served at `/guide/`. |
 
@@ -32,6 +35,10 @@ There is no build step. Every file is served as it is.
 1. Edit the file on GitHub (open it, click the pencil) or upload a replacement with "Add file → Upload files".
 2. Commit. The site updates within about a minute.
 3. On a phone, close and reopen the app to load the new version.
+
+Every file the page loads carries a build number (`?v=30` in `index.html`, with an import map for the app's modules,
+and in `office/index.html`). Raise it in every line with each change, so a phone loads one build as a whole instead of
+mixing cached old files with new ones.
 
 Common changes:
 
@@ -53,6 +60,32 @@ Rules the script checks on every tag issue or move: no tag for a unit in arrears
 To deploy: paste `register/apps-script.gs` into the Apps Script editor, run `setup` once, and deploy a new version. Keep `WRITE_KEY` in Script Properties equal to the current key, or every PIN stops working.
 
 The import reads the office workbook in its v8 layout (ลิสต์คุณโบว์หลังอัพเดตล่าสุด, with columns S to Y). How to bring it in, and where each v8 column goes, is described at the top of the import section in `register/apps-script.gs`. The import stops if the v8 columns are missing, so the older list cannot be imported by mistake. Run **Import registry: preview** first. It writes only an "Import report" tab. Run **apply** only after the office has cleaned up the workbook. Never commit the workbook or any resident data to this repository.
+
+## Features moved from the test site (Dec 2026)
+
+The test site (`/test/`) is where these were built and tried on a phone. `test/README.md` describes each one in detail.
+On the live app they work the same way, with these differences: they read and write the real Sheet, the app signs out
+after 60 minutes with no activity (`IDLE_MINUTES` in the script, 12-hour cap kept), and closing a violation from the scan
+report needs a closing note, the same as the ปิดเรื่อง button on the ป้าย screen.
+
+- Plate check after each scan, required for guards (ตรง, ใกล้เคียง, ไม่ตรง, or ไม่มีรถให้ตรวจ with a reason), with plate reading on the phone, live camera scanning and a plate-first start for night shifts.
+- Quick offense reports from the ป้าย screen, at least 1 photo (2 preferred).
+- Scan list, one-page scan reports saved to Photos, and the Excel export (สร้างไฟล์ Excel on the scan list).
+- Office edits and removals of scan records. Rows are marked removed, never deleted.
+- Letter learning: letter shapes from confirmed plate checks and from the teach-letters screen are kept in the LetterSamples tab and shared with every guard and office phone.
+- Flashlight mode on the scan screen.
+
+The script creates the new tabs (Scans, PlateChecks, LetterSamples) the first time each is used, and adds new columns
+only at the right end of Violations. Existing tabs, rows and PIN hashes are not touched. The app needs script v4 and says
+"สคริปต์ฐานข้อมูลเป็นเวอร์ชันเก่า" on the sign-in screen until it is deployed, so deploy the script first.
+
+### Moving taught letters between the test site and the live app
+
+Letters taught on the test site live only in that phone's copy of the test data. On the teach-letters screen
+(office), **บันทึกเป็นไฟล์** saves every shape the phone has as a small file (letters and shapes only, no photo or
+plate). Open the other app on the same phone as an office user, go to the same screen and tap **นำเข้าจากไฟล์**. The
+script (action `importLetters`, office only) checks each shape, skips any it already has and keeps the newest 12 of each
+letter. Imported rows say นำเข้า in the source column.
 
 ## The committee pets
 

@@ -332,6 +332,37 @@ export function withPlateRead(Base) {
       } catch (e) { this.setState({ teachSaving: false, teachMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
     }
 
+    // Move taught letters between copies of the app (P, 13 Dec 2026: bring the training data from the test site to
+    // the live app). บันทึกเป็นไฟล์ saves every learned shape this phone has as a small file (letters and shapes only,
+    // no photo, no plate). นำเข้าจากไฟล์ sends such a file to the script, which keeps the shapes it does not have yet.
+    async exportLetters() {
+      const list = (this.letters || []).filter(x => x && x.ch && x.g).map(x => ({ ch: x.ch, g: x.g, ar: x.ar }));
+      if (!list.length) { this.setState({ teachMsg: 'เครื่องนี้ยังไม่มีตัวอักษรที่สอนไว้' }); return; }
+      const d = new Date(), pad = n => ('0' + n).slice(-2);
+      const name = 'bxt50-letters-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+      const file = new File([JSON.stringify({ kind: 'bxt50-letters', v: 1, saved: d.toISOString(), letters: list })], name, { type: 'application/json' });
+      this.setState({ teachDone: 'บันทึกไฟล์ตัวอักษร ' + list.length + ' รูป: ' + name, teachMsg: '' });
+      try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+      const url = URL.createObjectURL(file), a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    async importLetters(e) {
+      const f = e.target.files && e.target.files[0]; e.target.value = '';
+      if (!f || this.state.teachSaving) return;
+      let list = [];
+      try { const j = JSON.parse(await f.text()); list = j && j.kind === 'bxt50-letters' && Array.isArray(j.letters) ? j.letters : []; } catch (err) { list = []; }
+      if (!list.length) { this.setState({ teachMsg: 'ไฟล์นี้ไม่ใช่ไฟล์ตัวอักษร เลือกไฟล์ที่ได้จากปุ่ม บันทึกเป็นไฟล์', teachDone: '' }); return; }
+      this.setState({ teachSaving: true, teachMsg: '', teachDone: '' });
+      try {
+        const j = await this.post({ action: 'importLetters', letters: list });
+        if (j && j.ok) {
+          if (Array.isArray(j.letters)) this.letters = j.letters;
+          this.setState({ teachSaving: false, teachDone: 'นำเข้าแล้ว ' + j.added + ' รูป' + (j.skipped ? ' (ข้าม ' + j.skipped + ' รูปที่มีอยู่แล้วหรือใช้ไม่ได้)' : '') });
+        } else this.setState({ teachSaving: false, teachMsg: (j && j.error === 'unknown action') ? 'สคริปต์ยังไม่มีคำสั่งนำเข้า ต้อง deploy สคริปต์เวอร์ชันใหม่ก่อน' : (j && j.error) || 'นำเข้าไม่สำเร็จ ลองอีกครั้ง' });
+      } catch (err) { this.setState({ teachSaving: false, teachMsg: 'นำเข้าไม่สำเร็จ ลองอีกครั้ง' }); }
+    }
+
     async post(body) {
       const S = this.state, pr = S.pr;
       if (body && body.action === 'addViolation' && S.quick && S.quick.plate && pr && pr.serial === S.serial) body = { ...body, plate_read: { read: pr.ocr || '', method: pr.method || '' } };
@@ -393,6 +424,9 @@ export function withPlateRead(Base) {
           } : false,
           msg: S.teachMsg || false,
           learned: (P.DIGITS + P.THAI_LETTERS).split('').filter(ch => counts[ch]).map(ch => ({ ch, n: counts[ch] })),
+          exportLetters: (this.letters || []).length ? () => this.exportLetters() : false,
+          importLetters: e => this.importLetters(e),
+          importing: !!S.teachSaving && !t,
         };
       }
       if (!v.quickCheck || !v.quickCheck.showCheck) return { ...out, plateRead: false };

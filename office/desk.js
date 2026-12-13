@@ -27,7 +27,10 @@ const NOT_HELD = ['', 'ยังไม่ออก', 'ยกเลิก', 'ค�
 const held = t => NOT_HELD.indexOf((t.tag_status || '').trim()) < 0;
 const type = t => (t.serial || '').slice(0, 2).toUpperCase();
 const TYPE_TH = { CO: 'CO · รถยนต์เจ้าของร่วม', MO: 'MO · มอเตอร์ไซค์เจ้าของร่วม', CR: 'CR · รถยนต์ผู้เช่า', MR: 'MR · มอเตอร์ไซค์ผู้เช่า', OR: 'OR · ป้ายส้ม (คันที่ 2 เช่าจอด)' };
-const IDLE_MIN = 15;
+// Sign-out after this many minutes with no activity. The script sends its own number (IDLE_MINUTES) at sign-in,
+// so the phone app and this page stay the same. 60 if the script sends none (P, 13 Dec 2026).
+const IDLE_DEFAULT = 60;
+const idleMin = () => +(session.user && session.user.idle_minutes) || IDLE_DEFAULT;
 const ownerName = u => u.owner_company || [u.owner_title, u.owner_first_name, u.owner_last_name].filter(Boolean).join(' ');
 const tenantName = u => [u.tenant_title, u.tenant_first_name, u.tenant_last_name].filter(Boolean).join(' ');
 const plateText = t => [t.plate_letters && t.plate_number ? t.plate_letters + ' ' + t.plate_number : t.plate, t.plate_province].filter(Boolean).join(' · ');
@@ -262,12 +265,12 @@ function Desk({ user, onOut }) {
   const [q, setQ] = useState(''), [pri, setPri] = useState(''), [onlyArrears, setOnlyArrears] = useState(false), [onlyRented, setOnlyRented] = useState(false), [onlyOpen, setOnlyOpen] = useState(false);
   const load = async () => { const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; } setErr(''); setData(j); };
   useEffect(() => { load(); }, []);
-  // Sign out after IDLE_MIN minutes without activity, and forget the PIN.
+  // Sign out after idleMin() minutes without activity, and forget the PIN.
   const last = useRef(Date.now());
   useEffect(() => {
     const bump = () => { last.current = Date.now(); };
     ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, bump, true));
-    const t = setInterval(() => { if (Date.now() - last.current > IDLE_MIN * 60000) onOut('ออกจากระบบอัตโนมัติ ไม่มีการใช้งานเกิน ' + IDLE_MIN + ' นาที'); }, 30000);
+    const t = setInterval(() => { if (Date.now() - last.current > idleMin() * 60000) onOut('ออกจากระบบอัตโนมัติ ไม่มีการใช้งานเกิน ' + idleMin() + ' นาที'); }, 30000);
     return () => { clearInterval(t); ['pointerdown', 'keydown'].forEach(ev => window.removeEventListener(ev, bump, true)); };
   }, []);
   const ro = !(data && data.can_edit);
