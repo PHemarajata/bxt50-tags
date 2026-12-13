@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="ds/tokens/typography.css">
 <link rel="stylesheet" href="ds/tokens/spacing.css">
 <link rel="stylesheet" href="ds/tokens/base.css">
-<link rel="stylesheet" href="app/app.css">
+<link rel="stylesheet" href="app/app.css?v=25">
 </head>
 <body>
 <div id="root"></div>
@@ -22,9 +22,30 @@
 <script src="vendor/htm-3.1.1.umd.js"></script>
 <script src="vendor/qrcode-generator-1.4.4.min.js"></script>
 <script src="vendor/jsQR-1.4.0.js"></script>
-<script src="mock/gas-shim.js"></script>
-<script src="mock/backend.js"></script>
-<script src="app/runtime.js"></script>
-<script type="module" src="app/main.js"></script>
+<!-- Every file of the app carries the build number (?v=), so a phone loads one build as a whole. Without it a phone
+     could mix files it kept from the last build with new ones for a few minutes after an update, and a screen could
+     break (P, 13 Dec 2026: build 24 did not load). Raise v here, in all lines, with BUILD in mock/backend.js. -->
+<script type="importmap">
+{"imports": {
+  "./app/cast.js": "./app/cast.js?v=25",
+  "./app/export.js": "./app/export.js?v=25",
+  "./app/icons.js": "./app/icons.js?v=25",
+  "./app/light.js": "./app/light.js?v=25",
+  "./app/logic.js": "./app/logic.js?v=25",
+  "./app/main.js": "./app/main.js?v=25",
+  "./app/nav.js": "./app/nav.js?v=25",
+  "./app/offense.js": "./app/offense.js?v=25",
+  "./app/plate-core.js": "./app/plate-core.js?v=25",
+  "./app/plate.js": "./app/plate.js?v=25",
+  "./app/registry.js": "./app/registry.js?v=25",
+  "./app/scans.js": "./app/scans.js?v=25",
+  "./app/view.js": "./app/view.js?v=25",
+  "./config.js": "./config.js?v=25"
+}}
+</script>
+<script src="mock/gas-shim.js?v=25"></script>
+<script src="mock/backend.js?v=25"></script>
+<script src="app/runtime.js?v=25"></script>
+<script type="module" src="app/main.js?v=25"></script>
 </body>
 </html>
