@@ -111,7 +111,7 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 3, use
 //  data         { key, token }                            → register for this role (guard: limited fields, violation counts only)
 //  log          { key, token, serial, detail }           → records a record view
 //  updateTag    { key, token, pin, client:'desk', serial, fields } → office only, desktop page only; pin re-verified; committee rules checked
-//  addViolation { key, token, pin, fields, photos_b64:[≥2] }   → guard or office; pin re-verified
+//  addViolation { key, token, pin, fields, photos_b64:[≥1] }   → guard or office; pin re-verified
 //  updateViolation { key, token, pin, violation_id, serial, fields } → office only; pin re-verified; close or edit one violation (changed fields only)
 //  deskData     { key, token }                            → office and committee: units, tags, plates, open items
 //  updateUnit   { key, token, pin, client:'desk', room_no, fields } → office only, desktop page only
@@ -155,7 +155,7 @@ function doPost(e) {
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
     if (b.action === 'deskData') return (s.role === 'office' || s.role === 'committee') ? out(getDeskData(s)) : deny();
-    // Violations are reported from a phone by guards or the office, with at least 2 photos.
+    // Violations are reported from a phone by guards or the office, with at least 1 photo (2 preferred).
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
       if (!pinOk()) return out({ ok: false, error: 'pin' });
@@ -218,7 +218,7 @@ function updateTag(b, s) {
 }
 function addViolation(b, s) {
   const photos = (b.photos_b64 || []).filter(Boolean);
-  if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูปต่อเหตุการณ์' };
+  if (photos.length < MIN_VIOLATION_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_VIOLATION_PHOTOS + ' รูป' };
   if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
   const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos'], ['รูปถ่าย / Photos']); const col = headerMap(sh);
   const n = Math.max(0, sh.getLastRow() - 2) + 1; const id = 'V' + ('0000' + n).slice(-4);
@@ -451,7 +451,7 @@ function cancelInvite(b, s) {
 // tenant tags tolerated until the lease ends stay valid. Registry changes come only from the desktop page office/.
 // The word คูปอง is kept for future single-use parking coupons. A parking tag is always ป้าย.
 // ─────────────────────────────────────────────────────────────────────────────
-const MIN_VIOLATION_PHOTOS = 2, MAX_VIOLATION_PHOTOS = 6;
+const MIN_VIOLATION_PHOTOS = 1, MAX_VIOLATION_PHOTOS = 6; // P, 11 Dec 2026: 1 photo is enough, 2 preferred
 const ARREARS = 'ค้างชำระค่าส่วนกลาง', OWNER = 'เจ้าของร่วม', TENANT = 'ผู้เช่า';
 const TITLES = ['นาย', 'นาง', 'นางสาว', 'Mr.', 'Mrs.', 'Ms.'];
 // Ordered from most to least urgent. A unit shows the most urgent one; every case also has an OpenItems row.

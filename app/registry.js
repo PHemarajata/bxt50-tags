@@ -6,13 +6,13 @@
 //   status()     a unit in arrears shows ระงับสิทธิ์จอด on every tag it holds. Guards never see why.
 //                A tag issued but not yet collected (รอรับ) does not allow parking yet.
 //   renderVals() no tag registration or editing on a phone: the office does that on the desktop page
-//                (office/). Guards and the office report violations here, with at least 2 photos.
+//                (office/). Guards and the office report violations here, with at least 1 photo (2 preferred), from the camera or the camera roll.
 //                The committee only views.
 //   post()       sends the violation photos with addViolation.
 // ─────────────────────────────────────────────────────────────────────────────
 import { LISTS } from './logic.js';
 
-const MIN_PHOTOS = 2, MAX_PHOTOS = 6;
+const MIN_PHOTOS = 1, MAX_PHOTOS = 6, GOOD_PHOTOS = 2; // P, 11 Dec 2026: 1 photo required, 2 preferred
 const WAIT_FG = '#8A6A00', WAIT_BG = '#FFF1B8'; // รอรับ is yellow (committee, 6 Dec 2026)
 const yes = v => /^(ใช่|yes|y|true|1)$/i.test((v || '').trim());
 const OFF = ['', 'ยังไม่ออก', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'];
@@ -58,7 +58,7 @@ export function withRegistry(Base) {
     async post(body) {
       if (body && body.action === 'addViolation') {
         const photos = (this.state.vioPhotos || []).map(p => p.split(',')[1]);
-        if (photos.length < MIN_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_PHOTOS + ' รูปต่อเหตุการณ์' };
+        if (photos.length < MIN_PHOTOS) return { ok: false, error: 'ต้องมีรูปถ่ายอย่างน้อย ' + MIN_PHOTOS + ' รูป' };
         body = { ...body, photos_b64: photos };
       }
       const j = await super.post(body);
@@ -129,7 +129,7 @@ export function withRegistry(Base) {
       let feeFlag = v.feeFlag;
       if (feeFlag && !rec.second_vehicle_fee_paid_through) feeFlag = false;
       if (feeFlag) feeFlag = { ...feeFlag, text: feeFlag.text.replace('รถคันที่ 2', isOR ? 'ป้ายส้ม' : 'รถคันที่ 2').replace('ค่าธรรมเนียม', 'ค่าเช่าจอด') };
-      // Violation form: photos, at least 2.
+      // Violation form: photos, at least 1 (2 preferred).
       const isVioNew = !!v.isEdit && S.editKind === 'vio';
       const photos = S.vioPhotos || [];
       const needMore = isVioNew && photos.length < MIN_PHOTOS;
@@ -140,8 +140,8 @@ export function withRegistry(Base) {
         deskNote: role === 'office' ? 'ออกป้ายหรือแก้ไขข้อมูลป้าย ทำได้ที่หน้าสำนักงานบนคอมพิวเตอร์ (office/)' : false,
         deskUrl: 'office/',
         isVioNew, vioPhotos: photos.map((src, i) => ({ src, remove: () => this.setState({ vioPhotos: (this.state.vioPhotos || []).filter((_, j) => j !== i) }) })),
-        vioPhotoNote: 'ถ่ายรูปเหตุการณ์อย่างน้อย ' + MIN_PHOTOS + ' รูป ให้เห็นรถ ทะเบียน และจุดที่ทำผิด · มีแล้ว ' + photos.length + ' รูป',
-        vioPhotoColor: needMore ? '#B3261E' : '#1B7F3B',
+        vioPhotoNote: (photos.length < MIN_PHOTOS ? 'ต้องมีรูปอย่างน้อย 1 รูป' : photos.length < GOOD_PHOTOS ? 'มีรูปแล้ว 1 รูป บันทึกได้เลย (แนะนำ 2 รูป ให้เห็นรถ ทะเบียน และจุดที่ทำผิด)' : 'มีรูปแล้ว ' + photos.length + ' รูป'),
+        vioPhotoColor: needMore ? '#B3261E' : photos.length < GOOD_PHOTOS ? '#9A5B00' : '#1B7F3B',
         canAddVioPhoto: photos.length < MAX_PHOTOS,
         onVioPhoto: async e => {
           const files = Array.from((e.target.files) || []); e.target.value = '';

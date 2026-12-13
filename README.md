@@ -12,7 +12,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `config.js` | Settings: Apps Script URL, write key, tag year, demo mode, invite address. |
 | `app/logic.js` | All app behaviour (sign-in, PIN lockout, scanning, Apps Script calls, saving). Copied unchanged from the Claude Design file of 15 Oct 2026. The only change since is wording: บัตร became ป้าย (5 Dec 2026). |
 | `app/view.js` | The screens, written as HTML-like templates. Edit here to change wording or layout. |
-| `app/registry.js` | Registry rules on the phone app: suspended tags (guards see only "ระงับสิทธิ์จอด", never the reason), รอรับ status, OR tags, no tag edits on phones, and violation photos (at least 2). |
+| `app/registry.js` | Registry rules on the phone app: suspended tags (guards see only "ระงับสิทธิ์จอด", never the reason), รอรับ status, OR tags, no tag edits on phones, and violation photos (at least 1, 2 preferred, camera or camera roll). |
 | `office/` | Desktop page for the juristic office (edit) and the committee (read only), served at `/office/`. Units, tags, plates and follow-up items. It refuses screens narrower than 900 px. |
 | `app/cast.js` | Which committee pet appears on which screen. |
 | `app/icons.js` | The icons the app uses, from the design system's icon set. |
@@ -48,7 +48,7 @@ The Google Sheet is the source of truth. Besides Tags, Violations and Users, the
 - **Plates**: plates with no current tag (over quota, removed, or original first-team stickers).
 - **OpenItems**: follow-ups for the juristic office, with answer, open or closed, and who closed it.
 
-Rules the script checks on every tag issue or move: no tag for a unit in arrears, the tag side must match the resident type, one side and one first vehicle per unit, and an orange tag (OR) only for a unit that holds CO or MO, with a rent start date. Tag, unit, plate and item edits are accepted only from the desktop page (`client: 'desk'`) by an office PIN. Violations need at least 2 photos, saved to the photo folder.
+Rules the script checks on every tag issue or move: no tag for a unit in arrears, the tag side must match the resident type, one side and one first vehicle per unit, and an orange tag (OR) only for a unit that holds CO or MO, with a rent start date. Tag, unit, plate and item edits are accepted only from the desktop page (`client: 'desk'`) by an office PIN. Violations need at least 1 photo (2 preferred), saved to the photo folder.
 
 To deploy: paste `register/apps-script.gs` into the Apps Script editor, run `setup` once, and deploy a new version. Keep `WRITE_KEY` in Script Properties equal to the current key, or every PIN stops working.
 

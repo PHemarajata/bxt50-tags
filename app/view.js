@@ -445,10 +445,17 @@ ${when(v.isEdit, () => html`
             <button onClick=${p.remove} aria-label="ลบรูป" style="position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:99px;border:0;background:rgba(12,35,64,.8);color:#fff;font-size:16px;cursor:pointer">×</button></div>`)}
       </div>
       ${when(v.canAddVioPhoto, () => html`
-      <label style="display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;box-sizing:border-box">
-        ${I('cctv', 18, { color: '#fff', stroke: 2 })}ถ่ายรูปเพิ่ม
-        <input type="file" accept="image/*" capture="environment" multiple onChange=${v.onVioPhoto} style="display:none" />
-      </label>`)}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label style="display:flex;align-items:center;justify-content:center;gap:8px;background:#0C2340;color:#fff;border-radius:4px;padding:12px 6px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;box-sizing:border-box">
+          ${I('cctv', 18, { color: '#fff', stroke: 2 })}ถ่ายรูป
+          <input type="file" accept="image/*" capture="environment" multiple onChange=${v.onVioPhoto} style="display:none" />
+        </label>
+        <label style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:12px 6px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;box-sizing:border-box">
+          เลือกจากคลังภาพ
+          <input type="file" accept="image/*" multiple onChange=${v.onVioPhoto} style="display:none" />
+        </label>
+      </div>
+      <div style="font-size:12px;color:#5B6B85">แตะ × บนรูปเพื่อลบ แล้วถ่ายใหม่หรือเลือกรูปอื่นแทนได้</div>`)}
     </div>`)}
   <div style="background:#0C2340;border-left:6px solid #E8762B;border-radius:5px;padding:14px;display:flex;flex-direction:column;gap:12px;color:#fff">
     <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">
