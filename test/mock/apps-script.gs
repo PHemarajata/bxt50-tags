@@ -880,8 +880,8 @@ function plateCheckAction(b, s) {
 
 // ── Letter learning (P, 13 Dec 2026) ─────────────────────────────────────────
 // Plates squash tall Thai letters (ฎ ฐ ญ ป ฟ ...) and the phone's reader gets them wrong. When a guard confirms that
-// the plate on the car is the ป้าย's registered plate, the phone sends the shape of each letter (a 16 x 20 grid of
-// dark and light cells, 80 hex characters, one letter only, never the plate or the photo) labelled with the
+// the plate on the car is the ป้าย's registered plate, the phone sends the shape of each letter (a 32 x 40 grid of
+// dark and light cells, 320 hex characters, one letter only, never the plate or the photo) labelled with the
 // registered letter. They are kept in the LetterSamples tab and sent to every guard and office phone with the
 // register, so a letter one phone learned is read right on all of them. Only shapes whose letters match the ป้าย's
 // registered plate letter for letter are kept, and only the newest LETTER_KEEP of each letter.
@@ -907,7 +907,9 @@ function saveLetters(list, serial, seen, s) {
   logAccess(s, 'letters_learned', serial, list.map(x => x.ch).join(''));
   return list.length;
 }
-function letterShapeOk(x) { return /^[0-9a-f]{80}$/.test(String(x.g)) && +x.ar > 0.05 && +x.ar < 5; }
+// Shapes are 32 x 40 cells (320 hex characters) from build 24. Older 16 x 20 shapes are no longer sent to phones.
+const LETTER_HEX = 320;
+function letterShapeOk(x) { return new RegExp('^[0-9a-f]{' + LETTER_HEX + '}$').test(String(x.g)) && +x.ar > 0.05 && +x.ar < 5; }
 // Teach letters (P, 13 Dec 2026): the office teaches letters from any plate, also one not in the register. Only the
 // letter and its shape come in, at most 3 (a plate has 1 to 3 letters). No photo, no plate, no check record.
 function teachLetters(b, s) {
@@ -931,7 +933,7 @@ function letterSamples() {
   const sh = SpreadsheetApp.getActive().getSheetByName('LetterSamples'); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(), k = vals[0];
   const li = k.indexOf('letter'), si = k.indexOf('shape'), ri = k.indexOf('ratio');
-  return vals.slice(2).filter(r => /^[0-9a-f]{80}$/.test(r[si]) && r[li]).map(r => ({ ch: r[li], g: r[si], ar: +r[ri] || 1 }));
+  return vals.slice(2).filter(r => r[si].length === LETTER_HEX && /^[0-9a-f]+$/.test(r[si]) && r[li]).map(r => ({ ch: r[li], g: r[si], ar: +r[ri] || 1 }));
 }
 function plateCheckTab() {
   const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName('PlateChecks');
