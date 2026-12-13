@@ -157,17 +157,19 @@ export function withPlateRead(Base) {
           try {
             const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
             r = await this.readFrame(px, ocr, moto);
-            if (!r.norm && target === 'pf' && tries % 2 === 1) r = await this.readFrame(px, ocr, true);
+            if (!r.norm && (target === 'pf' || target === 'teach') && tries % 2 === 1) r = await this.readFrame(px, ocr, true);
           } catch (e) { r = null; }
           tries++;
           if (!this.pcStream) break;
-          const k = r && r.norm;
+          // Teaching needs letter shapes, so a read that cut out no letters does not count.
+          const k = r && r.norm && (target !== 'teach' || (r.glyphs || []).some(Boolean)) ? r.norm : '';
           if (k && k.length >= 3 && (k === last || (own && k === own))) {
             const save = document.createElement('canvas'), s2 = Math.min(1, 1280 / Math.max(canvas.width, canvas.height));
             save.width = Math.round(canvas.width * s2); save.height = Math.round(canvas.height * s2);
             save.getContext('2d').drawImage(canvas, 0, 0, save.width, save.height);
             const shot = { phase: 'done', photo: save.toDataURL('image/jpeg', 0.72), read: r.plate, ocr: r.plate, found: true, glyphs: r.glyphs, method: 'สแกนสด' };
             this.stopPlateCam();
+            if (target === 'teach') { this.setState({ teach: this.teachOf(r), teachMsg: '' }); return; }
             // Plate first: open the QR scanner straight away so the guard only has to point at the ป้าย next.
             if (target === 'pf') this.setState({ pf: shot, lookupError: '' }, () => { if (this.state.screen === 'scan' && this.state.pf) try { this.startCam(); } catch (e) {} });
             else if (this.state.serial === serial) this.setState({ pr: { ...shot, serial }, prBlock: false, prSkip: false, quickMsg: '' });
@@ -259,6 +261,48 @@ export function withPlateRead(Base) {
       this.setState(st => ({ form: { ...st.form, type: o.type }, vioPhotos: pr.photo ? [pr.photo] : [], quick: { ...o, registered: regOf(rec) }, seenPlate: pr.read || '', quickMsg: '' }));
     }
 
+    // ── Teach letters (P, 13 Dec 2026): the office can teach the reader from any plate, also one that is not in the
+    // register. Scan or photograph a plate, check the letter under each cut-out shape, fix it if it was read wrong,
+    // and save. Only the shapes go to the Sheet (LetterSamples, the same tab as letters learned from checks), with no
+    // photo, no plate and no check record. A box left empty is not saved, so a cut-out that is not a letter can be
+    // skipped.
+    openTeach() {
+      if (this.stopCam) this.stopCam();
+      this.setState({ screen: 'teach', serial: null, teach: null, teachMsg: '', teachDone: '' });
+    }
+    teachOf(r) {
+      const cuts = (r.glyphs || []).map((gl, i) => ({ gl, ch: (r.reads || [])[i] || '' })).filter(c => c.gl);
+      return { phase: 'done', plate: r.plate || '', cuts };
+    }
+    async onTeachPhoto(e) {
+      const f = e.target.files && e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      this.setState({ teach: { phase: window.Tesseract ? 'reading' : 'loading', cuts: [] }, teachMsg: '', teachDone: '' });
+      try {
+        let r = await readPlateFromFile(f, false, this.letters);
+        if (!(r.glyphs || []).some(Boolean)) { const m = await readPlateFromFile(f, true, this.letters); if ((m.glyphs || []).some(Boolean)) r = m; }
+        this.setState({ teach: this.teachOf(r) });
+      } catch (err) { this.setState({ teach: { phase: 'done', plate: '', cuts: [], failed: true } }); }
+    }
+    setTeachCh(i, val) {
+      const ch = String(val || '').replace(/[^ก-ฮ]/g, '').slice(-1);
+      this.setState(st => ({ teach: st.teach && { ...st.teach, cuts: st.teach.cuts.map((c, j) => (j === i ? { ...c, ch } : c)) }, teachMsg: '' }));
+    }
+    async saveTeach() {
+      const S = this.state, t = S.teach;
+      if (!t || S.teachSaving) return;
+      const letters = t.cuts.filter(c => c.gl && /^[ก-ฮ]$/.test(c.ch)).map(c => ({ ch: c.ch, g: c.gl.g, ar: c.gl.ar }));
+      if (!letters.length) { this.setState({ teachMsg: 'ใส่ตัวอักษรใต้รูปอย่างน้อย 1 ตัว' }); return; }
+      this.setState({ teachSaving: true, teachMsg: '' });
+      try {
+        const j = await this.post({ action: 'teachLetters', letters });
+        if (j && j.ok) {
+          this.letters = [...(this.letters || []), ...letters];
+          this.setState({ teachSaving: false, teach: null, teachDone: 'สอนแล้ว ' + letters.length + ' ตัว: ' + letters.map(x => x.ch).join(' ') });
+        } else this.setState({ teachSaving: false, teachMsg: (j && j.error) || 'บันทึกไม่สำเร็จ ลองอีกครั้ง' });
+      } catch (e) { this.setState({ teachSaving: false, teachMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
+    }
+
     async post(body) {
       const S = this.state, pr = S.pr;
       if (body && body.action === 'addViolation' && S.quick && S.quick.plate && pr && pr.serial === S.serial) body = { ...body, plate_read: { read: pr.ocr || '', method: pr.method || '' } };
@@ -277,7 +321,7 @@ export function withPlateRead(Base) {
       out.plateCam = S.plateCam ? {
         msg: S.plateCam.msg, ref: el => this.plateVideo(el), close: () => this.stopPlateCam(),
         canTorch: S.plateCam.canTorch, torchLabel: S.plateCam.torch ? 'ปิดไฟฉาย' : 'เปิดไฟฉาย', torch: () => this.togglePlateTorch(),
-        onPhoto: e => { const tgt = S.plateCam.target; this.stopPlateCam(); return tgt === 'pf' ? this.onPlateFirst(e) : this.onPlatePhoto(e); },
+        onPhoto: e => { const tgt = S.plateCam.target; this.stopPlateCam(); return tgt === 'pf' ? this.onPlateFirst(e) : tgt === 'teach' ? this.onTeachPhoto(e) : this.onPlatePhoto(e); },
       } : false;
       const pf = S.pf;
       const canFirst = (S.role === 'guard' || S.role === 'office') && v.isScan;
@@ -297,6 +341,30 @@ export function withPlateRead(Base) {
       // While a plate-first check waits for its ป้าย, the ป้าย has to come from the QR or the number on it,
       // not from a search by plate.
       if (pf) { out.canSearch = false; out.demoChips = false; out.results = []; }
+      out.openTeach = S.role === 'office' && v.isScan ? () => this.openTeach() : false;
+      out.isTeach = S.role === 'office' && S.screen === 'teach';
+      if (out.isTeach) {
+        const t = S.teach, counts = {};
+        (this.letters || []).forEach(x => { if (x && x.ch) counts[x.ch] = (counts[x.ch] || 0) + 1; });
+        out.teachView = {
+          back: () => { this.stopPlateCam(); this.setState({ screen: 'scan', teach: null }); },
+          live: () => this.startPlateCam('teach'),
+          onPhoto: e => this.onTeachPhoto(e),
+          busy: t && t.phase !== 'done' ? (t.phase === 'loading' ? 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…' : 'กำลังอ่านทะเบียนจากรูป…') : false,
+          done: S.teachDone || false,
+          result: t && t.phase === 'done' ? {
+            plate: t.plate || '-',
+            note: t.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ ลองสแกนใหม่' : !t.cuts.length ? 'ตัดตัวอักษรออกมาไม่ได้ ถ่ายให้ป้ายทะเบียนเต็มกรอบและตรง แล้วลองใหม่' : false,
+            cuts: t.cuts.map((c, i) => ({ path: P.glyphPath(c.gl.g), ch: c.ch, set: e => this.setTeachCh(i, e.target.value) })),
+            canSave: t.cuts.length > 0,
+            save: () => this.saveTeach(),
+            saveLabel: S.teachSaving ? 'กำลังบันทึก…' : 'บันทึกตัวอักษร',
+            again: () => { this.setState({ teach: null, teachMsg: '' }); this.startPlateCam('teach'); },
+          } : false,
+          msg: S.teachMsg || false,
+          learned: P.THAI_LETTERS.split('').filter(ch => counts[ch]).map(ch => ({ ch, n: counts[ch] })),
+        };
+      }
       if (!v.quickCheck || !v.quickCheck.showCheck) return { ...out, plateRead: false };
 
       const registered = regOf(rec), pr = S.pr && S.pr.serial === rec.serial ? S.pr : null;
