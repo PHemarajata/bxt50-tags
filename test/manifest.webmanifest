@@ -1,0 +1,33 @@
+{
+  "name": "ทดสอบ · Brixton Phahol 50 · ป้ายจอดรถ",
+  "short_name": "ทดสอบ B50",
+  "description": "ระบบทดสอบ ข้อมูลไม่ใช่ของจริง · ตรวจป้ายจอดรถ ตรวจทะเบียนรถ และบันทึกการกระทำผิด สำหรับ รปภ. สำนักงานนิติฯ และกรรมการ",
+  "lang": "th",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#D9DEE7",
+  "theme_color": "#0C2340",
+  "icons": [
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

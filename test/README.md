@@ -202,6 +202,15 @@ Forward never reopens a ป้าย from the scanner (that would log a second s
 never reopens a form. A guard still has to finish the plate check before leaving a ป้าย, with the bar too.
 The code is in `app/nav.js`, and the bar in `app/view.js`.
 
+## Home screen
+
+Build 35 (P's wish list item 6, 14 Dec 2026) has the same home screen setup as the live install PR, so it can be tried
+here first. On Android (Chrome) tap ⋮ then "Add to Home screen" or "Install app". On iPhone (Safari) tap Share then
+"Add to Home Screen". The test app is named "ทดสอบ B50" so it is not mixed up with the live one. It opens full screen
+with no browser buttons, so the "‹ ›" bar is the way back. On iPhone the home screen app keeps its own storage, so it
+asks for the test key once: in Safari, tap the purple bar's button that sends the office link, copy that link, and
+paste it into the key box. `sw.js` here is a copy of the live one with its own cache names.
+
 ## Version
 
 ## Photo storage
