@@ -46,6 +46,10 @@ New script actions (office or committee, from this page only): `deskLog`, `remov
 `addSerials`. `deskData` also returns violations (photo counts, no photo links) and removed rows. The page checks the
 script version and, on version 4, hides removal, history and new numbers and says the script needs deploying.
 
+To open the test office page on a computer, the computer needs the test key once. On a phone that already opens the
+test site, "ส่งลิงก์ไปคอมพิวเตอร์" in the purple bar (build 33) shares or copies the office page link with that phone's
+saved key, to send to the computer. The button shows only when the phone has the key.
+
 ## Test data
 
 Built from the v8 registry (11 Dec 2026: v7 plus the office answers and the ป้าย issuance ledger) with the real
