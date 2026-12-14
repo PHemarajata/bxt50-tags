@@ -103,7 +103,7 @@ function newSession(u) {
   return token;
 }
 
-function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 4, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
+function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 5, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
 
 // POST JSON (text/plain). Actions:
 //  bootstrap    { key, user_id, name, new_pin }           → only when Users tab is empty: creates the first office user
@@ -117,6 +117,10 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 4, use
 //  updateUnit   { key, token, pin, client:'desk', room_no, fields } → office only, desktop page only
 //  savePlate    { key, token, pin, client:'desk', fields } → office only, desktop page only (row given = edit, else add)
 //  saveOpenItem { key, token, pin, client:'desk', fields } → office only, desktop page only (item_id given = edit, else add)
+//  deskLog      { key, token, room_no? }                  → office and committee: who changed what (from Access), newest first
+//  removeDeskRecord  { key, token, pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed
+//  restoreDeskRecord { key, token, pin, client:'desk', kind, room_no|row|item_id } → office only; clears the removed mark
+//  addSerials   { key, token, pin, client:'desk', type:CO|MO|CR|MR|OR, count } → office only; new blank ป้าย serials
 //  listUsers    { key, token }                            → office only; [{user_id,name,role,active,last_login}]
 //  setPin       { key, token, pin, user_id, new_pin }     → office only; pin = office's own PIN; new_pin 4 digits, unique
 //  setActive    { key, token, pin, user_id, active }      → office only
@@ -179,6 +183,7 @@ function doPost(e) {
     const deny = () => { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || b.room_no || '', b.action); return out({ ok: false, error: 'office only' }); };
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
     if (b.action === 'deskData') return (s.role === 'office' || s.role === 'committee') ? out(getDeskData(s)) : deny();
+    if (b.action === 'deskLog') return (s.role === 'office' || s.role === 'committee') ? out(deskLog(b, s)) : deny();
     // Violations are reported from a phone by guards or the office, with at least 1 photo (2 preferred).
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
@@ -188,7 +193,7 @@ function doPost(e) {
       return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
-    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem'];
+    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials'];
     if (DESK.indexOf(b.action) >= 0) {
       if (s.role !== 'office') return deny();
       if (b.client !== 'desk') { logAccess(s, 'denied', b.serial || b.room_no || '', b.action + ' from phone'); return out({ ok: false, error: 'desk only' }); }
@@ -197,6 +202,9 @@ function doPost(e) {
       if (b.action === 'updateUnit') return out(updateUnit(b, s));
       if (b.action === 'savePlate') return out(savePlate(b, s));
       if (b.action === 'saveOpenItem') return out(saveOpenItem(b, s));
+      if (b.action === 'removeDeskRecord') return out(removeDeskRecord(b, s));
+      if (b.action === 'restoreDeskRecord') return out(restoreDeskRecord(b, s));
+      if (b.action === 'addSerials') return out(addSerials(b, s));
     }
     const OFFICE = ['updateViolation', 'listUsers', 'setPin', 'setActive', 'addUser', 'reinvite', 'cancelInvite'];
     if (OFFICE.indexOf(b.action) >= 0) {
@@ -529,7 +537,7 @@ function ensureRegistryTabs() {
 function readRows(name, keyField) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
   const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
-  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o[keyField]);
+  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o[keyField] && !o.removed_at);
 }
 function unitMap() { const m = {}; readRows('Units', 'room_no').forEach(u => { m[u.room_no] = u; }); return m; }
 const personName = (u, who) => u[who + '_company'] && who === 'owner' ? u.owner_company : [u[who + '_title'], u[who + '_first_name'], u[who + '_last_name']].filter(Boolean).join(' ').replace(/^(นาย|นาง|นางสาว) /, '$1');
@@ -618,7 +626,7 @@ function getDeskData(s) {
   logAccess(s, 'load_desk', '', tags.length + ' tags');
   return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items: readRows('OpenItems', 'item_id'),
     lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
-    can_edit: s.role === 'office' };
+    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS };
 }
 function writeFields(sh, row, fields, who, allowed) {
   const col = headerMap(sh), changes = [];
@@ -634,6 +642,12 @@ function updateUnit(b, s) {
   const sh = ensureTab('Units'); const room = String(b.room_no || '').trim(); if (!/^\d+$/.test(room)) return { ok: false, error: 'เลขห้องไม่ถูกต้อง' };
   const units = unitMap(); const cur = units[room] || { room_no: room };
   const f = Object.assign({}, b.fields || {}); delete f.room_no; delete f.updated_by; delete f.updated_at;
+  REMOVE_COLS.forEach(d => { delete f[d[0]]; });
+  if (!cur._row) {
+    if (removedRows('Units').some(x => x.room_no === room)) return { ok: false, error: 'ห้อง ' + room + ' ถูกลบไว้ กู้คืนจากแท็บรายการที่ลบก่อน' };
+    if (!/^\d+\/\d+$/.test(String(f.address_no || '').trim())) return { ok: false, error: 'ห้องใหม่ต้องมีบ้านเลขที่ เช่น 3/34' };
+    if (Object.keys(units).some(k => units[k].address_no === String(f.address_no).trim())) return { ok: false, error: 'บ้านเลขที่ ' + f.address_no + ' มีอยู่แล้ว' };
+  }
   ['owner_phone', 'owner_phone_2', 'tenant_phone', 'tenant_phone_2'].forEach(k => { if (k in f) f[k] = normPhone(f[k]); });
   const next = Object.assign({}, cur, f);
   const held = readTab('Tags').filter(t => t.room_no === room && isHeld(t.tag_status)).map(t => tagSide(t.serial));
@@ -652,6 +666,8 @@ function savePlate(b, s) {
   if (f.plate_state && PLATE_STATES.indexOf(f.plate_state) < 0) return { ok: false, error: 'สถานะทะเบียนต้องเลือกจากรายการ' };
   f.recorded_by = s.name + ' (' + s.user_id + ')'; f.recorded_at = thaiNow();
   let row = +b.row || 0;
+  if (row && !readRows('Plates', 'room_no').some(x => x._row === row)) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
+  REMOVE_COLS.forEach(d => { delete f[d[0]]; });
   if (!row) { sh.appendRow(TAB_DEFS.Plates.map(d => '')); row = sh.getLastRow(); }
   const changes = writeFields(sh, row, f, '', TAB_DEFS.Plates.map(d => d[0]));
   logAccess(s, 'edit_plate', '', f.room_no + ' | ' + changes.join(' | '));
@@ -1348,4 +1364,134 @@ function editScan(b, s) {
   }
   if (log.length) logAccess(s, 'edit_scan', scan.serial, id + ' | ' + log.join(' | '));
   return { ok: true, changed: log.length };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Office portal (13 Dec 2026, tried on the test site build 32 first). Read-outs and removals for the desktop page (office/).
+// Rows are never deleted. A removal marks the row with removed_at, removed_by and remove_reason (same columns as the
+// scan records), the row drops out of every list, and the office can restore it from the portal or by clearing
+// removed_at in the sheet. Every change is logged in Access, which the portal reads back as the change log.
+// ─────────────────────────────────────────────────────────────────────────────
+const LOG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_item', 'close_violation', 'edit_violation', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials'];
+const LOG_READ = 5000, LOG_KEEP = 1500;
+function deskLog(b, s) {
+  const sh = SpreadsheetApp.getActive().getSheetByName('Access'); if (!sh || sh.getLastRow() < 3) return { ok: true, log: [] };
+  const last = sh.getLastRow(), first = Math.max(3, last - LOG_READ + 1);
+  const vals = sh.getRange(first, 1, last - first + 1, 7).getDisplayValues();
+  const tagRoom = {}; readTab('Tags').forEach(t => { tagRoom[t.serial] = t.room_no; });
+  const itemRoom = {}; readRows('OpenItems', 'item_id').concat(removedRows('OpenItems')).forEach(i => { itemRoom[i.item_id] = i.room_no; });
+  const want = String(b.room_no || '').trim();
+  const log = [];
+  for (let i = vals.length - 1; i >= 0 && log.length < LOG_KEEP; i--) {
+    const r = vals[i], action = String(r[4]).trim(); if (LOG_ACTIONS.indexOf(action) < 0) continue;
+    const serial = String(r[5]).trim(), detail = String(r[6]), rooms = [];
+    const add = x => { x = String(x || '').trim(); if (/^\d+$/.test(x) && rooms.indexOf(x) < 0) rooms.push(x); };
+    const head = detail.split(' | ')[0].trim();
+    if (['edit_unit', 'edit_plate', 'remove_record', 'restore_record'].indexOf(action) >= 0) add(head.split(' ')[0]);
+    if (action === 'edit_item') add(itemRoom[head]);
+    if (serial) serial.split(',').forEach(x => add(tagRoom[x.trim()]));
+    (detail.match(/room_no: "(\d*)" → "(\d*)"/g) || []).forEach(m => { const x = m.match(/"(\d*)" → "(\d*)"/); add(x[1]); add(x[2]); });
+    if (want && rooms.indexOf(want) < 0) continue;
+    log.push({ at: String(r[0]), user_id: String(r[1]), name: String(r[2]), action, serial, detail, rooms });
+  }
+  return { ok: true, log, more: first > 3 };
+}
+function removedRows(name) {
+  const sh = SpreadsheetApp.getActive().getSheetByName(name); if (!sh || sh.getLastRow() < 3) return [];
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.removed_at);
+}
+function deskRemoved() { return { units: removedRows('Units'), plates: removedRows('Plates'), items: removedRows('OpenItems') }; }
+function deskVios() {
+  return readTab('Violations').map(v => ({ violation_id: v.violation_id, serial: v.serial, datetime: v.datetime, type: v.type, notes: v.notes, reported_by: v.reported_by,
+    resolved: v.resolved, close_note: v.close_note || '', closed_by: v.closed_by || '', closed_at: v.closed_at || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length }));
+}
+// Marks (or clears) the removed columns on the rows that match. match gets the row object with _row.
+function setRemoved(name, match, s, reason, restore) {
+  const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return [];
+  const sh = ensureCols(sh0, REMOVE_COLS.map(d => d[0]), REMOVE_COLS.map(d => d[1])); const col = headerMap(sh);
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(); const keys = vals[0].map(k => String(k).trim());
+  const now = thaiNow(), by = s.name + ' (' + s.user_id + ')', done = [];
+  vals.slice(2).forEach((r, i) => {
+    const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); });
+    if (!!o.removed_at !== !!restore || !match(o)) return;
+    sh.getRange(o._row, col.removed_at).setValue(restore ? '' : now); sh.getRange(o._row, col.removed_by).setValue(restore ? '' : by); sh.getRange(o._row, col.remove_reason).setValue(restore ? '' : reason);
+    done.push(o);
+  });
+  return done;
+}
+const plateLabel = p => [p.plate_letters, p.plate_number].filter(Boolean).join(' ') + (p.plate_province ? ' ' + p.plate_province : '');
+function removeDeskRecord(b, s) {
+  const reason = String(b.reason || '').trim(); if (REMOVE_REASONS.indexOf(reason) < 0) return { ok: false, error: 'กรุณาเลือกเหตุผลที่ลบ' };
+  const kind = String(b.kind || '');
+  if (kind === 'unit') {
+    const room = String(b.room_no || '').trim(); if (!unitMap()[room]) return { ok: false, error: 'ไม่พบห้องนี้ อาจถูกลบไปแล้ว' };
+    const held = readTab('Tags').filter(t => t.room_no === room && isHeld(t.tag_status)).map(t => t.serial);
+    if (held.length) return { ok: false, error: 'ห้อง ' + room + ' ยังมีป้าย ' + held.join(', ') + ' อยู่ เปลี่ยนสถานะป้ายหรือย้ายป้ายก่อน' };
+    const u = setRemoved('Units', o => o.room_no === room, s, reason);
+    const p = setRemoved('Plates', o => o.room_no === room, s, reason), it = setRemoved('OpenItems', o => o.room_no === room, s, reason);
+    logAccess(s, 'remove_record', '', room + ' | unit ' + (u[0] || {}).address_no + (p.length ? ' + ' + p.length + ' plates' : '') + (it.length ? ' + ' + it.length + ' items' : '') + ' | ' + reason);
+    return { ok: true, removed: u.length + p.length + it.length };
+  }
+  if (kind === 'plate') {
+    const row = +b.row || 0, room = String(b.room_no || '').trim();
+    const done = setRemoved('Plates', o => o._row === row && o.room_no === room, s, reason);
+    if (!done.length) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
+    logAccess(s, 'remove_record', '', room + ' | plate ' + plateLabel(done[0]) + ' | ' + reason);
+    return { ok: true, removed: 1 };
+  }
+  if (kind === 'item') {
+    const id = String(b.item_id || '').trim();
+    const done = setRemoved('OpenItems', o => o.item_id === id, s, reason);
+    if (!done.length) return { ok: false, error: 'ไม่พบงานติดตามนี้ อาจถูกลบไปแล้ว' };
+    logAccess(s, 'remove_record', done[0].serial || '', done[0].room_no + ' | item ' + id + ' | ' + reason);
+    return { ok: true, removed: 1 };
+  }
+  return { ok: false, error: 'kind' };
+}
+function restoreDeskRecord(b, s) {
+  const kind = String(b.kind || '');
+  if (kind === 'unit') {
+    const room = String(b.room_no || '').trim();
+    if (unitMap()[room]) return { ok: false, error: 'มีห้อง ' + room + ' อยู่ในทะเบียนแล้ว กู้คืนซ้ำไม่ได้' };
+    const gone = removedRows('Units').filter(o => o.room_no === room); if (!gone.length) return { ok: false, error: 'ไม่พบห้องที่ลบไว้' };
+    const at = gone[gone.length - 1].removed_at;
+    const u = setRemoved('Units', o => o.room_no === room && o._row === gone[gone.length - 1]._row, s, '', true);
+    const p = setRemoved('Plates', o => o.room_no === room && o.removed_at === at, s, '', true), it = setRemoved('OpenItems', o => o.room_no === room && o.removed_at === at, s, '', true);
+    logAccess(s, 'restore_record', '', room + ' | unit ' + (u[0] || {}).address_no + (p.length ? ' + ' + p.length + ' plates' : '') + (it.length ? ' + ' + it.length + ' items' : ''));
+    return { ok: true, restored: u.length + p.length + it.length };
+  }
+  if (kind === 'plate') {
+    const row = +b.row || 0;
+    const gone = removedRows('Plates').find(o => o._row === row); if (!gone) return { ok: false, error: 'ไม่พบทะเบียนที่ลบไว้' };
+    if (!unitMap()[gone.room_no]) return { ok: false, error: 'ห้อง ' + gone.room_no + ' ถูกลบอยู่ กู้คืนห้องก่อน' };
+    const done = setRemoved('Plates', o => o._row === row, s, '', true);
+    logAccess(s, 'restore_record', '', done[0].room_no + ' | plate ' + plateLabel(done[0]));
+    return { ok: true, restored: 1 };
+  }
+  if (kind === 'item') {
+    const id = String(b.item_id || '').trim();
+    const gone = removedRows('OpenItems').find(o => o.item_id === id); if (!gone) return { ok: false, error: 'ไม่พบงานติดตามที่ลบไว้' };
+    if (!unitMap()[gone.room_no]) return { ok: false, error: 'ห้อง ' + gone.room_no + ' ถูกลบอยู่ กู้คืนห้องก่อน' };
+    setRemoved('OpenItems', o => o.item_id === id, s, '', true);
+    logAccess(s, 'restore_record', gone.serial || '', gone.room_no + ' | item ' + id);
+    return { ok: true, restored: 1 };
+  }
+  return { ok: false, error: 'kind' };
+}
+// New blank ป้าย serials (status ยังไม่ออก, no unit), numbered after the highest of that type. Up to 20 at a time.
+function addSerials(b, s) {
+  const type = String(b.type || '').toUpperCase(), n = parseInt(b.count, 10);
+  if (!TYPE_INFO[type]) return { ok: false, error: 'ประเภทป้ายต้องเป็น CO, MO, CR, MR หรือ OR' };
+  if (!(n >= 1 && n <= 20)) return { ok: false, error: 'เพิ่มได้ครั้งละ 1 ถึง 20 เลข' };
+  const sh = SpreadsheetApp.getActive().getSheetByName('Tags'); const col = headerMap(sh);
+  const all = sh.getLastRow() >= 3 ? sh.getRange(3, col.serial, sh.getLastRow() - 2, 1).getDisplayValues().map(r => String(r[0]).trim()) : [];
+  const re = new RegExp('^' + type + '(\\d{3})$');
+  const max = all.reduce((m, x) => { const g = x.match(re); return g ? Math.max(m, +g[1]) : m; }, 0);
+  if (max + n > 999) return { ok: false, error: 'เลขป้าย ' + type + ' เกิน 999' };
+  const rows = [], made = [];
+  for (let i = 1; i <= n; i++) { const serial = type + ('00' + (max + i)).slice(-3); made.push(serial); rows.push(newTagRow(col, sh.getLastColumn(), serial, Object.assign({ tag_status: 'ยังไม่ออก' }, type === 'OR' ? { vehicle_no: '2' } : {}))); }
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  logAccess(s, 'add_serials', made.join(','), made[0] + ' ถึง ' + made[made.length - 1]);
+  return { ok: true, serials: made };
 }

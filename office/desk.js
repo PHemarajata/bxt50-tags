@@ -1,17 +1,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Desktop office page (office/): the juristic office keeps the parking registry here.
+// Office portal (office/): the juristic office keeps the parking registry here, on a computer.
 //
 // Who can do what (enforced again by the Apps Script):
-//   office     reads and writes units, tags, plates on file and follow-ups
-//   committee  reads everything, writes nothing
+//   office     reads and writes units, tags, plates on file, follow-ups and violations, removes and restores records
+//   committee  reads everything, including the change log, writes nothing
 //   guard      cannot use this page (the phone app is for scanning and violations)
-// Tag status, plates and every other registry change happen only here, on a computer.
-// The phone app no longer issues or edits tags.
+// Tag status, plates and every other registry change happen only here. The phone app does not issue or edit tags.
 //
-// Data: the same Apps Script as the phone app (config.js), actions deskData, updateUnit,
-// updateTag, savePlate and saveOpenItem, all sent with client: 'desk'. The script checks the
-// committee's rules (one side per unit, one vehicle per tenant, orange tag only next to CO or MO,
-// no new tag for a unit in arrears) and refuses a save that breaks them, with a Thai message.
+// Sign-in: the same personal PINs as the phone app. Data: the same Apps Script (config.js), actions deskData, deskLog,
+// updateUnit, updateTag, savePlate, saveOpenItem, removeDeskRecord, restoreDeskRecord, addSerials (sent with
+// client: 'desk') and updateViolation. The script checks the committee's rules (one side per unit, one vehicle per
+// unit, orange tag only next to CO or MO, no new tag for a unit in arrears) and refuses a save that breaks them.
+//
+// Nothing is deleted. A removal marks the row removed (who, when, why), it drops out of every list, and the office
+// can restore it from the รายการที่ลบ tab. Every change is in the Access tab, which the ประวัติการแก้ไข tab reads.
 // A parking tag is always ป้าย. คูปอง is kept for future single-use parking coupons.
 // ─────────────────────────────────────────────────────────────────────────────
 import CONFIG from '../config.js';
@@ -22,10 +24,12 @@ const html = htm.bind((t, p, ...c) => React.createElement(t, p && typeof p.style
 const { useState, useEffect, useMemo, useRef } = React;
 const URL_ = (CONFIG.scriptUrl || '').trim();
 const KEY = CONFIG.writeKey;
+const PORTAL_SCRIPT_V = 5; // removals, change log and new serials need script v5
 const ARREARS = 'ค้างชำระค่าส่วนกลาง', OWNER = 'เจ้าของร่วม', TENANT = 'ผู้เช่า';
 const NOT_HELD = ['', 'ยังไม่ออก', 'ยกเลิก', 'คืนแล้ว', 'สูญหาย', 'หมดอายุ'];
 const held = t => NOT_HELD.indexOf((t.tag_status || '').trim()) < 0;
 const type = t => (t.serial || '').slice(0, 2).toUpperCase();
+const TYPES = ['CO', 'MO', 'CR', 'MR', 'OR'];
 const TYPE_TH = { CO: 'CO · รถยนต์เจ้าของร่วม', MO: 'MO · มอเตอร์ไซค์เจ้าของร่วม', CR: 'CR · รถยนต์ผู้เช่า', MR: 'MR · มอเตอร์ไซค์ผู้เช่า', OR: 'OR · ป้ายส้ม (คันที่ 2 เช่าจอด)' };
 // Sign-out after this many minutes with no activity. The script sends its own number (IDLE_MINUTES) at sign-in,
 // so the phone app and this page stay the same. 60 if the script sends none (P, 13 Dec 2026).
@@ -36,6 +40,22 @@ const tenantName = u => [u.tenant_title, u.tenant_first_name, u.tenant_last_name
 const plateText = t => [t.plate_letters && t.plate_number ? t.plate_letters + ' ' + t.plate_number : t.plate, t.plate_province].filter(Boolean).join(' · ');
 const roomSort = (a, b) => (+a.room_no || 0) - (+b.room_no || 0);
 const houseNo = h => +String(h || '').split('/')[1] || 0;
+// Always the house number with the room next to it, the way the office says it: 3/34 ห้อง 303.
+const unitLabel = (u, room) => u ? (u.address_no ? u.address_no + ' ห้อง ' + u.room_no : 'ห้อง ' + u.room_no) : room ? 'ห้อง ' + room : '';
+const yes = v => /^(ใช่|yes|y|true|1)$/i.test(String(v || '').trim());
+// What the office still has to fill in for a unit (same rules the script checks before a tag is issued).
+function missing(u, tags) {
+  const m = [], has = k => String(u[k] || '').trim() !== '';
+  if (!has('owner_company') && !(has('owner_first_name') && has('owner_last_name'))) m.push('ชื่อเจ้าของ');
+  if (!has('owner_phone')) m.push('เบอร์เจ้าของ');
+  if (!has('resident_type')) m.push('ผู้อยู่อาศัย');
+  if (tags.some(t => held(t) && /^(CR|MR)/.test(t.serial))) {
+    if (!has('tenant_first_name') || !has('tenant_last_name')) m.push('ชื่อผู้เช่า');
+    if (!has('tenant_phone')) m.push('เบอร์ผู้เช่า');
+    if (!has('lease_end')) m.push('วันสิ้นสุดสัญญาเช่า');
+  }
+  return m;
+}
 
 // ── Apps Script calls. A timed-out session signs in again with the PIN kept in memory for this tab. ──
 const session = { token: '', pin: '', user: null };
@@ -48,15 +68,45 @@ async function call(body) {
   }
   return j;
 }
-const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: 'ใส่ PIN ผิดหลายครั้ง ระบบพักการเข้าสู่ระบบ 15 นาที', 'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้', 'desk only': 'แก้ไขได้จากหน้าสำนักงานบนคอมพิวเตอร์เท่านั้น', session: 'หมดเวลาใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'unknown action': 'สคริปต์ยังเป็นเวอร์ชันเก่า กรุณา deploy register/apps-script.gs เวอร์ชันล่าสุด' };
+const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: 'ใส่ PIN ผิดหลายครั้ง ระบบพักการเข้าสู่ระบบ 15 นาที', 'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้', 'desk only': 'แก้ไขได้จากหน้าสำนักงานบนคอมพิวเตอร์เท่านั้น', session: 'หมดเวลาใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'unknown action': 'สคริปต์ยังเป็นเวอร์ชันเก่า กรุณา deploy register/apps-script.gs เวอร์ชันล่าสุด', 'not found': 'ไม่พบรายการนี้ อาจถูกแก้หรือลบไปแล้ว กรุณาโหลดใหม่' };
 const errText = e => ERR[e] || e || 'บันทึกไม่สำเร็จ';
+
+// ── Unsaved edits: every form with changes registers here, so leaving the unit or the page asks first. ──
+const dirty = new Set();
+function useDirty(id, isDirty) { useEffect(() => { if (isDirty) dirty.add(id); else dirty.delete(id); return () => dirty.delete(id); }, [id, isDirty]); }
+window.addEventListener('beforeunload', e => { if (dirty.size) { e.preventDefault(); e.returnValue = ''; } });
+
+// ── Confirmation box (no browser pop-ups). ask({ title, body, ok, danger, reasons }) resolves to { ok, reason }. ──
+let askBox = null;
+const ask = o => new Promise(res => askBox ? askBox({ ...o, res }) : res({ ok: false }));
+function ConfirmHost() {
+  const [o, setO] = useState(null), [reason, setReason] = useState('');
+  useEffect(() => { askBox = x => { setReason(''); setO(x); }; return () => { askBox = null; }; }, []);
+  if (!o) return null;
+  const done = ok => { o.res({ ok, reason }); setO(null); };
+  return html`<div class="modal-bg" onClick=${e => e.target === e.currentTarget && done(false)}><div class="modal" role="dialog" aria-modal="true">
+    <h2>${o.title}</h2>${o.body && html`<div class="modal-body">${o.body}</div>`}
+    ${o.reasons && html`<label class="f" style="margin-top:10px">เหตุผล<select value=${reason} onChange=${e => setReason(e.target.value)} autofocus><option value="">— เลือกเหตุผล —</option>${o.reasons.map(r => html`<option value=${r}>${r}</option>`)}</select></label>`}
+    <div class="actions" style="justify-content:flex-end;margin-top:14px"><button onClick=${() => done(false)}>ยกเลิก</button>
+      <button class=${o.danger ? 'danger' : 'primary'} disabled=${o.reasons && !reason} onClick=${() => done(true)}>${o.ok || 'ตกลง'}</button></div>
+  </div></div>`;
+}
+// Short notice at the bottom of the screen, for a save whose card closes afterwards (a removal).
+let toastBox = null;
+const toast = t => toastBox && toastBox(t);
+function ToastHost() {
+  const [t, setT] = useState('');
+  useEffect(() => { let timer; toastBox = x => { setT(x); clearTimeout(timer); timer = setTimeout(() => setT(''), 5000); }; return () => { toastBox = null; }; }, []);
+  return t ? html`<div class="toast" role="status">${t}</div>` : null;
+}
+const leaveOk = async () => !dirty.size || (await ask({ title: 'มีข้อมูลที่ยังไม่บันทึก', body: 'ถ้าไปต่อ การแก้ไขที่ยังไม่ได้กดบันทึกจะหายไป', ok: 'ทิ้งการแก้ไข', danger: true })).ok;
 
 // ── Small form helpers ──
 function Field({ label, k, form, set, list, ro, w, ph, area, mono }) {
   const v = form[k] ?? '';
   const on = e => set({ ...form, [k]: e.target.value });
   const input = list
-    ? html`<select value=${v} onChange=${on} disabled=${ro}>${['', ...list].map(o => html`<option value=${o}>${o || '—'}</option>`)}</select>`
+    ? html`<select value=${v} onChange=${on} disabled=${ro}>${['', ...(list.indexOf(v) < 0 && v ? [v] : []), ...list].map(o => html`<option value=${o}>${o || '—'}</option>`)}</select>`
     : area ? html`<textarea rows="2" value=${v} onChange=${on} disabled=${ro} placeholder=${ph || ''}></textarea>`
     : html`<input value=${v} onChange=${on} disabled=${ro} placeholder=${ph || ''} class=${mono ? 'mono' : ''} />`;
   return html`<label class=${'f ' + (w || '')}>${label}${input}</label>`;
@@ -64,13 +114,21 @@ function Field({ label, k, form, set, list, ro, w, ph, area, mono }) {
 const Msg = ({ m }) => m ? html`<div class=${'msg ' + (m.ok ? 'ok' : 'bad')}>${m.text}</div>` : null;
 function useSaver(reload) {
   const [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
-  const save = async (body, okText) => {
+  const save = async (body, okText, gone) => {
     setBusy(true); setMsg(null);
-    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error)); setMsg({ ok: true, text: okText }); await reload(); return j; }
+    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error)); setMsg({ ok: true, text: okText }); if (gone) toast(okText); await reload(); return j; }
     catch (e) { setMsg({ ok: false, text: e.message }); return null; }
     finally { setBusy(false); }
   };
   return { msg, busy, save, setMsg };
+}
+// Keeps a form in step with the record, but only when the record itself changed (not on every reload),
+// so saving one part of a unit does not wipe what was typed in another part.
+function useForm(rec, pick) {
+  const sig = JSON.stringify(pick(rec));
+  const [form, setForm] = useState(() => pick(rec));
+  useEffect(() => setForm(pick(rec)), [sig]);
+  return [form, setForm];
 }
 
 // ── Sign-in ──
@@ -88,7 +146,7 @@ function Login({ onIn }) {
     } catch (e) { setErr(e.message); setPin(''); } finally { setBusy(false); }
   };
   return html`<div class="login">
-    <h1>ทะเบียนป้ายจอดรถ</h1><p>หน้าสำหรับสำนักงานนิติฯ (บันทึก) และกรรมการ (ดูอย่างเดียว) ใช้บนคอมพิวเตอร์</p>
+    <h1>ทะเบียนป้ายจอดรถ</h1><p>หน้าสำหรับสำนักงานนิติฯ (บันทึก) และกรรมการ (ดูอย่างเดียว) ใช้บนคอมพิวเตอร์ ใช้ PIN เดียวกับแอปบนมือถือ</p>
     <input type="password" inputmode="numeric" autocomplete="off" value=${pin} maxlength="4" autofocus
       onChange=${e => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} onKeyDown=${e => e.key === 'Enter' && go()} />
     <button class="primary" style="width:100%" disabled=${busy} onClick=${go}>${busy ? 'กำลังตรวจสอบ…' : 'เข้าสู่ระบบ'}</button>
@@ -97,74 +155,134 @@ function Login({ onIn }) {
   </div>`;
 }
 
-// ── One unit: details, tags, plates on file, follow-ups ──
-function UnitPanel({ unit, data, ro, reload }) {
+// ── One unit: details, tags, plates on file, follow-ups, violations, change log ──
+const UNIT_KEYS = ['address_no', 'resident_type', 'common_fee_status', 'developer_owned', 'juristic_priority', 'owner_title', 'owner_first_name', 'owner_last_name', 'owner_company', 'owner_phone', 'owner_phone_2',
+  'tenant_title', 'tenant_first_name', 'tenant_last_name', 'tenant_phone', 'tenant_phone_2', 'lease_end', 'notes'];
+const pickUnit = u => Object.fromEntries(UNIT_KEYS.map(k => [k, u[k] || '']));
+function UnitForm({ form, setForm, lists, ro, isNew }) {
+  const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
+  const rented = form.resident_type === TENANT;
+  return html`<div>
+    <div class="grid">
+      ${isNew && html`${F('เลขห้อง', 'room_no', { mono: true, ph: '303' })} ${F('บ้านเลขที่', 'address_no', { mono: true, ph: '3/34' })}`}
+      ${F('ผู้อยู่อาศัย', 'resident_type', { list: [OWNER, TENANT] })}
+      ${F('ค่าส่วนกลาง', 'common_fee_status', { list: ['ชำระปกติ', ARREARS] })}
+      ${F('ห้องโครงการ', 'developer_owned', { list: ['ใช่', 'ไม่'] })}
+      ${F('งานด่วนนิติฯ', 'juristic_priority', { list: lists.priorities })}
+    </div>
+    <h3>เจ้าของร่วม (ต้องมีเสมอ)</h3>
+    <div class="grid">
+      ${F('คำนำหน้า', 'owner_title', { list: lists.titles })} ${F('ชื่อ', 'owner_first_name')} ${F('นามสกุล', 'owner_last_name', { w: 'w2' })}
+      ${F('หรือชื่อนิติบุคคล (บริษัท)', 'owner_company', { w: 'w2' })} ${F('โทรศัพท์เจ้าของ', 'owner_phone', { mono: true, ph: '081-234-5678' })} ${F('โทรศัพท์เจ้าของ 2', 'owner_phone_2', { mono: true })}
+    </div>
+    ${rented && html`<h3>ผู้เช่า (ต้องมีเมื่อผู้เช่ามีรถ)</h3>
+    <div class="grid">
+      ${F('คำนำหน้า', 'tenant_title', { list: lists.titles })} ${F('ชื่อ', 'tenant_first_name')} ${F('นามสกุล', 'tenant_last_name', { w: 'w2' })}
+      ${F('โทรศัพท์ผู้เช่า', 'tenant_phone', { mono: true })} ${F('โทรศัพท์ผู้เช่า 2', 'tenant_phone_2', { mono: true })} ${F('สิ้นสุดสัญญาเช่า', 'lease_end', { ph: '31 ธ.ค. 70', w: 'w2' })}
+    </div>`}
+    <div class="grid" style="margin-top:8px">${F('หมายเหตุ (ใช้เมื่อไม่มีช่องที่ตรง)', 'notes', { w: 'w4', area: true })}</div>
+  </div>`;
+}
+function UnitPanel({ unit, data, ro, reload, portal }) {
   const lists = data.lists;
-  const [form, setForm] = useState(unit);
-  useEffect(() => setForm(unit), [unit]);
-  const s = useSaver(reload);
+  const [form, setForm] = useForm(unit, pickUnit);
+  const s = useSaver(reload), rm = useSaver(reload);
   const tags = data.tags.filter(t => t.room_no === unit.room_no).sort((a, b) => (held(b) - held(a)) || a.serial.localeCompare(b.serial));
   const plates = data.plates.filter(p => p.room_no === unit.room_no);
   const items = data.items.filter(i => i.room_no === unit.room_no).sort((a, b) => (a.item_state === 'ปิด') - (b.item_state === 'ปิด'));
-  const rented = form.resident_type === TENANT;
-  const changed = Object.keys(form).filter(k => !k.startsWith('_') && (form[k] ?? '') !== (unit[k] ?? ''));
+  const serials = tags.map(t => t.serial);
+  const vios = (data.vios || []).filter(v => serials.indexOf(v.serial) >= 0).sort((a, b) => yes(a.resolved) - yes(b.resolved));
+  const changed = UNIT_KEYS.filter(k => (form[k] ?? '') !== (unit[k] ?? ''));
+  useDirty('unit:' + unit.room_no, changed.length > 0);
   const saveUnit = () => s.save({ action: 'updateUnit', room_no: unit.room_no, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกข้อมูลห้องแล้ว');
-  const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
+  const heldNow = tags.filter(held);
+  const removeUnit = async () => {
+    const a = await ask({ title: 'ลบ ' + unitLabel(unit) + ' ออกจากทะเบียน?', danger: true, ok: 'ลบห้องนี้', reasons: data.remove_reasons,
+      body: html`<p>ห้องนี้จะหายจากทุกรายการ พร้อมทะเบียนในประวัติ ${plates.length} รายการ และงานติดตาม ${items.length} รายการของห้องนี้</p><p class="small">ไม่ได้ลบจริง กู้คืนได้จากแท็บรายการที่ลบ ใช้เมื่อบันทึกห้องผิดหรือซ้ำเท่านั้น</p>` });
+    if (a.ok) await rm.save({ action: 'removeDeskRecord', kind: 'unit', room_no: unit.room_no, reason: a.reason }, 'ลบ ' + unitLabel(unit) + ' แล้ว', true);
+  };
+  const missingNow = missing(unit, tags);
   return html`<div>
     <div class="card">
-      <h2>ห้อง ${unit.room_no} · บ้านเลขที่ ${unit.address_no} ${unit.common_fee_status === ARREARS && html`<span class="pill bad">ค้างชำระค่าส่วนกลาง · ป้ายถูกระงับ</span>`}</h2>
-      <div class="grid">
-        ${F('ผู้อยู่อาศัย', 'resident_type', { list: [OWNER, TENANT] })}
-        ${F('ค่าส่วนกลาง', 'common_fee_status', { list: ['ชำระปกติ', ARREARS] })}
-        ${F('ห้องโครงการ', 'developer_owned', { list: ['ใช่', 'ไม่'] })}
-        ${F('งานด่วนนิติฯ', 'juristic_priority', { list: lists.priorities })}
-      </div>
-      <h3>เจ้าของร่วม (ต้องมีเสมอ)</h3>
-      <div class="grid">
-        ${F('คำนำหน้า', 'owner_title', { list: lists.titles })} ${F('ชื่อ', 'owner_first_name')} ${F('นามสกุล', 'owner_last_name', { w: 'w2' })}
-        ${F('หรือชื่อนิติบุคคล (บริษัท)', 'owner_company', { w: 'w2' })} ${F('โทรศัพท์เจ้าของ', 'owner_phone', { mono: true, ph: '081-234-5678' })} ${F('โทรศัพท์เจ้าของ 2', 'owner_phone_2', { mono: true })}
-      </div>
-      ${rented && html`<h3>ผู้เช่า (ต้องมีเมื่อผู้เช่ามีรถ)</h3>
-      <div class="grid">
-        ${F('คำนำหน้า', 'tenant_title', { list: lists.titles })} ${F('ชื่อ', 'tenant_first_name')} ${F('นามสกุล', 'tenant_last_name', { w: 'w2' })}
-        ${F('โทรศัพท์ผู้เช่า', 'tenant_phone', { mono: true })} ${F('โทรศัพท์ผู้เช่า 2', 'tenant_phone_2', { mono: true })} ${F('สิ้นสุดสัญญาเช่า', 'lease_end', { ph: '31 ธ.ค. 70', w: 'w2' })}
-      </div>`}
-      <div class="grid" style="margin-top:8px">${F('หมายเหตุ (ใช้เมื่อไม่มีช่องที่ตรง)', 'notes', { w: 'w4', area: true })}</div>
+      <div class="head"><h2>${unitLabel(unit)}</h2>
+        ${unit.common_fee_status === ARREARS && html`<span class="pill bad">ค้างชำระค่าส่วนกลาง · ป้ายถูกระงับ</span>`}
+        ${missingNow.length ? html`<span class="pill warn">ยังขาด: ${missingNow.join(', ')}</span>` : ''}</div>
+      <${UnitForm} form=${form} setForm=${setForm} lists=${lists} ro=${ro} />
       ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${saveUnit}>บันทึกข้อมูลห้อง</button>
-        <span class="small">${changed.length ? 'แก้ไข ' + changed.length + ' ช่อง' : 'ยังไม่มีการแก้ไข'} · แก้ไขล่าสุด ${unit.updated_at || '—'} ${unit.updated_by || ''}</span></div>`}
-      <${Msg} m=${s.msg} />
+        ${changed.length ? html`<button disabled=${s.busy} onClick=${() => setForm(pickUnit(unit))}>ยกเลิกการแก้ไข</button>` : ''}
+        <span class="small">${changed.length ? 'แก้ไข ' + changed.length + ' ช่อง ยังไม่ได้บันทึก' : 'ยังไม่มีการแก้ไข'} · แก้ไขล่าสุด ${unit.updated_at || '—'} ${unit.updated_by || ''}</span>
+        <span class="sp"></span>${portal && html`<button class="link-danger" disabled=${rm.busy || heldNow.length > 0} title=${heldNow.length ? 'ห้องนี้ยังมีป้าย ' + heldNow.map(t => t.serial).join(', ') : ''} onClick=${removeUnit}>ลบห้องนี้</button>`}</div>`}
+      <${Msg} m=${s.msg} /><${Msg} m=${rm.msg} />
     </div>
 
-    <div class="card"><h2>ป้ายของห้องนี้</h2>
+    <div class="card"><h2>ป้ายและรถของห้องนี้</h2>
       ${tags.length ? tags.map(t => html`<${TagForm} key=${t.serial} tag=${t} data=${data} ro=${ro} reload=${reload} />`) : html`<p class="small">ยังไม่มีป้าย</p>`}
       ${!ro && html`<${IssueTag} unit=${unit} data=${data} reload=${reload} />`}
     </div>
 
     <div class="card"><h2>ทะเบียนรถที่มีในประวัติ (ไม่มีป้ายปัจจุบัน)</h2>
-      ${plates.length ? html`<table><tr><th>ทะเบียน</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่ถอดออก</th></tr>
-        ${plates.map(p => html`<tr><td class="mono">${plateText(p) || '—'}</td><td>${p.vehicle_class || '—'}</td><td><span class=${'pill ' + (p.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${p.plate_state}</span></td><td class="small">${p.source}</td><td>${p.removed_on}</td></tr>`)}</table>` : html`<p class="small">ไม่มี</p>`}
+      ${plates.length ? html`<table><tr><th>ทะเบียน</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่ถอดออก</th><th></th></tr>
+        ${plates.map(p => html`<${PlateRow} key=${p._row} p=${p} lists=${lists} ro=${ro} portal=${portal} reasons=${data.remove_reasons} reload=${reload} />`)}</table>` : html`<p class="small">ไม่มี</p>`}
       ${!ro && html`<${AddPlate} unit=${unit} lists=${lists} reload=${reload} />`}
     </div>
 
     <div class="card"><h2>งานติดตามของห้องนี้</h2>
-      ${items.length ? items.map(i => html`<${ItemRow} key=${i.item_id} item=${i} ro=${ro} reload=${reload} />`) : html`<p class="small">ไม่มี</p>`}
-      ${!ro && html`<${AddItem} room=${unit.room_no} lists=${lists} reload=${reload} />`}
+      ${items.length ? items.map(i => html`<${ItemRow} key=${i.item_id} item=${i} ro=${ro} portal=${portal} reasons=${data.remove_reasons} reload=${reload} />`) : html`<p class="small">ไม่มี</p>`}
+      ${!ro && html`<${AddItem} room=${unit.room_no} serials=${serials} lists=${lists} reload=${reload} />`}
     </div>
+
+    <div class="card"><h2>ความผิดที่บันทึกไว้ (ป้ายของห้องนี้)</h2>
+      ${vios.length ? vios.map(v => html`<${VioRow} key=${v.violation_id} v=${v} ro=${ro} reload=${reload} />`) : html`<p class="small">ไม่มี</p>`}
+      <p class="small">รายงานความผิดใหม่ทำจากแอปบนมือถือ เพราะต้องมีรูปถ่ายอย่างน้อย 1 รูป</p>
+    </div>
+
+    ${portal && html`<${UnitLog} unit=${unit} data=${data} />`}
+  </div>`;
+}
+
+// New unit. The script refuses a house number that already exists and asks for the owner's name.
+function AddUnit({ data, reload, done }) {
+  const blank = Object.fromEntries(['room_no', ...UNIT_KEYS].map(k => [k, ''])); blank.common_fee_status = 'ชำระปกติ'; blank.resident_type = OWNER;
+  const [form, setForm] = useState(blank);
+  const s = useSaver(reload);
+  useDirty('unit:new', Object.keys(form).some(k => form[k] !== blank[k]));
+  const room = String(form.room_no).trim();
+  const taken = data.units.some(u => u.room_no === room);
+  const go = async () => {
+    const fields = Object.fromEntries(UNIT_KEYS.filter(k => form[k] !== '').map(k => [k, form[k]]));
+    const j = await s.save({ action: 'updateUnit', room_no: room, fields }, 'เพิ่ม ' + unitLabel({ room_no: room, address_no: form.address_no }) + ' แล้ว');
+    if (j) { dirty.delete('unit:new'); done(room); }
+  };
+  return html`<div class="card"><h2>เพิ่มห้องใหม่</h2>
+    <p class="small">ใช้เมื่อห้องนี้ยังไม่มีในทะเบียน (ทะเบียนมีอยู่แล้ว ${data.units.length} ห้อง) ห้องที่มีอยู่แล้วให้แก้จากรายการทางซ้าย</p>
+    <${UnitForm} form=${form} setForm=${setForm} lists=${data.lists} isNew=${true} />
+    <div class="actions"><button class="accent" disabled=${s.busy || !/^\d+$/.test(room) || taken || !form.address_no.trim()} onClick=${go}>เพิ่มห้อง</button>
+      <button onClick=${async () => { if (await leaveOk()) { dirty.delete('unit:new'); done(''); } }}>ยกเลิก</button>
+      ${taken && html`<span class="small" style="color:#B3261E">มีห้อง ${room} อยู่แล้ว</span>`}</div>
+    <${Msg} m=${s.msg} />
   </div>`;
 }
 
 const TAG_KEYS = ['tag_status', 'plate_letters', 'plate_number', 'plate_province', 'plate_temporary', 'make', 'model', 'colour', 'fuel', 'issue_date', 'expiry_date', 'previous_serial', 'parking_rent_baht', 'parking_rent_start', 'second_vehicle_fee_paid_through', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
+const pickTag = t => Object.fromEntries(TAG_KEYS.map(k => [k, t[k] || '']));
 function TagForm({ tag, data, ro, reload }) {
-  const pick = t => Object.fromEntries(TAG_KEYS.map(k => [k, t[k] || '']));
-  const [form, setForm] = useState(pick(tag));
-  useEffect(() => setForm(pick(tag)), [tag]);
+  const [form, setForm] = useForm(tag, pickTag);
   const s = useSaver(reload);
   const ty = type(tag), isOR = ty === 'OR', car = ty[0] === 'C';
   const changed = TAG_KEYS.filter(k => (form[k] ?? '') !== (tag[k] || ''));
+  useDirty('tag:' + tag.serial, changed.length > 0);
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
   const st = tag.parking_suspended === 'ใช่' && held(tag) ? html`<span class="pill bad">ระงับสิทธิ์จอด</span>` : '';
-  return html`<div class=${'tag' + (isOR ? ' or' : '')}>
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><b class="mono" style="font-size:15px">${tag.serial}</b><span class="small">${TYPE_TH[ty] || ty}</span>
+  const save = async () => {
+    if (held(tag) && !held(form)) {
+      const a = await ask({ title: 'เปลี่ยนป้าย ' + tag.serial + ' เป็น "' + (form.tag_status || 'ไม่มีสถานะ') + '"?', ok: 'เปลี่ยนสถานะ', danger: true,
+        body: html`<p>ป้ายนี้จะไม่ใช้งานอีก รปภ. สแกนแล้วจะเห็นว่าป้ายใช้ไม่ได้ และห้อง ${unitLabel({ room_no: tag.room_no, address_no: tag.address_no })} ออกป้ายใหม่ได้</p>` });
+      if (!a.ok) return;
+    }
+    s.save({ action: 'updateTag', serial: tag.serial, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกป้าย ' + tag.serial + ' แล้ว');
+  };
+  return html`<div class=${'tag' + (isOR ? ' or' : '') + (held(tag) ? '' : ' off')}>
+    <div class="head"><b class="mono" style="font-size:15px">${tag.serial}</b><span class="small">${TYPE_TH[ty] || ty}</span>
       <span class=${'pill ' + (held(tag) ? 'ok' : 'muted')}>${tag.tag_status || 'ยังไม่ออก'}</span>${st}${tag.plate_temporary === 'ใช่' && html`<span class="pill warn">ป้ายแดง</span>`}</div>
     <div class="grid">
       ${F('สถานะป้าย', 'tag_status', { list: data.lists.tag_status })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })} ${F('จังหวัด', 'plate_province', { ph: 'กรุงเทพมหานคร' })}
@@ -174,25 +292,42 @@ function TagForm({ tag, data, ro, reload }) {
       ${car ? F('อนุญาตช่องผู้พิการ', 'disabled_parking_ok', { list: ['ใช่', 'ไม่'] }) : F('อนุญาตช่องบิ๊กไบค์', 'big_bike_ok', { list: ['ใช่', 'ไม่'] })}
       ${F('หมายเหตุ', 'notes', { w: 'w4' })}
     </div>
-    ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${() => s.save({ action: 'updateTag', serial: tag.serial, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกป้าย ' + tag.serial + ' แล้ว')}>บันทึกป้าย</button>
-      <span class="small">แก้ไขล่าสุด ${tag.updated_at || '—'} ${tag.updated_by || ''}</span></div>`}
+    ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${save}>บันทึกป้าย</button>
+      ${changed.length ? html`<button disabled=${s.busy} onClick=${() => setForm(pickTag(tag))}>ยกเลิกการแก้ไข</button>` : ''}
+      <span class="small">แก้ไขล่าสุด ${tag.updated_at || '—'} ${tag.updated_by || ''}</span><span class="sp"></span>
+      <${MoveTag} tag=${tag} data=${data} save=${s.save} busy=${s.busy} /></div>`}
     <${Msg} m=${s.msg} />
   </div>`;
+}
+// Moves a ป้าย to another unit (a tag recorded on the wrong unit). The script checks the rules for the new unit.
+function MoveTag({ tag, data, save, busy }) {
+  const [to, setTo] = useState('');
+  const units = useMemo(() => data.units.filter(u => u.room_no !== tag.room_no).sort((a, b) => houseNo(a.address_no) - houseNo(b.address_no) || roomSort(a, b)), [data]);
+  const go = async () => {
+    const u = units.find(x => x.room_no === to); if (!u) return;
+    const a = await ask({ title: 'ย้ายป้าย ' + tag.serial + ' ไป ' + unitLabel(u) + '?', ok: 'ย้ายป้าย',
+      body: html`<p>จาก ${unitLabel({ room_no: tag.room_no, address_no: tag.address_no })} ไป ${unitLabel(u)} ทะเบียนรถและข้อมูลรถบนป้ายย้ายไปด้วย</p><p class="small">ระบบตรวจกติกาของห้องใหม่ก่อนบันทึก (ค้างส่วนกลาง ฝ่ายเจ้าของหรือผู้เช่า รถ 1 คันต่อห้อง)</p>` });
+    if (a.ok && await save({ action: 'updateTag', serial: tag.serial, fields: { room_no: u.room_no, address_no: u.address_no } }, 'ย้ายป้าย ' + tag.serial + ' ไป ' + unitLabel(u) + ' แล้ว')) setTo('');
+  };
+  return html`<span class="move"><select value=${to} onChange=${e => setTo(e.target.value)} disabled=${busy}><option value="">ย้ายไปห้อง…</option>${units.map(u => html`<option value=${u.room_no}>${unitLabel(u)}</option>`)}</select>
+    <button disabled=${busy || !to} onClick=${go}>ย้าย</button></span>`;
 }
 
 // Assigns a blank serial (status ยังไม่ออก, no unit) to this unit. The script checks the rules.
 function IssueTag({ unit, data, reload }) {
   const side = unit.resident_type === TENANT ? ['CR', 'MR'] : ['CO', 'MO', 'OR'];
   const free = data.tags.filter(t => !t.room_no && !held(t) && side.indexOf(type(t)) >= 0).sort((a, b) => a.serial.localeCompare(b.serial));
-  const [f, setF] = useState({ serial: '', tag_status: 'รอรับ', plate_letters: '', plate_number: '', plate_province: '', parking_rent_baht: '1000', parking_rent_start: '' });
+  const blank = { serial: '', tag_status: 'รอรับ', plate_letters: '', plate_number: '', plate_province: '', parking_rent_baht: '1000', parking_rent_start: '' };
+  const [f, setF] = useState(blank);
   const s = useSaver(reload);
+  useDirty('issue:' + unit.room_no, !!(f.serial || f.plate_letters || f.plate_number));
   const isOR = f.serial.startsWith('OR');
   const go = async () => {
     const fields = { room_no: unit.room_no, address_no: unit.address_no, tag_status: f.tag_status, plate_letters: f.plate_letters, plate_number: f.plate_number, plate_province: f.plate_province, issue_date: today(), vehicle_no: isOR ? '2' : '1' };
     if (isOR) Object.assign(fields, { parking_rent_baht: f.parking_rent_baht, parking_rent_start: f.parking_rent_start });
     if (f.serial[1] === 'O' && !isOR) fields.expiry_date = '31 ธ.ค. ' + String(+(CONFIG.tagYear || 2570)).slice(2);
-    const j = await s.save({ action: 'updateTag', serial: f.serial, fields }, 'ออกป้าย ' + f.serial + ' ให้ห้อง ' + unit.room_no + ' แล้ว');
-    if (j) setF({ ...f, serial: '', plate_letters: '', plate_number: '' });
+    const j = await s.save({ action: 'updateTag', serial: f.serial, fields }, 'ออกป้าย ' + f.serial + ' ให้ ' + unitLabel(unit) + ' แล้ว');
+    if (j) setF(blank);
   };
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${f} set=${setF} ...${o} />`;
   return html`<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">+ ออกป้ายใหม่ให้ห้องนี้ (${unit.resident_type || 'ยังไม่ระบุผู้อยู่อาศัย'})</summary>
@@ -203,27 +338,57 @@ function IssueTag({ unit, data, reload }) {
       ${isOR && html`${F('ค่าเช่าจอด/เดือน (บาท)', 'parking_rent_baht', { mono: true })} ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start', { ph: '1 ธ.ค. 69' })}`}
     </div>
     <div class="actions"><button class="accent" disabled=${s.busy || !f.serial} onClick=${go}>ออกป้าย</button>
-      <span class="small">${free.length ? '' : 'ไม่มีเลขป้ายว่างของประเภทนี้ เพิ่มเลข OR ได้จากเมนู Tag Register ในชีต'}</span></div>
+      <span class="small">${free.length ? '' : 'ไม่มีเลขป้ายว่างของประเภทนี้ เพิ่มเลขป้ายว่างได้ในแท็บป้ายทั้งหมด'}</span></div>
     <${Msg} m=${s.msg} />
   </details>`;
 }
 function today() { const d = new Date(); return d.getDate() + ' ' + ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][d.getMonth()] + ' ' + String(d.getFullYear() + 543).slice(2); }
 
-function AddPlate({ unit, lists, reload }) {
-  const [f, setF] = useState({ room_no: unit.room_no, plate_letters: '', plate_number: '', plate_province: '', vehicle_class: '', plate_state: 'เกินสิทธิ์', source: 'สำนักงานนิติฯ', removed_on: '' });
+const PLATE_KEYS = ['plate_letters', 'plate_number', 'plate_province', 'vehicle_class', 'plate_state', 'removed_on'];
+const pickPlate = p => Object.fromEntries(PLATE_KEYS.map(k => [k, p[k] || '']));
+function PlateRow({ p, lists, ro, portal, reasons, reload }) {
+  const [edit, setEdit] = useState(false);
+  const [f, setF] = useForm(p, pickPlate);
   const s = useSaver(reload);
+  const changed = PLATE_KEYS.filter(k => f[k] !== (p[k] || ''));
+  useDirty('plate:' + p._row, edit && changed.length > 0);
+  const F = (k, o = {}) => html`<${Field} label="" k=${k} form=${f} set=${setF} ...${o} />`;
+  const remove = async () => {
+    const a = await ask({ title: 'ลบทะเบียน ' + (plateText(p) || '') + ' ออกจากประวัติ?', danger: true, ok: 'ลบ', reasons,
+      body: html`<p class="small">ใช้เมื่อบันทึกผิดหรือซ้ำ รถที่ถอดออกแล้วให้เปลี่ยนสถานะเป็น "ถอดออกแล้ว" แทน กู้คืนได้จากแท็บรายการที่ลบ</p>` });
+    if (a.ok) await s.save({ action: 'removeDeskRecord', kind: 'plate', row: p._row, room_no: p.room_no, reason: a.reason }, 'ลบทะเบียน ' + plateText(p) + ' แล้ว', true);
+  };
+  if (edit) return html`<tr class="editing"><td><div style="display:flex;gap:4px">${F('plate_letters', { mono: true })}${F('plate_number', { mono: true })}</div>${F('plate_province')}</td>
+    <td>${F('vehicle_class', { list: ['รถยนต์', 'จักรยานยนต์'] })}</td><td>${F('plate_state', { list: lists.plate_states })}</td><td class="small">${p.source}</td><td>${F('removed_on')}</td>
+    <td><button class="primary" disabled=${s.busy || !changed.length || !f.plate_number} onClick=${async () => { if (await s.save({ action: 'savePlate', row: p._row, fields: { room_no: p.room_no, ...f } }, 'บันทึกทะเบียนแล้ว')) setEdit(false); }}>บันทึก</button>
+      <button onClick=${() => { setF(pickPlate(p)); setEdit(false); }}>ยกเลิก</button><${Msg} m=${s.msg} /></td></tr>`;
+  return html`<tr><td class="mono">${plateText(p) || '—'}</td><td>${p.vehicle_class || '—'}</td><td><span class=${'pill ' + (p.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${p.plate_state}</span></td><td class="small">${p.source}</td><td>${p.removed_on}</td>
+    <td class="nowrap">${!ro && html`<button onClick=${() => setEdit(true)}>แก้ไข</button>`} ${!ro && portal && html`<button class="link-danger" disabled=${s.busy} onClick=${remove}>ลบ</button>`}<${Msg} m=${s.msg && !s.msg.ok ? s.msg : null} /></td></tr>`;
+}
+function AddPlate({ unit, lists, reload }) {
+  const blank = { room_no: unit.room_no, plate_letters: '', plate_number: '', plate_province: '', vehicle_class: '', plate_state: 'เกินสิทธิ์', source: 'สำนักงานนิติฯ', removed_on: '' };
+  const [f, setF] = useState(blank);
+  const s = useSaver(reload);
+  useDirty('addplate:' + unit.room_no, !!(f.plate_letters || f.plate_number));
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${f} set=${setF} ...${o} />`;
   return html`<details style="margin-top:6px"><summary style="cursor:pointer">+ เพิ่มทะเบียนในประวัติ</summary>
     <div class="grid" style="margin-top:8px">${F('หมวดอักษร', 'plate_letters', { mono: true })} ${F('เลขทะเบียน', 'plate_number', { mono: true })} ${F('จังหวัด', 'plate_province')}
       ${F('ประเภทรถ', 'vehicle_class', { list: ['รถยนต์', 'จักรยานยนต์'] })} ${F('สถานะ', 'plate_state', { list: lists.plate_states })} ${F('วันที่ถอดออก', 'removed_on')}</div>
-    <div class="actions"><button disabled=${s.busy || !f.plate_number} onClick=${() => s.save({ action: 'savePlate', fields: f }, 'เพิ่มทะเบียนแล้ว')}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
+    <div class="actions"><button disabled=${s.busy || !f.plate_number} onClick=${async () => { if (await s.save({ action: 'savePlate', fields: f }, 'เพิ่มทะเบียนแล้ว')) setF(blank); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
 }
-function ItemRow({ item, ro, reload }) {
+function ItemRow({ item, ro, portal, reasons, reload, unit }) {
   const [ans, setAns] = useState(item.answer || '');
+  useEffect(() => setAns(item.answer || ''), [item.answer]);
   const s = useSaver(reload);
+  useDirty('item:' + item.item_id, ans !== (item.answer || ''));
   const open = item.item_state !== 'ปิด';
-  return html`<div class="tag" style=${open ? '' : 'opacity:.7'}>
-    <div style="display:flex;gap:8px;align-items:center"><span class=${'pill ' + (open ? 'warn' : 'muted')}>${open ? 'เปิด' : 'ปิด'}</span><b>${item.issue_type}</b><span class="small mono">${item.item_id} ${item.serial}</span><span class="small" style="margin-left:auto">เปิด ${item.opened_on}${item.closed_on ? ' · ปิด ' + item.closed_on + ' ' + item.closed_by : ''}</span></div>
+  const remove = async () => {
+    const a = await ask({ title: 'ลบงานติดตาม ' + item.item_id + '?', danger: true, ok: 'ลบ', reasons,
+      body: html`<p>${item.issue_type}: ${item.question}</p><p class="small">ใช้เมื่อบันทึกผิดหรือซ้ำ เรื่องที่ทำเสร็จแล้วให้กดปิดเรื่องแทน กู้คืนได้จากแท็บรายการที่ลบ</p>` });
+    if (a.ok) await s.save({ action: 'removeDeskRecord', kind: 'item', item_id: item.item_id, reason: a.reason }, 'ลบงานติดตาม ' + item.item_id + ' แล้ว', true);
+  };
+  return html`<div class="tag" style=${open ? '' : 'opacity:.75'}>
+    <div class="head"><span class=${'pill ' + (open ? 'warn' : 'muted')}>${open ? 'เปิด' : 'ปิด'}</span><b>${item.issue_type}</b><span class="small mono">${item.item_id} ${item.serial}</span>${unit && html`<span class="small">${unitLabel(unit)}</span>`}<span class="small" style="margin-left:auto">เปิด ${item.opened_on}${item.closed_on ? ' · ปิด ' + item.closed_on + ' ' + item.closed_by : ''}</span></div>
     <div style="margin:4px 0">${item.question}</div>
     ${item.requested_action && html`<div class="small">ขอให้ดำเนินการ: ${item.requested_action}</div>`}
     <label class="f" style="margin-top:6px">ผลการตรวจสอบ / คำตอบ<textarea rows="2" value=${ans} disabled=${ro} onChange=${e => setAns(e.target.value)}></textarea></label>
@@ -231,38 +396,208 @@ function ItemRow({ item, ro, reload }) {
       <button disabled=${s.busy || ans === (item.answer || '')} onClick=${() => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, answer: ans } }, 'บันทึกคำตอบแล้ว')}>บันทึกคำตอบ</button>
       ${open ? html`<button class="primary" disabled=${s.busy || !ans.trim()} onClick=${() => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, answer: ans, item_state: 'ปิด' } }, 'ปิดเรื่องแล้ว')}>ปิดเรื่อง</button>`
         : html`<button disabled=${s.busy} onClick=${() => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, item_state: 'เปิด' } }, 'เปิดเรื่องอีกครั้งแล้ว')}>เปิดอีกครั้ง</button>`}
-      ${open && !ans.trim() && html`<span class="small">ต้องมีคำตอบก่อนปิดเรื่อง</span>`}</div>`}
+      ${open && !ans.trim() && html`<span class="small">ต้องมีคำตอบก่อนปิดเรื่อง</span>`}
+      <span class="sp"></span>${portal && html`<button class="link-danger" disabled=${s.busy} onClick=${remove}>ลบ</button>`}</div>`}
     <${Msg} m=${s.msg} />
   </div>`;
 }
-function AddItem({ room, lists, reload }) {
-  const [f, setF] = useState({ room_no: room, serial: '', issue_type: '', question: '', requested_action: '' });
+function AddItem({ room, serials, lists, reload }) {
+  const blank = { room_no: room, serial: '', issue_type: '', question: '', requested_action: '' };
+  const [f, setF] = useState(blank);
   const s = useSaver(reload);
+  useDirty('additem:' + room, !!(f.question || f.requested_action));
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${f} set=${setF} ...${o} />`;
   return html`<details style="margin-top:6px"><summary style="cursor:pointer">+ เพิ่มงานติดตาม</summary>
-    <div class="grid" style="margin-top:8px">${F('เรื่อง', 'issue_type', { list: lists.priorities, w: 'w2' })} ${F('เลขป้าย (ถ้ามี)', 'serial', { mono: true })}
+    <div class="grid" style="margin-top:8px">${F('เรื่อง', 'issue_type', { list: lists.priorities, w: 'w2' })} ${F('เลขป้าย (ถ้ามี)', 'serial', { list: serials, mono: true })}
       ${F('ประเด็น', 'question', { w: 'w4', area: true })} ${F('สิ่งที่ต้องทำ', 'requested_action', { w: 'w4' })}</div>
-    <div class="actions"><button disabled=${s.busy || !f.issue_type || !f.question.trim()} onClick=${async () => { if (await s.save({ action: 'saveOpenItem', fields: f }, 'เพิ่มงานติดตามแล้ว')) setF({ ...f, question: '', requested_action: '', serial: '' }); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
+    <div class="actions"><button disabled=${s.busy || !f.issue_type || !f.question.trim()} onClick=${async () => { if (await s.save({ action: 'saveOpenItem', fields: f }, 'เพิ่มงานติดตามแล้ว')) setF(blank); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
+}
+// One violation: close it with a note, or open it again. New reports come only from a phone (photos required).
+function VioRow({ v, ro, reload, unit }) {
+  const [note, setNote] = useState('');
+  const s = useSaver(reload);
+  useDirty('vio:' + v.violation_id, !!note);
+  const closed = yes(v.resolved);
+  const set = (fields, okText) => s.save({ action: 'updateViolation', violation_id: v.violation_id, serial: v.serial, fields }, okText).then(j => { if (j) setNote(''); });
+  return html`<div class="tag" style=${closed ? 'opacity:.75' : ''}>
+    <div class="head"><span class=${'pill ' + (closed ? 'muted' : 'bad')}>${closed ? 'ปิดเรื่องแล้ว' : 'ยังไม่ปิด'}</span><b>${v.type}</b><span class="small mono">${v.violation_id} · ${v.serial}</span>${unit && html`<span class="small">${unitLabel(unit)}</span>`}
+      <span class="small" style="margin-left:auto">${v.datetime} · ${v.reported_by} · รูป ${v.photo_count}</span></div>
+    ${v.notes && html`<div style="margin:4px 0">${v.notes}</div>`}
+    ${closed && html`<div class="small">ปิดเรื่อง: ${v.close_note || '—'} ${v.closed_by ? '· ' + v.closed_by : ''} ${v.closed_at || ''}</div>`}
+    ${!ro && html`<div class="actions">${closed ? html`<button disabled=${s.busy} onClick=${() => set({ resolved: 'ไม่' }, 'เปิดเรื่องอีกครั้งแล้ว')}>เปิดอีกครั้ง</button>`
+      : html`<input placeholder="บันทึกการปิดเรื่อง (ต้องมี)" value=${note} onChange=${e => setNote(e.target.value)} style="max-width:360px" />
+        <button class="primary" disabled=${s.busy || !note.trim()} onClick=${() => set({ resolved: 'ใช่', close_note: note.trim() }, 'ปิดเรื่องแล้ว')}>ปิดเรื่อง</button>`}</div>`}
+    <${Msg} m=${s.msg} />
+  </div>`;
 }
 
-// ── All open follow-ups across units ──
-function Items({ data, ro, reload, openUnit }) {
+// ── Change log: the Access tab, read back. Field keys are shown with the labels used on this page. ──
+const FIELD_TH = { address_no: 'บ้านเลขที่', room_no: 'ห้อง', resident_type: 'ผู้อยู่อาศัย', common_fee_status: 'ค่าส่วนกลาง', developer_owned: 'ห้องโครงการ', juristic_priority: 'งานด่วนนิติฯ',
+  owner_title: 'คำนำหน้าเจ้าของ', owner_first_name: 'ชื่อเจ้าของ', owner_last_name: 'นามสกุลเจ้าของ', owner_company: 'นิติบุคคลเจ้าของ', owner_phone: 'โทรศัพท์เจ้าของ', owner_phone_2: 'โทรศัพท์เจ้าของ 2',
+  tenant_title: 'คำนำหน้าผู้เช่า', tenant_first_name: 'ชื่อผู้เช่า', tenant_last_name: 'นามสกุลผู้เช่า', tenant_phone: 'โทรศัพท์ผู้เช่า', tenant_phone_2: 'โทรศัพท์ผู้เช่า 2', lease_end: 'สิ้นสุดสัญญาเช่า', notes: 'หมายเหตุ',
+  tag_status: 'สถานะป้าย', plate: 'ทะเบียน', plate_letters: 'หมวดอักษร', plate_number: 'เลขทะเบียน', plate_province: 'จังหวัด', plate_temporary: 'ป้ายแดง', make: 'ยี่ห้อ', model: 'รุ่น', colour: 'สี', fuel: 'ระบบขับเคลื่อน',
+  issue_date: 'วันที่ออกป้าย', expiry_date: 'วันหมดอายุป้าย', previous_serial: 'เลขป้ายเดิม', vehicle_no: 'คันที่', parking_rent_baht: 'ค่าเช่าจอด', parking_rent_start: 'วันเริ่มเช่าจอด', second_vehicle_fee_paid_through: 'ชำระค่าเช่าจอดถึง',
+  disabled_parking_ok: 'ช่องผู้พิการ', big_bike_ok: 'ช่องบิ๊กไบค์', vehicle_class: 'ประเภทรถ', plate_state: 'สถานะทะเบียน', source: 'ที่มา', removed_on: 'วันที่ถอดออก', recorded_by: 'บันทึกโดย', recorded_at: 'บันทึกเมื่อ',
+  serial: 'เลขป้าย', issue_type: 'เรื่อง', question: 'ประเด็น', requested_action: 'สิ่งที่ต้องทำ', answer: 'คำตอบ', item_state: 'สถานะ', opened_on: 'เปิดเมื่อ', closed_on: 'ปิดเมื่อ', closed_by: 'ปิดโดย',
+  item_id: 'เลขที่', type: 'ประเภท', resolved: 'ปิดเรื่อง', close_note: 'บันทึกการปิดเรื่อง', closed_at: 'ปิดเมื่อ', datetime: 'วัน-เวลา', reported_by: 'ผู้รายงาน', result: 'ผลตรวจ', seen_plate: 'ทะเบียนที่พบ' };
+const ACTION_TH = { edit: 'แก้ไขป้าย', edit_unit: 'แก้ไขข้อมูลห้อง', edit_plate: 'ทะเบียนในประวัติ', edit_item: 'งานติดตาม', close_violation: 'ปิดเรื่องความผิด', edit_violation: 'แก้ไขความผิด',
+  edit_scan: 'แก้ไขบันทึกสแกน', remove: 'ลบบันทึกสแกน', remove_record: 'ลบข้อมูล', restore_record: 'กู้คืนข้อมูล', add_serials: 'เพิ่มเลขป้ายว่าง' };
+const SKIP_FIELDS = ['recorded_by', 'recorded_at', 'closed_on', 'closed_by', 'opened_on', 'closed_at'];
+function LogDetail({ e }) {
+  const parts = String(e.detail || '').split(' | ').filter(Boolean);
+  const out = [], plain = [];
+  parts.forEach((p, i) => {
+    const m = p.match(/^(?:(\S+) )?(\w+): "([\s\S]*)" → "([\s\S]*)"$/);
+    if (m) { if (SKIP_FIELDS.indexOf(m[2]) < 0) out.push(html`<div><span class="small">${m[1] ? m[1] + ' ' : ''}${FIELD_TH[m[2]] || m[2]}:</span> <s class="old">${m[3] || '(ว่าง)'}</s> → <b>${m[4] || '(ว่าง)'}</b></div>`); }
+    else if (!(i === 0 && ['edit_unit', 'edit_plate'].indexOf(e.action) >= 0 && /^\d+$/.test(p.trim()))) plain.push(p);
+  });
+  return html`<div>${plain.length ? html`<div>${plain.join(' · ')}</div>` : ''}${out}</div>`;
+}
+function LogTable({ log, unitOf, openUnit, showUnit }) {
+  if (!log.length) return html`<p class="small">ยังไม่มีการแก้ไข</p>`;
+  return html`<table class="log"><tr><th>เวลา</th><th>ผู้แก้ไข</th><th>เรื่อง</th>${showUnit && html`<th>ห้อง</th>`}<th>ป้าย</th><th>รายละเอียด</th></tr>
+    ${log.map((e, i) => html`<tr key=${i}><td class="nowrap">${e.at}</td><td>${e.name}</td><td class="nowrap">${ACTION_TH[e.action] || e.action}</td>
+      ${showUnit && html`<td class="nowrap">${e.rooms.map(r => html`<a href="#" onClick=${ev => { ev.preventDefault(); openUnit(r); }}>${unitLabel(unitOf[r], r)}</a> `)}</td>`}
+      <td class="mono small">${e.serial}</td><td><${LogDetail} e=${e} /></td></tr>`)}</table>`;
+}
+function UnitLog({ unit, data }) {
+  const [log, setLog] = useState(null), [err, setErr] = useState(''), [open, setOpen] = useState(false);
+  const load = async () => { setErr(''); const j = await call({ action: 'deskLog', room_no: unit.room_no }); if (!j.ok) return setErr(errText(j.error)); setLog(j.log); };
+  useEffect(() => { setLog(null); if (open) load(); }, [unit.room_no, data]);
+  return html`<div class="card"><details open=${open} onToggle=${e => { setOpen(e.target.open); if (e.target.open && !log) load(); }}>
+    <summary style="cursor:pointer"><h2 style="display:inline">ประวัติการแก้ไขของห้องนี้</h2></summary>
+    <div style="margin-top:8px">${err ? html`<div class="msg bad">${err}</div>` : log ? html`<${LogTable} log=${log} unitOf=${{}} />` : 'กำลังโหลด…'}</div>
+  </details></div>`;
+}
+function LogTab({ data, openUnit, unitOf }) {
+  const [log, setLog] = useState(null), [err, setErr] = useState(''), [more, setMore] = useState(false);
+  const [who, setWho] = useState(''), [act, setAct] = useState(''), [q, setQ] = useState('');
+  const load = async () => { setErr(''); setLog(null); const j = await call({ action: 'deskLog' }); if (!j.ok) return setErr(errText(j.error)); setLog(j.log); setMore(!!j.more); };
+  useEffect(() => { load(); }, []);
+  if (err) return html`<div class="msg bad">${err}</div>`;
+  if (!log) return html`<div class="card">กำลังโหลดประวัติ…</div>`;
+  const names = [...new Set(log.map(e => e.name))].sort();
+  const ql = q.trim().toLowerCase().replace(/\s+/g, '');
+  const list = log.filter(e => (!who || e.name === who) && (!act || e.action === act) &&
+    (!ql || [e.serial, e.detail, ...e.rooms.map(r => unitLabel(unitOf[r], r))].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)));
+  return html`<div class="card">
+    <div class="filters"><input placeholder="ค้นหา ห้อง บ้านเลขที่ ป้าย ข้อความ" value=${q} onChange=${e => setQ(e.target.value)} />
+      <select value=${who} onChange=${e => setWho(e.target.value)}><option value="">ทุกคน</option>${names.map(n => html`<option value=${n}>${n}</option>`)}</select>
+      <select value=${act} onChange=${e => setAct(e.target.value)}><option value="">ทุกเรื่อง</option>${Object.keys(ACTION_TH).map(a => html`<option value=${a}>${ACTION_TH[a]}</option>`)}</select>
+      <span class="small">${list.length} รายการ</span><span class="sp"></span><button onClick=${load}>โหลดใหม่</button></div>
+    <div class="list"><${LogTable} log=${list} unitOf=${unitOf} openUnit=${openUnit} showUnit=${true} /></div>
+    <p class="small">ล่าสุดก่อน แสดงการแก้ไขจากบันทึกการใช้งานล่าสุด ${more ? '(รายการเก่ากว่านี้ดูได้ในแท็บ Access ของชีต)' : ''}</p>
+  </div>`;
+}
+
+// ── Lists across units ──
+function Items({ data, ro, portal, reload, openUnit, unitOf }) {
   const [state, setState] = useState('เปิด'), [issue, setIssue] = useState('');
   const list = data.items.filter(i => (!state || i.item_state === state) && (!issue || i.issue_type === issue));
-  const unitOf = Object.fromEntries(data.units.map(u => [u.room_no, u]));
   return html`<div class="card">
     <div class="filters"><select value=${state} onChange=${e => setState(e.target.value)}><option value="เปิด">เปิดอยู่</option><option value="ปิด">ปิดแล้ว</option><option value="">ทั้งหมด</option></select>
       <select value=${issue} onChange=${e => setIssue(e.target.value)}><option value="">ทุกเรื่อง</option>${data.lists.priorities.map(p => html`<option value=${p}>${p}</option>`)}</select>
       <span class="small">${list.length} รายการ</span></div>
-    <div class="list"><table><tr><th>เลขที่</th><th>บ้านเลขที่</th><th>เรื่อง</th><th>ประเด็น</th><th>คำตอบ</th><th>สถานะ</th></tr>
-      ${list.map(i => html`<tr class="row" onClick=${() => openUnit(i.room_no)}><td class="mono">${i.item_id}</td><td class="mono">${(unitOf[i.room_no] || {}).address_no || i.room_no}</td><td>${i.issue_type}</td><td>${i.question}</td><td>${i.answer}</td><td><span class=${'pill ' + (i.item_state === 'ปิด' ? 'muted' : 'warn')}>${i.item_state}</span></td></tr>`)}
-    </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและตอบหรือปิดเรื่อง</p></div>`;
+    <div class="list"><table><tr><th>เลขที่</th><th>ห้อง</th><th>เรื่อง</th><th>ประเด็น</th><th>คำตอบ</th><th>สถานะ</th></tr>
+      ${list.map(i => html`<tr class="row" onClick=${() => openUnit(i.room_no)}><td class="mono">${i.item_id}</td><td class="nowrap">${unitLabel(unitOf[i.room_no], i.room_no)}</td><td>${i.issue_type}</td><td>${i.question}</td><td>${i.answer}</td><td><span class=${'pill ' + (i.item_state === 'ปิด' ? 'muted' : 'warn')}>${i.item_state}</span></td></tr>`)}
+    </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและตอบ ปิดเรื่อง หรือลบ</p></div>`;
+}
+function TagsTab({ data, ro, reload, openUnit, unitOf }) {
+  const [q, setQ] = useState(''), [ty, setTy] = useState(''), [st, setSt] = useState('');
+  const ql = q.trim().toLowerCase().replace(/\s+/g, '');
+  const list = data.tags.filter(t => (!ty || type(t) === ty) &&
+    (!st || (st === 'held' ? t.room_no && held(t) : st === 'free' ? !t.room_no && !held(t) : st === 'off' ? t.room_no && !held(t) : t.tag_status === st)) &&
+    (!ql || [t.serial, plateText(t), unitLabel(unitOf[t.room_no], t.room_no), t.make, t.model, t.colour].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
+    .sort((a, b) => a.serial.localeCompare(b.serial));
+  const free = TYPES.map(x => [x, data.tags.filter(t => type(t) === x && !t.room_no && !held(t)).length]);
+  return html`<div class="cols">
+    <div class="card">
+      <div class="filters"><input placeholder="ค้นหา เลขป้าย ทะเบียน ห้อง ยี่ห้อ สี" value=${q} onChange=${e => setQ(e.target.value)} />
+        <select value=${ty} onChange=${e => setTy(e.target.value)}><option value="">ทุกประเภท</option>${TYPES.map(x => html`<option value=${x}>${TYPE_TH[x]}</option>`)}</select>
+        <select value=${st} onChange=${e => setSt(e.target.value)}><option value="">ทุกสถานะ</option><option value="held">ออกให้ห้องแล้ว (ใช้อยู่)</option><option value="free">เลขว่าง ยังไม่ออก</option><option value="off">เลิกใช้แล้ว (ยกเลิก คืน หาย หมดอายุ)</option>
+          ${data.lists.tag_status.map(x => html`<option value=${x}>${x}</option>`)}</select>
+        <span class="small">${list.length} ป้าย</span></div>
+      <div class="list"><table><tr><th>เลขป้าย</th><th>สถานะ</th><th>ห้อง</th><th>ทะเบียน</th><th>รถ</th></tr>
+        ${list.map(t => html`<tr class=${t.room_no ? 'row' : ''} onClick=${() => t.room_no && openUnit(t.room_no)}><td class="mono">${t.serial}</td>
+          <td><span class=${'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok')}>${t.tag_status || 'ยังไม่ออก'}</span>${t.parking_suspended === 'ใช่' && held(t) ? html`<span class="pill bad">ระงับ</span>` : ''}</td>
+          <td class="nowrap">${t.room_no ? unitLabel(unitOf[t.room_no], t.room_no) : html`<span class="small">ยังไม่ออก</span>`}</td><td class="mono">${plateText(t)}</td><td class="small">${[t.make, t.model, t.colour].filter(Boolean).join(' ')}</td></tr>`)}
+      </table></div><p class="small">คลิกแถวเพื่อเปิดห้องที่ถือป้ายนั้น</p>
+    </div>
+    <div>
+      <div class="card"><h2>เลขป้ายว่างที่ยังไม่ออก</h2>
+        <table><tr>${free.map(([x]) => html`<th>${x}</th>`)}</tr><tr>${free.map(([x, n]) => html`<td class=${n ? '' : 'zero'}><b>${n}</b></td>`)}</tr></table></div>
+      ${!ro && html`<${AddSerials} data=${data} reload=${reload} />`}
+    </div>
+  </div>`;
+}
+function AddSerials({ data, reload }) {
+  const [ty, setTy] = useState(''), [n, setN] = useState('1');
+  const s = useSaver(reload);
+  const next = ty ? data.tags.reduce((m, t) => { const g = t.serial.match(new RegExp('^' + ty + '(\\d{3})$')); return g ? Math.max(m, +g[1]) : m; }, 0) : 0;
+  const first = ty ? ty + ('00' + (next + 1)).slice(-3) : '', last = ty ? ty + ('00' + (next + (+n || 1))).slice(-3) : '';
+  const go = async () => {
+    const a = await ask({ title: 'เพิ่มเลขป้ายว่าง ' + first + (+n > 1 ? ' ถึง ' + last : '') + '?', ok: 'เพิ่มเลขป้าย',
+      body: html`<p>${TYPE_TH[ty]} จำนวน ${n} เลข สถานะ "ยังไม่ออก" ยังไม่ผูกกับห้อง ใช้เมื่อพิมพ์ป้ายชุดใหม่แล้ว</p><p class="small">เลขป้ายลบไม่ได้ ตรวจเลขให้ตรงกับป้ายที่พิมพ์ก่อนกด</p>` });
+    if (a.ok) await s.save({ action: 'addSerials', type: ty, count: +n }, 'เพิ่มเลขป้าย ' + first + (+n > 1 ? ' ถึง ' + last : '') + ' แล้ว');
+  };
+  return html`<div class="card"><h2>เพิ่มเลขป้ายว่าง</h2>
+    <div class="grid"><label class="f w2">ประเภท<select value=${ty} onChange=${e => setTy(e.target.value)}><option value="">— เลือก —</option>${TYPES.map(x => html`<option value=${x}>${TYPE_TH[x]}</option>`)}</select></label>
+      <label class="f">จำนวน (1 ถึง 20)<input class="mono" value=${n} onChange=${e => setN(e.target.value.replace(/\D/g, '').slice(0, 2))} /></label>
+      <label class="f">เลขที่จะได้<input class="mono" disabled value=${ty ? first + (+n > 1 ? ' ถึง ' + last : '') : ''} /></label></div>
+    <div class="actions"><button class="accent" disabled=${s.busy || !ty || !(+n >= 1 && +n <= 20)} onClick=${go}>เพิ่มเลขป้าย</button></div>
+    <${Msg} m=${s.msg} /></div>`;
+}
+function PlatesTab({ data, openUnit, unitOf }) {
+  const [q, setQ] = useState(''), [st, setSt] = useState('');
+  const ql = q.trim().toLowerCase().replace(/\s+/g, '');
+  const list = data.plates.filter(p => (!st || p.plate_state === st) && (!ql || [plateText(p), unitLabel(unitOf[p.room_no], p.room_no), p.source].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
+    .sort((a, b) => houseNo((unitOf[a.room_no] || {}).address_no) - houseNo((unitOf[b.room_no] || {}).address_no));
+  return html`<div class="card">
+    <div class="filters"><input placeholder="ค้นหา ทะเบียน ห้อง บ้านเลขที่" value=${q} onChange=${e => setQ(e.target.value)} />
+      <select value=${st} onChange=${e => setSt(e.target.value)}><option value="">ทุกสถานะ</option>${data.lists.plate_states.map(x => html`<option value=${x}>${x}</option>`)}</select>
+      <span class="small">${list.length} ทะเบียน</span></div>
+    <div class="list"><table><tr><th>ทะเบียน</th><th>ห้อง</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่ถอดออก</th></tr>
+      ${list.map(p => html`<tr class="row" onClick=${() => openUnit(p.room_no)}><td class="mono">${plateText(p)}</td><td class="nowrap">${unitLabel(unitOf[p.room_no], p.room_no)}</td><td>${p.vehicle_class}</td>
+        <td><span class=${'pill ' + (p.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${p.plate_state}</span></td><td class="small">${p.source}</td><td>${p.removed_on}</td></tr>`)}
+    </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและแก้ไขหรือลบทะเบียน</p></div>`;
+}
+function ViosTab({ data, ro, reload, openUnit, unitOf }) {
+  const [state, setState] = useState('open');
+  const tagRoom = Object.fromEntries(data.tags.map(t => [t.serial, t.room_no]));
+  const list = (data.vios || []).filter(v => !state || (state === 'open') !== yes(v.resolved)).slice().reverse();
+  return html`<div class="card">
+    <div class="filters"><select value=${state} onChange=${e => setState(e.target.value)}><option value="open">ยังไม่ปิด</option><option value="closed">ปิดเรื่องแล้ว</option><option value="">ทั้งหมด</option></select>
+      <span class="small">${list.length} รายการ</span></div>
+    ${list.length ? list.map(v => html`<div key=${v.violation_id}><${VioRow} v=${v} ro=${ro} reload=${reload} unit=${unitOf[tagRoom[v.serial]]} />
+      ${tagRoom[v.serial] && html`<div class="small" style="margin:-4px 0 8px"><a href="#" onClick=${e => { e.preventDefault(); openUnit(tagRoom[v.serial]); }}>เปิด ${unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial])}</a></div>`}</div>`) : html`<p class="small">ไม่มี</p>`}
+  </div>`;
+}
+function RemovedTab({ data, ro, reload, openUnit }) {
+  const s = useSaver(reload);
+  const r = data.removed || { units: [], plates: [], items: [] };
+  const unitOf = Object.fromEntries(data.units.concat(r.units).map(u => [u.room_no, u]));
+  const restore = async (body, what) => { const a = await ask({ title: 'กู้คืน ' + what + '?', ok: 'กู้คืน' }); if (a.ok) await s.save({ action: 'restoreDeskRecord', ...body }, 'กู้คืน ' + what + ' แล้ว'); };
+  const by = x => html`<td class="small">${x.removed_at}<br />${x.removed_by}</td><td>${x.remove_reason}</td>`;
+  const btn = (body, what) => !ro && html`<td><button disabled=${s.busy} onClick=${() => restore(body, what)}>กู้คืน</button></td>`;
+  return html`<div class="card">
+    <p class="small">รายการที่ลบไม่ได้หายจากชีต ยังอยู่พร้อมชื่อผู้ลบ เวลา และเหตุผล กู้คืนห้องแล้วทะเบียนและงานติดตามที่ลบไปพร้อมกันจะกลับมาด้วย</p>
+    <${Msg} m=${s.msg} />
+    <h3>ห้อง (${r.units.length})</h3>
+    ${r.units.length ? html`<table><tr><th>ห้อง</th><th>เจ้าของ</th><th>ลบเมื่อ / โดย</th><th>เหตุผล</th><th></th></tr>
+      ${r.units.map(u => html`<tr><td class="nowrap">${unitLabel(u)}</td><td>${ownerName(u)}</td>${by(u)}${btn({ kind: 'unit', room_no: u.room_no }, unitLabel(u))}</tr>`)}</table>` : html`<p class="small">ไม่มี</p>`}
+    <h3>ทะเบียนในประวัติ (${r.plates.length})</h3>
+    ${r.plates.length ? html`<table><tr><th>ทะเบียน</th><th>ห้อง</th><th>ลบเมื่อ / โดย</th><th>เหตุผล</th><th></th></tr>
+      ${r.plates.map(p => html`<tr><td class="mono">${plateText(p)}</td><td class="nowrap">${unitLabel(unitOf[p.room_no], p.room_no)}</td>${by(p)}${btn({ kind: 'plate', row: p._row }, 'ทะเบียน ' + plateText(p))}</tr>`)}</table>` : html`<p class="small">ไม่มี</p>`}
+    <h3>งานติดตาม (${r.items.length})</h3>
+    ${r.items.length ? html`<table><tr><th>เลขที่</th><th>ห้อง</th><th>เรื่อง</th><th>ลบเมื่อ / โดย</th><th>เหตุผล</th><th></th></tr>
+      ${r.items.map(i => html`<tr><td class="mono">${i.item_id}</td><td class="nowrap">${unitLabel(unitOf[i.room_no], i.room_no)}</td><td>${i.issue_type}: ${i.question}</td>${by(i)}${btn({ kind: 'item', item_id: i.item_id }, 'งานติดตาม ' + i.item_id)}</tr>`)}</table>` : html`<p class="small">ไม่มี</p>`}
+  </div>`;
 }
 
 // ── Page ──
-function Desk({ user, onOut }) {
-  const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTab] = useState('units'), [sel, setSel] = useState(null);
-  const [q, setQ] = useState(''), [pri, setPri] = useState(''), [onlyArrears, setOnlyArrears] = useState(false), [onlyRented, setOnlyRented] = useState(false), [onlyOpen, setOnlyOpen] = useState(false);
+function Desk({ user, onOut, scriptV }) {
+  const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('units'), [sel, setSelRaw] = useState(null);
+  const [q, setQ] = useState(''), [pri, setPri] = useState(''), [res, setRes] = useState(''), [tagF, setTagF] = useState(''), [onlyArrears, setOnlyArrears] = useState(false), [onlyOpen, setOnlyOpen] = useState(false), [onlyMissing, setOnlyMissing] = useState(false);
   const load = async () => { const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; } setErr(''); setData(j); };
   useEffect(() => { load(); }, []);
   // Sign out after idleMin() minutes without activity, and forget the PIN.
@@ -270,26 +605,38 @@ function Desk({ user, onOut }) {
   useEffect(() => {
     const bump = () => { last.current = Date.now(); };
     ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, bump, true));
-    const t = setInterval(() => { if (Date.now() - last.current > idleMin() * 60000) onOut('ออกจากระบบอัตโนมัติ ไม่มีการใช้งานเกิน ' + idleMin() + ' นาที'); }, 30000);
+    const t = setInterval(() => { if (Date.now() - last.current > idleMin() * 60000) { dirty.clear(); onOut('ออกจากระบบอัตโนมัติ ไม่มีการใช้งานเกิน ' + idleMin() + ' นาที'); } }, 30000);
     return () => { clearInterval(t); ['pointerdown', 'keydown'].forEach(ev => window.removeEventListener(ev, bump, true)); };
   }, []);
+  const setSel = async room => { if (room !== sel && !(await leaveOk())) return; dirty.clear(); setSelRaw(room); };
+  const setTab = async t => { if (t !== tab && !(await leaveOk())) return; dirty.clear(); setTabRaw(t); };
+  const openUnit = async room => { if (!(await leaveOk())) return; dirty.clear(); setSelRaw(room); setTabRaw('units'); };
   const ro = !(data && data.can_edit);
+  const portal = +scriptV >= PORTAL_SCRIPT_V;
+  const unitOf = useMemo(() => data ? Object.fromEntries(data.units.map(u => [u.room_no, u])) : {}, [data]);
   const rows = useMemo(() => {
     if (!data) return [];
     const tagsBy = {}; data.tags.forEach(t => { if (t.room_no) (tagsBy[t.room_no] = tagsBy[t.room_no] || []).push(t); });
     const openBy = {}; data.items.forEach(i => { if (i.item_state !== 'ปิด') openBy[i.room_no] = (openBy[i.room_no] || 0) + 1; });
     const ql = q.trim().toLowerCase().replace(/\s+/g, '');
-    return data.units.map(u => ({ u, tags: tagsBy[u.room_no] || [], open: openBy[u.room_no] || 0 }))
-      .filter(r => (!pri || r.u.juristic_priority === pri) && (!onlyArrears || r.u.common_fee_status === ARREARS) && (!onlyRented || r.u.resident_type === TENANT) && (!onlyOpen || r.open))
-      .filter(r => !ql || [r.u.room_no, r.u.address_no, ownerName(r.u), tenantName(r.u), r.u.owner_phone, r.u.tenant_phone, ...r.tags.map(t => t.serial + ' ' + plateText(t))].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql))
+    return data.units.map(u => { const tags = tagsBy[u.room_no] || []; return { u, tags, heldTags: tags.filter(held), open: openBy[u.room_no] || 0, miss: missing(u, tags) }; })
+      .filter(r => (!pri || r.u.juristic_priority === pri) && (!onlyArrears || r.u.common_fee_status === ARREARS) && (!onlyOpen || r.open) && (!onlyMissing || r.miss.length) &&
+        (!res || (res === 'none' ? !r.u.resident_type : r.u.resident_type === res)) &&
+        (!tagF || (tagF === 'none' ? !r.heldTags.length : tagF === 'any' ? r.heldTags.length : tagF === 'wait' ? r.heldTags.some(t => t.tag_status === 'รอรับ') : r.heldTags.some(t => type(t) === tagF))))
+      .filter(r => !ql || [r.u.room_no, r.u.address_no, ownerName(r.u), tenantName(r.u), r.u.owner_phone, r.u.owner_phone_2, r.u.tenant_phone, r.u.tenant_phone_2, ...r.tags.map(t => t.serial + ' ' + plateText(t))].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql))
       .sort((a, b) => houseNo(a.u.address_no) - houseNo(b.u.address_no) || roomSort(a.u, b.u));
-  }, [data, q, pri, onlyArrears, onlyRented, onlyOpen]);
+  }, [data, q, pri, res, tagF, onlyArrears, onlyOpen, onlyMissing]);
   if (!data) return html`<div class="wrap">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดทะเบียน…'}</div>`;
   const heldTags = data.tags.filter(t => t.room_no && held(t));
   const ors = heldTags.filter(t => type(t) === 'OR');
-  const unit = sel && data.units.find(u => u.room_no === sel);
-  const openUnit = room => { setSel(room); setTab('units'); };
+  const unit = sel && sel !== 'new' && unitOf[sel];
+  const openVios = (data.vios || []).filter(v => !yes(v.resolved)).length;
+  const removedN = data.removed ? data.removed.units.length + data.removed.plates.length + data.removed.items.length : 0;
+  const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')],
+    ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ' + (removedN ? ' (' + removedN + ')' : '')]] : [])];
+  const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   return html`<div class="wrap">
+    ${!portal && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} การลบ ประวัติการแก้ไข และการเพิ่มเลขป้ายจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${PORTAL_SCRIPT_V}</div>`}
     <div class="stats">
       <div class="stat"><b>${data.units.length}</b>ห้อง</div>
       <div class="stat"><b>${heldTags.length}</b>ป้ายที่ออกแล้ว</div>
@@ -297,41 +644,55 @@ function Desk({ user, onOut }) {
       <div class="stat"><b>${heldTags.filter(t => t.tag_status === 'รอรับ').length}</b>ป้ายรอรับ</div>
       <div class="stat"><b>${ors.length}</b>ป้ายส้ม · ${ors.reduce((s, t) => s + (+String(t.parking_rent_baht || 0).replace(/,/g, '') || 0), 0).toLocaleString()} บาท/เดือน</div>
       <div class="stat"><b>${data.items.filter(i => i.item_state !== 'ปิด').length}</b>งานติดตามที่เปิดอยู่</div>
+      <div class="stat"><b>${openVios}</b>ความผิดที่ยังไม่ปิด</div>
     </div>
-    <div class="tabs"><button class=${tab === 'units' ? 'on' : ''} onClick=${() => setTab('units')}>ห้องและป้าย</button><button class=${tab === 'items' ? 'on' : ''} onClick=${() => setTab('items')}>งานติดตาม</button>
-      <span class="small" style="margin-left:auto;align-self:center">${ro ? 'ดูอย่างเดียว (กรรมการ)' : 'แก้ไขได้ (สำนักงานนิติฯ)'}</span><button onClick=${load}>โหลดใหม่</button></div>
+    <div class="tabs">${TABS.map(([k, label]) => html`<button class=${tab === k ? 'on' : ''} onClick=${() => setTab(k)}>${label}</button>`)}
+      <span class="small" style="margin-left:auto;align-self:center">${ro ? 'ดูอย่างเดียว (กรรมการ)' : 'แก้ไขได้ (สำนักงานนิติฯ)'}</span><button onClick=${async () => { if (await leaveOk()) { dirty.clear(); load(); } }}>โหลดใหม่</button></div>
     ${err && html`<div class="msg bad">${err}</div>`}
-    ${tab === 'items' ? html`<${Items} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} />` : html`<div class="cols">
+    ${tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'tags' ? html`<${TagsTab} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'vios' ? html`<${ViosTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'removed' ? html`<${RemovedTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} />`
+    : html`<div class="cols">
       <div>
         <div class="filters"><input placeholder="ค้นหา ห้อง บ้านเลขที่ ชื่อ เบอร์ ป้าย ทะเบียน" value=${q} onChange=${e => setQ(e.target.value)} />
+          ${!ro && html`<button class="accent" onClick=${() => setSel('new')}>+ เพิ่มห้อง</button>`}</div>
+        <div class="filters">
+          <select value=${res} onChange=${e => setRes(e.target.value)}><option value="">ผู้อยู่อาศัยทั้งหมด</option><option value=${OWNER}>${OWNER}</option><option value=${TENANT}>${TENANT}</option><option value="none">ยังไม่ระบุ</option></select>
+          <select value=${tagF} onChange=${e => setTagF(e.target.value)}><option value="">ป้ายทั้งหมด</option><option value="any">มีป้าย</option><option value="none">ไม่มีป้าย</option><option value="wait">มีป้ายรอรับ</option>${TYPES.map(x => html`<option value=${x}>มีป้าย ${x}</option>`)}</select>
           <select value=${pri} onChange=${e => setPri(e.target.value)}><option value="">งานด่วนทั้งหมด</option>${data.lists.priorities.map(p => html`<option value=${p}>${p}</option>`)}</select>
           <label><input type="checkbox" checked=${onlyArrears} onChange=${e => setOnlyArrears(e.target.checked)} />ค้างส่วนกลาง</label>
-          <label><input type="checkbox" checked=${onlyRented} onChange=${e => setOnlyRented(e.target.checked)} />ห้องเช่า</label>
           <label><input type="checkbox" checked=${onlyOpen} onChange=${e => setOnlyOpen(e.target.checked)} />มีงานค้าง</label>
-          <span class="small">${rows.length} ห้อง</span></div>
+          <label><input type="checkbox" checked=${onlyMissing} onChange=${e => setOnlyMissing(e.target.checked)} />ข้อมูลไม่ครบ</label>
+          <span class="small">${rows.length} ห้อง</span>${(q || pri || res || tagF || onlyArrears || onlyOpen || onlyMissing) && html`<button onClick=${clear}>ล้างตัวกรอง</button>`}</div>
         <div class="list"><table><tr><th>บ้านเลขที่</th><th>ห้อง</th><th>เจ้าของ / ผู้เช่า</th><th>ป้าย</th><th>งานด่วน</th></tr>
           ${rows.map(r => html`<tr class=${'row' + (sel === r.u.room_no ? ' sel' : '')} onClick=${() => setSel(r.u.room_no)}>
             <td class="mono">${r.u.address_no}</td><td class="mono">${r.u.room_no}</td>
-            <td>${ownerName(r.u) || html`<span class="pill bad">ไม่มีชื่อเจ้าของ</span>`}${r.u.resident_type === TENANT && html`<div class="small">ผู้เช่า: ${tenantName(r.u) || '—'}</div>`}${r.u.common_fee_status === ARREARS && html`<div><span class="pill bad">ค้างส่วนกลาง</span></div>`}</td>
-            <td>${r.tags.map(t => html`<span class=${'pill ' + (type(t) === 'OR' ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok')}>${t.serial}</span>`)}</td>
+            <td>${ownerName(r.u) || html`<span class="pill bad">ไม่มีชื่อเจ้าของ</span>`}${r.u.resident_type === TENANT && html`<div class="small">ผู้เช่า: ${tenantName(r.u) || '—'}</div>`}${r.u.common_fee_status === ARREARS && html`<div><span class="pill bad">ค้างส่วนกลาง</span></div>`}${r.miss.length ? html`<div class="small warn-text">ยังขาด: ${r.miss.join(', ')}</div>` : ''}</td>
+            <td>${r.tags.map(t => html`<span class=${'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok')}>${t.serial}</span>`)}</td>
             <td>${r.u.juristic_priority && html`<span class="pill warn">${r.u.juristic_priority}</span>`}${r.open ? html`<div class="small">${r.open} งานเปิด</div>` : ''}</td></tr>`)}
         </table></div>
       </div>
-      <div>${unit ? html`<${UnitPanel} unit=${unit} data=${data} ro=${ro} reload=${load} />` : html`<div class="card small">เลือกห้องจากรายการทางซ้าย</div>`}</div>
+      <div>${sel === 'new' ? html`<${AddUnit} data=${data} reload=${load} done=${room => setSelRaw(room || null)} />`
+        : unit ? html`<${UnitPanel} key=${unit.room_no} unit=${unit} data=${data} ro=${ro} reload=${load} portal=${portal} />` : html`<div class="card small">เลือกห้องจากรายการทางซ้าย</div>`}</div>
     </div>`}
   </div>`;
 }
 
 function App() {
-  const [user, setUser] = useState(null), [notice, setNotice] = useState('');
-  const out = msg => { Object.assign(session, { token: '', pin: '', user: null }); setUser(null); setNotice(typeof msg === 'string' ? msg : ''); };
+  const [user, setUser] = useState(null), [notice, setNotice] = useState(''), [scriptV, setScriptV] = useState(0);
+  useEffect(() => { if (URL_) fetch(URL_).then(r => r.json()).then(j => setScriptV(+(j && j.v) || 0)).catch(() => {}); }, []);
+  const out = msg => { dirty.clear(); Object.assign(session, { token: '', pin: '', user: null }); setUser(null); setNotice(typeof msg === 'string' ? msg : ''); };
   return html`<div>
     <div class="phone-note">หน้านี้ใช้บนคอมพิวเตอร์เท่านั้น บนมือถือใช้แอปสแกนป้ายที่ <a href="../">หน้าแรก</a></div>
     <div class="app">
       <div class="top"><h1>Brixton Phahol 50 · ทะเบียนป้ายจอดรถ</h1><span class="sp"></span>
-        ${user && html`<span>${user.name} · ${user.role === 'office' ? 'สำนักงานนิติฯ' : 'กรรมการ'}</span><button onClick=${() => out()}>ออกจากระบบ</button>`}</div>
-      ${user ? html`<${Desk} user=${user} onOut=${out} />` : html`<div>${notice && html`<div class="msg bad" style="max-width:360px;margin:20px auto 0">${notice}</div>`}<${Login} onIn=${u => { setNotice(''); setUser(u); }} /></div>`}
+        ${user && html`<span>${user.name} · ${user.role === 'office' ? 'สำนักงานนิติฯ' : 'กรรมการ'}</span><button onClick=${async () => { if (await leaveOk()) out(); }}>ออกจากระบบ</button>`}</div>
+      ${user ? html`<${Desk} user=${user} onOut=${out} scriptV=${scriptV} />` : html`<div>${notice && html`<div class="msg bad" style="max-width:360px;margin:20px auto 0">${notice}</div>`}<${Login} onIn=${u => { setNotice(''); setUser(u); }} /></div>`}
     </div>
+    <${ConfirmHost} /><${ToastHost} />
   </div>`;
 }
 ReactDOM.createRoot(document.getElementById('root')).render(html`<${App} />`);
