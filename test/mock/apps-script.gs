@@ -54,9 +54,22 @@ function setup() {
   ensureRegistryTabs();
   onOpen();
 }
-function thaiNow() {
-  const d = new Date(); const p = n => ('0' + n).slice(-2);
+function thaiNow(ms) {
+  const d = ms ? new Date(ms) : new Date(); const p = n => ('0' + n).slice(-2);
   return `${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${String(d.getFullYear() + 543).slice(2)} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+const QUEUED = ['scan', 'plateCheck', 'addViolation'];
+// The time the phone saved it, if it is from the last 3 days and not ahead of now. Otherwise 0 and the row gets now.
+function savedAt(b) { const t = +b.saved_at || 0; return t > Date.now() - 3 * 86400000 && t < Date.now() + 300000 ? t : 0; }
+function queuedAction(b, s) {
+  if (b.action === 'scan') return addScan(b, s);
+  if (s.role !== 'office' && s.role !== 'guard') { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || '', b.action); return { ok: false, error: 'office only' }; }
+  if (b.action === 'plateCheck') return plateCheckAction(b, s);
+  const u = users().find(x => x.user_id === s.user_id && x.active);
+  if (!u || u.pin_hash !== hashPin(b.pin || '')) return { ok: false, error: 'pin' };
+  const r = addViolation(b, s);
+  if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s, (b.fields || {}).scan_id, Object.assign(plateReadFields(b.plate_read), savedAt(b) ? { datetime: thaiNow(savedAt(b)) } : {}));
+  return r;
 }
 function out(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 function hashPin(pin) {
@@ -169,17 +182,28 @@ function doPost(e) {
     if (!live) { CacheService.getScriptCache().remove('s:' + b.token); logAccess(s0, 'session_revoked', '', 'user removed or suspended'); return out({ ok: false, error: 'session' }); }
     const s = { user_id: live.user_id, name: live.name, role: live.role };
     if (b.action === 'ping') return out({ ok: true });
+    // Save now, send later (test v8, 14 Dec 2026). A phone with no signal keeps scans, plate checks and violation
+    // reports and sends them when the signal is back. Each one carries client_id, so one that reached the Sheet but
+    // whose answer was lost is not saved twice, and saved_at, the time the guard saved it, which goes in the row.
+    if (QUEUED.indexOf(b.action) >= 0 && b.client_id) {
+      const seen = CacheService.getScriptCache().get('cid:' + String(b.client_id).slice(0, 40));
+      if (seen) return out(JSON.parse(seen));
+      const r = queuedAction(b, s);
+      if (r.ok) CacheService.getScriptCache().put('cid:' + String(b.client_id).slice(0, 40), JSON.stringify(r), 21600);
+      if (r.ok && savedAt(b) && Date.now() - savedAt(b) > 120000) logAccess(s, 'sent_late', b.serial || (b.fields || {}).serial || '', b.action + ' | saved on phone ' + thaiNow(savedAt(b)));
+      return out(r);
+    }
     if (b.action === 'photo') return out(getPhoto(b, s));
     if (b.action === 'data') return out(getData(s));
     if (b.action === 'log') { logAccess(s, 'view', b.serial, b.detail || ''); return out({ ok: true }); }
     // Plate checks (11 Dec 2026): guards and the office record every check, the list is open to every signed-in role.
     // Plate reading (13 Dec 2026): a match carries the plate photo and what the phone read; a skip carries a reason.
-    if (b.action === 'plateCheck') return (s.role === 'office' || s.role === 'guard') ? out(plateCheckAction(b, s)) : out({ ok: false, error: 'office only' });
+    if (b.action === 'plateCheck') return out(queuedAction(b, s));
     if (b.action === 'plateChecks') return out(listPlateChecks(s));
     if (b.action === 'teachLetters') return s.role === 'office' ? out(teachLetters(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'importLetters') return s.role === 'office' ? out(importLetters(b, s)) : out({ ok: false, error: 'office only' });
     // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
-    if (b.action === 'scan') return out(addScan(b, s));
+    if (b.action === 'scan') return out(queuedAction(b, s));
     if (b.action === 'scans') return out(listScans(s));
     if (b.action === 'scanReport') return out(scanReport(b, s));
     if (b.action === 'scanExport') return out(scanExport(b, s));
@@ -206,10 +230,7 @@ function doPost(e) {
     // Violations are reported from a phone by guards or the office, with at least 1 photo (2 preferred).
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
-      if (!pinOk()) return out({ ok: false, error: 'pin' });
-      const r = addViolation(b, s);
-      if (r.ok && b.plate_check) addPlateCheck((b.fields || {}).serial, 'ไม่ตรง', String(b.plate_check.seen || ''), r.violation_id, r.photos, s, (b.fields || {}).scan_id, plateReadFields(b.plate_read));
-      return out(r);
+      return out(queuedAction(b, s));
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
     const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials', 'backupNow', 'backupRestore'];
@@ -277,7 +298,7 @@ function addViolation(b, s) {
   if (photos.length > MAX_VIOLATION_PHOTOS) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + MAX_VIOLATION_PHOTOS + ' รูป' };
   const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Violations'), ['photos', 'scan_id'], ['รูปถ่าย / Photos', 'การสแกน / Scan']); const col = headerMap(sh);
   const n = Math.max(0, sh.getLastRow() - 2) + 1; const id = 'V' + ('0000' + n).slice(-4);
-  const f = Object.assign({}, b.fields || {}); if (!String(f.datetime || '').trim()) f.datetime = thaiNow(); f.violation_id = id;
+  const f = Object.assign({}, b.fields || {}); if (!String(f.datetime || '').trim()) f.datetime = thaiNow(savedAt(b)); f.violation_id = id;
   if (!String(f.reported_by || '').trim()) f.reported_by = s.name;
   const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
   f.photos = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', id + '_' + stamp + '_' + (k + 1) + '.jpg')).getUrl()).join('\n');
@@ -1075,14 +1096,14 @@ function plateReadFields(r) {
 function plateCheckAction(b, s) {
   if (b.result === 'ไม่ได้ตรวจ') {
     if (PLATE_SKIP_REASONS.indexOf(String(b.skip_reason || '')) < 0) return { ok: false, error: 'เลือกเหตุที่ไม่ได้ตรวจ' };
-    return addPlateCheck(b.serial, 'ไม่ได้ตรวจ', '', '', '', s, b.scan_id, { skip_reason: b.skip_reason });
+    return addPlateCheck(b.serial, 'ไม่ได้ตรวจ', '', '', '', s, b.scan_id, Object.assign({ skip_reason: b.skip_reason }, savedAt(b) ? { datetime: thaiNow(savedAt(b)) } : {}));
   }
   // A match needs the plate photo, so every saved check can be looked at again.
   const photos = (b.photos_b64 || []).filter(Boolean).slice(0, 1);
   if (!photos.length) return { ok: false, error: 'ต้องมีรูปทะเบียนรถ 1 รูป' };
   const serial = String(b.serial || '').trim().toUpperCase(), stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
   const urls = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', 'plate_' + serial + '_' + stamp + '_' + (k + 1) + '.jpg')).getUrl()).join('\n');
-  const res = addPlateCheck(serial, 'ตรง', String(b.seen || '').slice(0, 30), '', urls, s, b.scan_id, plateReadFields({ read: b.read, method: b.method }));
+  const res = addPlateCheck(serial, 'ตรง', String(b.seen || '').slice(0, 30), '', urls, s, b.scan_id, Object.assign(plateReadFields({ read: b.read, method: b.method }), savedAt(b) ? { datetime: thaiNow(savedAt(b)) } : {}));
   if (res.ok && Array.isArray(b.letters) && b.letters.length) res.learned = saveLetters(b.letters, serial, String(b.seen || ''), s);
   return res;
 }
@@ -1226,7 +1247,7 @@ function addScan(b, s) {
   const id = 'SC' + ('00000' + (Math.max(0, sh.getLastRow() - 2) + 1)).slice(-5);
   const plate = tag.plate || [tag.plate_letters, tag.plate_number].filter(Boolean).join(' ');
   const result = !tag.serial ? 'ไม่พบ' : (b.ok ? 'ผ่าน' : 'ไม่ผ่าน');
-  const f = { scan_id: id, datetime: thaiNow(), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
+  const f = { scan_id: id, datetime: thaiNow(savedAt(b)), serial, room_no: tag.room_no || '', address_no: tag.address_no || '', registered_plate: [plate, tag.plate_province].filter(Boolean).join(' '),
     tag_status: tag.tag_status || '', result, result_text: String(b.text || '').slice(0, 200), source: b.camera ? 'สแกน QR' : 'พิมพ์เลขป้าย', scanned_by: s.name, role: s.role };
   const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
   sh.appendRow(row);
@@ -1563,7 +1584,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 7; // test copy: 7 = per-phone sign-in pause (14 Dec 2026). Live is still 6.
+const SCRIPT_V = 8; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later (14 Dec 2026). Live is still 6.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

@@ -338,3 +338,16 @@ and the message says so ("เครื่องอื่นยังเข้า
 first good sign-in a phone also keeps a device pass signed by the script. The old all-devices pause (10 wrong PINs from
 anywhere) now applies only to phones with no pass, so a stranger with the link can no longer lock out the guards'
 phones. To try it: type 5 wrong PINs on one phone, then sign in on another. `app/device.js`, `office/desk.js`.
+
+## Save now, send later
+
+Build 43 (P, 14 Dec 2026: "save now send later"). Script version 8, in `mock/apps-script.gs` only. When a scan, plate
+check or violation report can't reach the database, the phone keeps it (IndexedDB, so violation photos fit) and the
+guard carries on. A yellow bar under the header says how many wait, and they go by themselves, oldest first, when
+the signal is back. "ส่งตอนนี้" sends at once. Each one goes only while the guard who saved it is signed in, and the
+Sheet row gets the time the guard saved it. Each carries a one-time id, so one that reached the Sheet but lost its
+answer is not saved twice. A violation needs the guard's PIN, which is kept in memory only, never in the phone's
+storage. If the app was closed in between, or the PIN was wrong, the bar asks for the PIN again. One the script
+refuses stays in the bar with the reason and can be deleted (two taps). A report sent more than 2 minutes after it
+was saved adds a `sent_late` line to Access. To try it: tap "จำลองเน็ตหลุด" in the purple bar, scan a ป้าย, do the
+plate check or report a violation, then tap the button again to turn it off. `app/outbox.js`.
