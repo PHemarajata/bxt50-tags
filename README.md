@@ -9,6 +9,8 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | Path | What it is |
 | --- | --- |
 | `index.html` | The page GitHub Pages serves. Loads everything below. |
+| `manifest.webmanifest` | Name, colors and icons used when someone adds the app to a phone home screen. |
+| `sw.js` | Service worker. Keeps only the app's own files on the phone, never register data. Offline, it shows `offline.html`. |
 | `config.js` | Settings: Apps Script URL, write key, tag year, demo mode, invite address. |
 | `app/logic.js` | All app behaviour (sign-in, PIN lockout, scanning, Apps Script calls, saving). Copied unchanged from the Claude Design file of 15 Oct 2026. The only change since is wording: บัตร became ป้าย (5 Dec 2026). |
 | `app/view.js` | The screens, written as HTML-like templates. Edit here to change wording or layout. |
@@ -22,6 +24,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `app/main.js`, `app/runtime.js` | Start-up code. Rarely needs changes. |
 | `app/app.css` | A few app-wide styles. |
 | `ds/` | Design system tokens and the JetBrains Mono font, copied unchanged. |
+| `assets/icons/` | Home screen icons: จู๋จี๋ holding a sign with a QR code and a car, on navy. |
 | `assets/` | Brixton logo and the pet artwork (resized WebP copies of the design system cuts). |
 | `vendor/` | React 18.3.1, htm, qrcode-generator, jsQR, ExcelJS 4.4.0 (MIT, loaded only for an export) and Tesseract.js 5.1.1 with its Thai model (Apache-2.0, `vendor/tesseract/`, loaded only when a plate is read), pinned and stored here so the app never depends on an outside server staying up. |
 | `register/apps-script.gs` | The Apps Script backend (v4) that reads and writes the Google Sheet, copied from the live script on 5 Dec 2026. The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
@@ -86,6 +89,14 @@ Letters taught on the test site live only in that phone's copy of the test data.
 plate). Open the other app on the same phone as an office user, go to the same screen and tap **นำเข้าจากไฟล์**. The
 script (action `importLetters`, office only) checks each shape, skips any it already has and keeps the newest 12 of each
 letter. Imported rows say นำเข้า in the source column.
+
+## Adding the app to a phone home screen
+
+On Android (Chrome), open the site, tap the ⋮ menu, then "Add to Home screen" or "Install app". On iPhone (Safari), tap Share, then "Add to Home Screen". The app then opens full screen from its own icon. There is no browser back button there, so staff move between screens with the "‹" and "›" bar under the header (Android's own back button does the same).
+
+On iPhone the home screen app keeps its own sign-in, separate from Safari, so staff sign in with their PIN once more after adding it. Invite links still open in Safari, which is fine because the PIN works in both.
+
+The app needs the internet to check tags. With no signal it shows a "no internet" page with a retry button rather than opening an app that cannot check any ป้าย. If you change the list of files in `sw.js`, raise `VERSION` at the top of that file.
 
 ## The committee pets
 
