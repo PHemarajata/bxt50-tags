@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '42 (14 ธ.ค. 69)';
+  const BUILD = '43 (14 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -144,7 +144,7 @@
     // It stays on across reopening until tapped again.
     const off = b.querySelector('[data-off]');
     const showOff = () => { const on = localStorage.getItem('offline') === '1'; off.textContent = on ? 'จำลองเน็ตหลุด: เปิดอยู่ (แตะเพื่อปิด)' : 'จำลองเน็ตหลุด'; off.style.background = on ? '#B3261E' : 'transparent'; };
-    off.onclick = () => { if (localStorage.getItem('offline') === '1') localStorage.removeItem('offline'); else localStorage.setItem('offline', '1'); showOff(); };
+    off.onclick = () => { if (localStorage.getItem('offline') === '1') { localStorage.removeItem('offline'); window.dispatchEvent(new Event('online')); } else localStorage.setItem('offline', '1'); showOff(); };
     showOff();
     b.querySelector('[data-reset]').onclick = () => {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.querySelector('[data-reset]').textContent = 'แตะอีกครั้งเพื่อล้างข้อมูลทดสอบ'; setTimeout(() => { b.dataset.armed = ''; b.querySelector('[data-reset]').textContent = 'เริ่มข้อมูลใหม่'; }, 4000); return; }

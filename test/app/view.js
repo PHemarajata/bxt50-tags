@@ -154,6 +154,30 @@ ${when(v.navBar, () => html`
     <button onClick=${v.navBar.back} disabled=${!v.navBar.canBack} style="flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:6px 4px;color:${v.navBar.canBack ? '#0C2340' : '#B8C0CC'};font-weight:800;font-size:14px;cursor:${v.navBar.canBack ? 'pointer' : 'default'};min-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.navBar.backLabel}</button>
     <button onClick=${v.navBar.fwd} disabled=${!v.navBar.canFwd} style="flex:1;min-width:0;text-align:right;background:transparent;border:0;padding:6px 4px;color:${v.navBar.canFwd ? '#0C2340' : '#B8C0CC'};font-weight:800;font-size:14px;cursor:${v.navBar.canFwd ? 'pointer' : 'default'};min-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.navBar.fwdLabel}</button>
   </div>`)}
+${when(v.outbox, () => html`
+  <div data-outbox style="background:#FFF3DC;border-bottom:1px solid #F0D29A;padding:8px 12px;display:flex;flex-direction:column;gap:6px;color:#5A3600">
+    <div style="display:flex;align-items:center;gap:8px">
+      <div style="flex:1;min-width:0;font-weight:800;font-size:14px">${v.outbox.head}</div>
+      ${when(v.outbox.canSend || v.outbox.sending, () => html`
+        <button onClick=${v.outbox.send} disabled=${v.outbox.sending} style="background:#0C2340;color:#fff;border:0;border-radius:99px;padding:6px 14px;font-weight:800;font-size:13px;cursor:pointer;min-height:36px;white-space:nowrap">${v.outbox.sending ? 'กำลังส่ง…' : 'ส่งตอนนี้'}</button>`)}
+    </div>
+    ${when(v.outbox.list, () => html`<div style="font-size:12px;color:#7A5A20">${v.outbox.list}</div>`)}
+    ${when(v.outbox.needPin, () => html`
+      <div style="display:flex;flex-direction:column;gap:6px;background:#fff;border-radius:6px;padding:8px">
+        <div style="font-size:13px;font-weight:700;color:#0C2340">${v.outbox.needPin.text}</div>
+        <div style="display:flex;gap:8px">
+          <input type="password" inputmode="numeric" autocomplete="off" aria-label="PIN" value=${v.outbox.needPin.pin} onChange=${v.outbox.needPin.setPin} placeholder="PIN 4 หลัก" style="flex:1;min-width:0;font-size:18px;padding:8px 10px;border:2px solid #0C2340;border-radius:4px;min-height:44px" />
+          <button onClick=${v.outbox.needPin.go} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:0 16px;font-weight:800;cursor:pointer;min-height:44px">ส่ง</button>
+        </div>
+      </div>`)}
+    ${v.outbox.failed.map(f => html`
+      <div style="display:flex;align-items:center;gap:8px;background:#FDECEA;border-radius:6px;padding:6px 8px">
+        <div style="flex:1;min-width:0;font-size:13px;font-weight:700;color:#B3261E">${f.text}</div>
+        <button onClick=${f.drop} style="background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:99px;padding:4px 10px;font-weight:800;font-size:12px;cursor:pointer;min-height:32px;white-space:nowrap">${f.dropLabel}</button>
+      </div>`)}
+    ${when(v.outbox.others, () => html`<div style="font-size:12px;color:#7A5A20">${v.outbox.others}</div>`)}
+    ${when(v.outbox.msg, () => html`<div style="font-size:13px;font-weight:700">${v.outbox.msg}</div>`)}
+  </div>`)}
 
 ${when(v.isLogin, () => html`
 <div style="padding:24px 20px 32px;display:flex;flex-direction:column;gap:18px;flex:1">
@@ -167,6 +191,8 @@ ${when(v.isLogin, () => html`
   </div>
   ${when(v.loginNotice, () => html`
     <div style="background:#FFF3DC;border:1px solid #F0D29A;border-left:5px solid #9A5B00;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#5A3600">${v.loginNotice}</div>`)}
+  ${when(v.outboxNote, () => html`
+    <div data-outbox-note style="background:#E9ECF2;border-left:5px solid #5B6B85;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#0C2340">${v.outboxNote}</div>`)}
   ${when(v.connError, () => html`
     <div role="alert" style="display:flex;flex-direction:column;gap:10px;background:#FDECEA;border:1px solid #F3B8B2;border-left:5px solid #B3261E;border-radius:4px;padding:12px 14px">
       <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#B3261E">NOT CONNECTED</div>
