@@ -351,3 +351,14 @@ storage. If the app was closed in between, or the PIN was wrong, the bar asks fo
 refuses stays in the bar with the reason and can be deleted (two taps). A report sent more than 2 minutes after it
 was saved adds a `sent_late` line to Access. To try it: tap "จำลองเน็ตหลุด" in the purple bar, scan a ป้าย, do the
 plate check or report a violation, then tap the button again to turn it off. `app/outbox.js`.
+
+## Helpers a guard can turn on
+
+Build 44 (P, 14 Dec 2026: "options for guard to turn on assisting functions"). The button "ตัวช่วย" on the scan screen
+opens five switches, kept per phone: buzz when the verdict shows (on unless turned off), a beep (1 high = จอดได้, 3
+low = ห้ามจอด), the phone saying the verdict word in Thai, the whole app one size larger, and a Malay line under the
+verdict for guards who speak Patani Malay (Yawi). The Malay is standard Malay in Latin letters (Boleh letak
+kenderaan, Tidak boleh letak kenderaan, Periksa nombor plat, Plat tidak diperiksa) and needs checking by a guard
+who speaks it before it goes live. With the spoken verdict also on, the phone says it in Malay after Thai if it has a
+Malay voice. The phone never says why a ป้าย is suspended. Each switch plays or buzzes once when turned on, so the
+guard knows it works. `app/helpers.js`.

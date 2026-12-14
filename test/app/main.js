@@ -10,6 +10,7 @@ import { withLight } from './light.js';
 import { withPlateRead } from './plate.js';
 import { withVerdict } from './verdict.js';
 import { withOutbox } from './outbox.js';
+import { withHelpers } from './helpers.js';
 import { deviceFields, keepDevicePass, signInError } from './device.js';
 import CONFIG from '../config.js';
 
@@ -51,7 +52,7 @@ const withAutoPin = (app, v) => (!v.setPin || app.state.role) ? v : {
 // (app/plate.js). It sits outside withNav so it can hold the next-scan and back buttons.
 // These four came from the test site (/test/, builds 11 to 29), where P tried them on a phone.
 // withVerdict puts the big จอดได้ / ห้ามจอด block on top of the ป้าย screen (app/verdict.js, test build 41).
-class App extends withVerdict(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(withOutbox(AppLogic))))))))) {
+class App extends withHelpers(withVerdict(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(withOutbox(AppLogic)))))))))) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
