@@ -328,3 +328,13 @@ to check the plate), red ✕ ห้ามจอด (suspended, expired, lost, ca
 plate on the car does not match), grey ไม่ได้ตรวจทะเบียน (a reason was recorded instead). The line under it is the
 ป้าย status as before, so guards still see only ระงับสิทธิ์จอด, never why. The phone buzzes when a verdict shows (one
 short buzz for green, three long for red, where the phone allows it). `app/verdict.js`.
+
+## Sign-in pause per phone
+
+Build 42 (P, 14 Dec 2026: "sign in pause specific to persons making wrong entries"). Script version 7, in
+`mock/apps-script.gs` only. Sign-in is by PIN alone, so the script can't tell who typed a wrong PIN, only which phone
+did. Each phone and computer now sends a random id it keeps. After 5 wrong PINs, only that phone waits 15 minutes,
+and the message says so ("เครื่องอื่นยังเข้าใช้ได้ตามปกติ"). Each wrong PIN says how many tries are left. After its
+first good sign-in a phone also keeps a device pass signed by the script. The old all-devices pause (10 wrong PINs from
+anywhere) now applies only to phones with no pass, so a stranger with the link can no longer lock out the guards'
+phones. To try it: type 5 wrong PINs on one phone, then sign in on another. `app/device.js`, `office/desk.js`.

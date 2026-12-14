@@ -9,6 +9,7 @@ import { withScans } from './scans.js';
 import { withLight } from './light.js';
 import { withPlateRead } from './plate.js';
 import { withVerdict } from './verdict.js';
+import { deviceFields, keepDevicePass, signInError } from './device.js';
 import CONFIG from '../config.js';
 
 // Lowest Apps Script version (v in its doGet reply) that has every action this build uses.
@@ -134,6 +135,14 @@ class App extends withVerdict(withPlateRead(withViolationEdit(withNav(withLight(
   // Sign-out time: the script's current IDLE_MINUTES (60, P, 13 Dec 2026) wins over the number saved at sign-in, so a
   // phone that signed in under an older script (5 minutes) moves to the new time without signing in again.
   idleMin() { return (this.state.script === 'ok' && +this.state.idleMin) || super.idleMin(); }
+  // Per-phone sign-in pause (app/device.js, test build 42): sign-ins carry this phone's id and pass, and a refused
+  // sign-in says how many tries this phone has left, or that only this phone has to wait.
+  async post(body) {
+    const signIn = body && (body.action === 'login' || body.action === 'redeem');
+    const j = await super.post(signIn ? { ...body, ...deviceFields() } : body);
+    if (signIn) { keepDevicePass(j); const msg = signInError(j); if (msg) throw new Error(msg); }
+    return j;
+  }
   render() { return view(this.renderVals()); }
 }
 

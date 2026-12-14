@@ -28,6 +28,13 @@ const SESSION_HOURS = 12;   // hard cap: sign in again after this many hours reg
 const INVITE_HOURS = 48;    // how long an invite / PIN-reset link stays valid
 const MAX_FAILED = 10;      // failed PIN / invite attempts (all devices) before sign-in pauses
 const LOCK_MINUTES = 15;    // pause length after MAX_FAILED
+// Pause per phone (P, 14 Dec 2026: "sign in pause specific to persons making wrong entries"; test copy first).
+// Sign-in is by PIN alone, so the script can't tell who typed a wrong PIN, only which phone or computer did. Each
+// phone sends a random device id it keeps (dev). After DEVICE_MAX_FAILED wrong PINs that phone alone waits
+// LOCK_MINUTES. A phone that has signed in before also keeps a signed device pass (dt, from the reply to a good
+// sign-in), and the all-devices pause after MAX_FAILED never applies to it, so wrong PINs from a stranger's phone can
+// no longer lock out the guards' own phones. Phones with no pass (new, or an older build) keep the old all-devices rule.
+const DEVICE_MAX_FAILED = 5;
 const TH_MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
 const USER_COLS = ['user_id', 'name', 'role', 'pin_hash', 'set_pin', 'active', 'last_login', 'invite_hash', 'invite_exp'];
 const USER_LABELS = ['รหัสผู้ใช้ / User ID', 'ชื่อ / Name', 'บทบาท / Role (office·committee·guard)', 'PIN (hash) / อย่าแก้', 'ตั้ง PIN ใหม่ / Type new PIN here', 'ใช้งาน / Active (ใช่·ไม่)', 'เข้าใช้ล่าสุด / Last login', 'คำเชิญ (hash) / อย่าแก้', 'คำเชิญหมดอายุ / Invite expires'];
@@ -140,15 +147,22 @@ function doPost(e) {
       const r = addUser({ user_id: b.user_id || 'OF01', name: b.name, role: 'office', new_pin: b.new_pin }, { user_id: 'bootstrap', name: 'bootstrap', role: 'office' });
       return out(r);
     }
-    if ((b.action === 'login' || b.action === 'redeem') && locked()) return out({ ok: false, error: 'locked' });
-    if (b.action === 'redeem') { const r = redeem(b); if (!r.ok && r.error === 'invite') failed(); return out(r); }
+    const dev = deviceId(b.dev), trusted = deviceTrusted(b.dt);
+    if ((b.action === 'login' || b.action === 'redeem') && dev && deviceLocked(dev)) return out({ ok: false, error: 'locked_device', minutes: LOCK_MINUTES });
+    if ((b.action === 'login' || b.action === 'redeem') && !trusted && locked()) return out({ ok: false, error: 'locked' });
+    if (b.action === 'redeem') { const r = redeem(b); if (!r.ok && r.error === 'invite') { const left = failedFrom(dev, trusted); if (left !== null) r.left = left; } if (r.ok) r.dt = trusted ? b.dt : newDevicePass(); return out(r); }
     if (b.action === 'login') {
       if (!/^\d{4}$/.test(String(b.pin || ''))) return out({ ok: false, error: 'pin' });
       const h = hashPin(b.pin || ''); const u = users().find(x => x.active && x.pin_hash === h);
-      if (!u) { logAccess({ user_id: '?', role: '?' }, 'login_failed', '', 'pin ' + String(b.pin || '').length + ' digits'); failed(); return out({ ok: false, error: 'pin' }); }
+      if (!u) {
+        logAccess({ user_id: '?', role: '?' }, 'login_failed', '', 'pin ' + String(b.pin || '').length + ' digits' + (dev ? ' · device ' + dev.slice(0, 8) : '') + (trusted ? ' · known device' : ''));
+        const left = failedFrom(dev, trusted);
+        return out(left === null ? { ok: false, error: 'pin' } : left > 0 ? { ok: false, error: 'pin', left } : { ok: false, error: 'locked_device', minutes: LOCK_MINUTES });
+      }
+      if (dev) CacheService.getScriptCache().remove('fails:' + dev);
       const sh = SpreadsheetApp.getActive().getSheetByName('Users'); const col = headerMap(sh); if (col.last_login) sh.getRange(u.row, col.last_login).setValue(thaiNow());
       logAccess(u, 'login', '', '');
-      return out({ ok: true, token: newSession(u), user_id: u.user_id, name: u.name, role: u.role, idle_minutes: IDLE_MINUTES });
+      return out({ ok: true, token: newSession(u), user_id: u.user_id, name: u.name, role: u.role, idle_minutes: IDLE_MINUTES, dt: trusted ? b.dt : newDevicePass() });
     }
     const s0 = session(b.token); if (!s0) return out({ ok: false, error: 'session' });
     const live = users().find(x => x.user_id === s0.user_id && x.active);
@@ -453,6 +467,22 @@ function getData(s) {
 }
 
 function locked() { return !!CacheService.getScriptCache().get('lock'); }
+// Per-phone pause (see DEVICE_MAX_FAILED). dev is the phone's own random id; it proves nothing, it only keeps one
+// phone's wrong PINs apart from another's. The device pass is signed with WRITE_KEY, so it can't be made up.
+function deviceId(d) { d = String(d || ''); return /^[A-Za-z0-9_-]{8,64}$/.test(d) ? d : ''; }
+function devicePassSig(r) { return hashPin('device:' + r).slice(0, 32); }
+function newDevicePass() { const r = Utilities.getUuid().replace(/-/g, ''); return 'd1.' + r + '.' + devicePassSig(r); }
+function deviceTrusted(dt) { const m = String(dt || '').match(/^d1\.([0-9a-f]{32})\.([0-9a-f]{32})$/); return !!m && devicePassSig(m[1]) === m[2]; }
+function deviceLocked(dev) { return !!CacheService.getScriptCache().get('lock:' + dev); }
+// Counts a wrong PIN or invite code. Returns how many tries that phone has left, or null for a phone with no id.
+function failedFrom(dev, trusted) {
+  if (!trusted) failed();
+  if (!dev) return null;
+  const c = CacheService.getScriptCache(), n = (+c.get('fails:' + dev) || 0) + 1;
+  if (n >= DEVICE_MAX_FAILED) { c.put('lock:' + dev, '1', LOCK_MINUTES * 60); c.remove('fails:' + dev); logAccess({ user_id: '?', role: '?' }, 'lockout', '', 'device ' + dev.slice(0, 8) + ' · ' + n + ' failed attempts'); return 0; }
+  c.put('fails:' + dev, String(n), LOCK_MINUTES * 60);
+  return DEVICE_MAX_FAILED - n;
+}
 function failed() {
   const c = CacheService.getScriptCache(); const n = (+c.get('fails') || 0) + 1;
   c.put('fails', String(n), LOCK_MINUTES * 60);
@@ -1533,7 +1563,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 6;
+const SCRIPT_V = 7; // test copy: 7 = per-phone sign-in pause (14 Dec 2026). Live is still 6.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
