@@ -138,12 +138,12 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: SCRIPT
 //  savePlate    { key, token, pin, client:'desk', fields } → office only, desktop page only (row given = edit, else add)
 //  saveOpenItem { key, token, pin, client:'desk', fields } → office only, desktop page only (item_id given = edit, else add)
 //  deskLog      { key, token, room_no? }                  → office and committee: who changed what (from Access), newest first
-//  removeDeskRecord  { key, token, pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed
+//  removeDeskRecord  { key, token, pin, confirm_pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed; confirm_pin typed again
 //  restoreDeskRecord { key, token, pin, client:'desk', kind, room_no|row|item_id } → office only; clears the removed mark
 //  addSerials   { key, token, pin, client:'desk', type:CO|MO|CR|MR|OR, count } → office only; new blank ป้าย serials
 //  backupList   { key, token }                            → office and committee: backups kept, last nightly run, row counts now
 //  backupNow    { key, token, pin, client:'desk' }        → office only; copies the register now (photos and code nightly)
-//  backupRestore { key, token, pin, client:'desk', id }   → office only; backs up the register as it is, then restores id
+//  backupRestore { key, token, pin, confirm_pin, client:'desk', id } → office only; backs up the register as it is, then restores id; confirm_pin typed again
 //  listUsers    { key, token }                            → office only; [{user_id,name,role,active,last_login}]
 //  setPin       { key, token, pin, user_id, new_pin }     → office only; pin = office's own PIN; new_pin 4 digits, unique
 //  setActive    { key, token, pin, user_id, active }      → office only
@@ -218,6 +218,7 @@ function doPost(e) {
     }
     if (b.action === 'removeScan' || b.action === 'removeCheck') {
       if (s.role !== 'office') { logAccess(s, 'denied', '', b.action); return out({ ok: false, error: 'office only' }); }
+      const bad = confirmPin(b, s, b.action + ' ' + (b.scan_id || b.check_id || '')); if (bad) return out(bad);
       return out(removeRecords(b, s));
     }
     const pinOk = () => { const u = users().find(x => x.user_id === s.user_id && x.active); return !!u && u.pin_hash === hashPin(b.pin || ''); };
@@ -238,6 +239,10 @@ function doPost(e) {
       if (s.role !== 'office') return deny();
       if (b.client !== 'desk') { logAccess(s, 'denied', b.serial || b.room_no || '', b.action + ' from phone'); return out({ ok: false, error: 'desk only' }); }
       if (!pinOk()) return out({ ok: false, error: 'pin' });
+      if (b.action === 'removeDeskRecord' || b.action === 'backupRestore') {
+        const what = b.action === 'backupRestore' ? 'backupRestore' : String(b.room_no || b.item_id || '').trim() + ' ' + b.kind + ' removal';
+        const bad = confirmPin(b, s, what); if (bad) return out(bad);
+      }
       if (b.action === 'updateTag') return out(updateTag(b, s));
       if (b.action === 'updateUnit') return out(updateUnit(b, s));
       if (b.action === 'savePlate') return out(savePlate(b, s));
@@ -1320,6 +1325,29 @@ function scanExport(b, s) {
 // removeScan: the scan, its plate checks and its violations. removeCheck: the plate check and the violation it raised.
 // ─────────────────────────────────────────────────────────────────────────────
 const REMOVE_REASONS = ['ทดสอบระบบ', 'บันทึกซ้ำ', 'บันทึกผิด'];
+// PIN to confirm a removal (P, 14 Dec 2026: "a guardrail for deleting data ... requirement of PIN for confirmation").
+// Every removal (removeScan, removeCheck, removeDeskRecord) and a backup restore needs the person's own PIN typed again
+// in the confirm box, sent as confirm_pin. The office page keeps the sign-in PIN for its other saves, and that one does
+// not count here. A wrong PIN is logged as pin_wrong. After CONFIRM_PIN_TRIES wrong PINs in a row the person is signed
+// out (error pin_signout, so the page does not sign straight back in) and has to sign in again, which has its own
+// pause for wrong PINs.
+const CONFIRM_PIN_TRIES = 3;
+function confirmPin(b, s, what) {
+  const typed = String(b.confirm_pin || '').trim();
+  if (!typed) return { ok: false, error: 'confirm_pin', left: CONFIRM_PIN_TRIES };
+  const u = users().find(x => x.user_id === s.user_id && x.active);
+  const c = CacheService.getScriptCache(), k = 'cpin:' + s.user_id;
+  if (u && /^\d{4}$/.test(typed) && u.pin_hash === hashPin(typed)) { c.remove(k); return null; }
+  const n = (+c.get(k) || 0) + 1;
+  logAccess(s, 'pin_wrong', b.serial || '', what + ' | wrong PIN ' + n + '/' + CONFIRM_PIN_TRIES);
+  if (n >= CONFIRM_PIN_TRIES) {
+    c.remove(k); if (b.token) c.remove('s:' + b.token);
+    logAccess(s, 'session_revoked', '', 'wrong PIN ' + n + ' times when confirming ' + what);
+    return { ok: false, error: 'pin_signout' };
+  }
+  c.put(k, String(n), LOCK_MINUTES * 60);
+  return { ok: false, error: 'confirm_pin', left: CONFIRM_PIN_TRIES - n };
+}
 const REMOVE_COLS = [['removed_at', 'ลบเมื่อ / Removed at'], ['removed_by', 'ลบโดย / Removed by'], ['remove_reason', 'เหตุผลที่ลบ / Reason']];
 function markRemoved(name, match, s, reason) {
   const sh0 = SpreadsheetApp.getActive().getSheetByName(name); if (!sh0 || sh0.getLastRow() < 3) return [];
@@ -1430,7 +1458,7 @@ function editScan(b, s) {
 // scan records), the row drops out of every list, and the office can restore it from the portal or by clearing
 // removed_at in the sheet. Every change is logged in Access, which the portal reads back as the change log.
 // ─────────────────────────────────────────────────────────────────────────────
-const LOG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_item', 'close_violation', 'edit_violation', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials', 'backup', 'restore_backup'];
+const LOG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_item', 'close_violation', 'edit_violation', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials', 'backup', 'restore_backup', 'pin_wrong'];
 const LOG_READ = 5000, LOG_KEEP = 1500;
 function deskLog(b, s) {
   const sh = SpreadsheetApp.getActive().getSheetByName('Access'); if (!sh || sh.getLastRow() < 3) return { ok: true, log: [] };
@@ -1445,7 +1473,7 @@ function deskLog(b, s) {
     const serial = String(r[5]).trim(), detail = String(r[6]), rooms = [];
     const add = x => { x = String(x || '').trim(); if (/^\d+$/.test(x) && rooms.indexOf(x) < 0) rooms.push(x); };
     const head = detail.split(' | ')[0].trim();
-    if (['edit_unit', 'edit_plate', 'remove_record', 'restore_record'].indexOf(action) >= 0) add(head.split(' ')[0]);
+    if (['edit_unit', 'edit_plate', 'remove_record', 'restore_record', 'pin_wrong'].indexOf(action) >= 0) add(head.split(' ')[0]);
     if (action === 'edit_item') add(itemRoom[head]);
     if (serial) serial.split(',').forEach(x => add(tagRoom[x.trim()]));
     (detail.match(/room_no: "(\d*)" → "(\d*)"/g) || []).forEach(m => { const x = m.match(/"(\d*)" → "(\d*)"/); add(x[1]); add(x[2]); });
@@ -1584,7 +1612,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 8; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later (14 Dec 2026). Live is still 6.
+const SCRIPT_V = 9; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026). Live is still 6.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
