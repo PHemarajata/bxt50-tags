@@ -17,6 +17,7 @@
 // A parking tag is always ป้าย. คูปอง is kept for future single-use parking coupons.
 // ─────────────────────────────────────────────────────────────────────────────
 import CONFIG from '../config.js';
+import { deviceFields, keepDevicePass, signInError } from '../app/device.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -63,7 +64,7 @@ async function call(body) {
   const send = async b => (await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: KEY, token: session.token, client: 'desk', ...b }) })).json();
   let j = await send({ pin: session.pin, ...body });
   if (!j.ok && j.error === 'session' && session.pin) {
-    const l = await send({ action: 'login', pin: session.pin });
+    const l = await send({ action: 'login', pin: session.pin, ...deviceFields() });
     if (l.ok) { session.token = l.token; j = await send({ pin: session.pin, ...body }); }
   }
   return j;
@@ -138,8 +139,9 @@ function Login({ onIn }) {
     if (!/^\d{4}$/.test(pin)) return setErr('PIN ต้องเป็นตัวเลข 4 หลัก');
     setBusy(true); setErr('');
     try {
-      const j = await (await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: KEY, action: 'login', pin }) })).json();
-      if (!j.ok) throw new Error(errText(j.error));
+      const j = await (await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: KEY, action: 'login', pin, ...deviceFields() }) })).json();
+      keepDevicePass(j);
+      if (!j.ok) throw new Error(signInError(j) || errText(j.error));
       if (j.role !== 'office' && j.role !== 'committee') throw new Error('หน้านี้สำหรับสำนักงานนิติฯ และกรรมการ รปภ. ใช้แอปบนมือถือ');
       Object.assign(session, { token: j.token, pin, user: j });
       onIn(j);
