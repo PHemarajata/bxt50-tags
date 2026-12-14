@@ -27,7 +27,7 @@ Version 2 (October 2026) moves the app out of Claude Design into plain files and
 | `assets/icons/` | Home screen icons: จู๋จี๋ holding a sign with a QR code and a car, on navy. |
 | `assets/` | Brixton logo and the pet artwork (resized WebP copies of the design system cuts). |
 | `vendor/` | React 18.3.1, htm, qrcode-generator, jsQR, ExcelJS 4.4.0 (MIT, loaded only for an export) and Tesseract.js 5.1.1 with its Thai model (Apache-2.0, `vendor/tesseract/`, loaded only when a plate is read), pinned and stored here so the app never depends on an outside server staying up. |
-| `register/apps-script.gs` | The Apps Script backend (v5) that reads and writes the Google Sheet. v5 adds the office portal actions (`deskLog`, `removeDeskRecord`, `restoreDeskRecord`, `addSerials`). The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
+| `register/apps-script.gs` | The Apps Script backend (v6) that reads and writes the Google Sheet. v5 adds the office portal actions (`deskLog`, `removeDeskRecord`, `restoreDeskRecord`, `addSerials`). v6 adds daily backups and restore (`backupList`, `backupNow`, `backupRestore`, and three Sheet menu items). The write key and photo folder ID live in Script Properties (`WRITE_KEY`, `PHOTO_FOLDER_ID`), not in this file. After editing, paste it into the Apps Script editor and deploy a new version. |
 | `demo/tags-demo.csv` | Seven sample serials with no personal data, used only in demo mode. |
 | `guide/` | The Thai user guide (A4, three sections: office, committee, guard). Served at `/guide/`. |
 
@@ -90,6 +90,36 @@ follow-up) needs one of the set reasons and marks the row with `removed_at`, `re
 new columns at the right end of Units, Plates and OpenItems the first time they are used. A unit can only be removed when
 it holds no ป้าย, and its plates on file and follow-ups go with it. The office restores rows from the รายการที่ลบ tab, or
 by clearing `removed_at` in the sheet. The change history reads the Access tab.
+
+### Daily backups and restore (script v6)
+
+P asked on 14 Dec 2026: "add daily backups of the entire system including all codes and databases", "with an easy way
+to recover". Tried first on the test site, build 39.
+
+- Every night at about 03:00 (Bangkok) the script copies every tab of the register into a new Google Sheet in a private
+  folder, "Bxt50 Tags สำรองข้อมูล", in the Drive of the account that turned backups on. Nothing in it is shared. The
+  copy is made tab by tab into a new Sheet, so no script code and no Script Properties go with it. `WRITE_KEY` is never
+  copied. Each backup's description lists the Script Property names only, with row counts and the script version.
+- Each new photo is copied once into the same folder, named by the photo's file ID.
+- A zip of this repository is saved when main has changed since the last zip.
+- Kept: every backup from the last 30 days, then the first of each month for 12 months. Older ones go to Drive's trash.
+  Photos are kept. The newest code zip is always kept.
+- A failed run shows on the portal's สำรองข้อมูล tab, and Google emails the account that owns the trigger.
+
+The portal tab สำรองข้อมูล shows the backups to the office and the committee. Only the office can back up now or restore
+(PIN again). A restore first backs up the register as it is (kind ก่อนกู้คืน, so it can be undone), then writes the
+chosen backup's tabs back into the same Sheet. Users (staff and PINs) and Access (the change log) are never rolled back.
+Photos the restored rows point to are taken out of the trash or copied back from the backup folder. P can also restore
+from the Sheet menu (Tag Register → Backups: restore) when the web app is down.
+
+Turning it on, once, by the Sheet's owner:
+
+1. Paste `register/apps-script.gs` into the Apps Script editor and save.
+2. Deploy → Manage deployments → edit the web app → New version → Deploy (same web app address).
+3. Reload the Sheet, then Tag Register → Backups: turn on daily backup. Google asks for new permissions (run on a
+   schedule, connect to GitHub for the code zip, make files in Drive). It makes the first backup straight away.
+
+Until step 2, the สำรองข้อมูล tab says the script needs version 6, and nothing else on the page changes.
 
 ### Moving taught letters between the test site and the live app
 
