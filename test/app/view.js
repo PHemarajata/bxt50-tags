@@ -320,6 +320,21 @@ ${when(v.isScan, () => html`
       <span style="flex:1">${v.welcome}</span>
       <button onClick=${v.closeWelcome} style="background:transparent;border:0;color:#145A2B;font-size:18px;cursor:pointer;min-width:32px;min-height:32px">×</button>
     </div>`)}
+  ${when(v.openHelpers, () => html`
+    <button onClick=${v.openHelpers} data-helpers-btn style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #7A1FA2;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
+      ${I('volume-2', 18, { stroke: 2 })}ตัวช่วย: เสียง · ตัวใหญ่ · ภาษามลายู${v.helpersOn ? ' (เปิด ' + v.helpersOn + ')' : ''}
+    </button>`)}
+  ${when(v.helpers, () => html`
+    <div data-helpers style="background:#fff;border:1px solid rgba(12,35,64,.2);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:2px">
+      ${v.helpers.items.map(it => html`
+        <button onClick=${it.flip} role="switch" aria-checked=${it.on ? 'true' : 'false'} data-helper=${it.k} style="display:flex;align-items:center;gap:12px;background:transparent;border:0;border-bottom:1px solid rgba(12,35,64,.08);padding:10px 2px;text-align:left;cursor:pointer;min-height:56px;color:#0C2340">
+          <span style="flex:1;min-width:0"><span style="display:block;font-weight:800;font-size:16px">${it.label}</span><span style="display:block;font-size:12px;color:#5B6B85">${it.sub}</span></span>
+          <span style="flex-shrink:0;width:52px;height:30px;border-radius:99px;background:${it.on ? '#1B7F3B' : '#B8C0CC'};position:relative;transition:background .15s">
+            <span style="position:absolute;top:3px;left:${it.on ? 25 : 3}px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .15s"></span>
+          </span>
+        </button>`)}
+      <button onClick=${v.helpers.close} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:10px;font-weight:800;font-size:15px;cursor:pointer;min-height:44px;margin-top:6px">เสร็จ</button>
+    </div>`)}
   ${when(v.isScan, () => html`
     <button onClick=${v.openScans} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #0C2340;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
       ${I('qr-code', 18, { stroke: 2 })}รายการสแกนทั้งหมด
