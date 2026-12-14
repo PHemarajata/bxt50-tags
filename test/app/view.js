@@ -96,6 +96,9 @@ function RemoveBox({ r }) {
     <div style="display:flex;flex-wrap:wrap;gap:6px">
       ${r.reasons.map(x => html`<button onClick=${x.pick} style="background:${x.bg};color:${x.fg};border:1px solid #B3261E;border-radius:99px;padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;min-height:34px">${x.label}</button>`)}
     </div>
+    <label style="font-size:13px;font-weight:700;color:#13233B;display:flex;flex-direction:column;gap:4px">ใส่ PIN ของคุณเพื่อยืนยัน
+      <input type="password" inputmode="numeric" autocomplete="off" maxlength="4" data-confirm-pin value=${r.pin} onInput=${e => r.setPin(e.target.value)}
+        style="max-width:140px;font-size:20px;letter-spacing:6px;padding:8px 10px;border:1px solid #B3261E;border-radius:4px" /></label>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <button onClick=${r.cancel} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px">ยกเลิก</button>
       <button onClick=${r.go} disabled=${!r.ready} style="background:${r.ready ? '#B3261E' : '#E8A9A4'};color:#fff;border:0;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:${r.ready ? 'pointer' : 'default'};min-height:44px">${r.busy ? 'กำลังลบ…' : 'ยืนยันลบ'}</button>

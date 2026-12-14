@@ -167,13 +167,17 @@ export function withScans(Base) {
     }
 
     // Remove a scan (with its plate check and violations) or one plate check. Office only. The sheet keeps the rows,
-    // marked removed with who, when and why, so nothing is lost for good.
-    openRemove(kind, id) { this.setState({ rm: { kind, id, reason: '', busy: false, msg: '' } }); }
+    // marked removed with who, when and why, so nothing is lost for good. The person types their PIN again to confirm
+    // (test script v9, P 14 Dec 2026). Three wrong PINs sign them out.
+    openRemove(kind, id) { this.setState({ rm: { kind, id, reason: '', pin: '', busy: false, msg: '' } }); }
     async doRemove() {
-      const r = this.state.rm; if (!r || !r.reason || r.busy) return;
+      const r = this.state.rm; if (!r || !r.reason || !/^\d{4}$/.test(r.pin || '') || r.busy) return;
       this.setState({ rm: { ...r, busy: true, msg: '' } });
       try {
-        const j = await this.post(r.kind === 'scan' ? { action: 'removeScan', scan_id: r.id, reason: r.reason } : { action: 'removeCheck', check_id: r.id, reason: r.reason });
+        const body = r.kind === 'scan' ? { action: 'removeScan', scan_id: r.id, reason: r.reason } : { action: 'removeCheck', check_id: r.id, reason: r.reason };
+        const j = await this.post({ ...body, confirm_pin: r.pin });
+        if (j && j.error === 'pin_signout') { this.setState({ rm: null }); this.logout('ใส่ PIN ยืนยันการลบผิด 3 ครั้ง ระบบออกจากระบบให้แล้ว กรุณาใส่ PIN อีกครั้ง'); return; }
+        if (j && j.error === 'confirm_pin') { this.setState({ rm: { ...r, pin: '', busy: false, msg: 'PIN ไม่ถูกต้อง ยังไม่ได้ลบ' + (j.left > 0 && j.left < 3 ? ' (ใส่ได้อีก ' + j.left + ' ครั้ง)' : '') } }); return; }
         if (!j || !j.ok) throw new Error(j && j.error === 'office only' ? 'ลบได้เฉพาะสำนักงานนิติฯ' : 'ลบไม่สำเร็จ ลองอีกครั้ง');
         const note = 'ลบแล้ว: ' + j.removed.join(', ') + ' (' + r.reason + ')';
         if (r.kind === 'scan') await this.openScans(); else await this.openChecks();
@@ -224,7 +228,8 @@ export function withScans(Base) {
         const r = S.rm && S.rm.kind === kind && S.rm.id === id ? S.rm : null;
         if (!r) return { open: false, start: () => this.openRemove(kind, id), label: kind === 'scan' ? 'ลบรายการสแกนนี้' : 'ลบ' };
         return { open: true, what, reasons: ['ทดสอบระบบ', 'บันทึกซ้ำ', 'บันทึกผิด'].map(x => ({ label: x, pick: () => this.setState({ rm: { ...r, reason: x, msg: '' } }), bg: r.reason === x ? RED : '#fff', fg: r.reason === x ? '#fff' : RED })),
-          ready: !!r.reason && !r.busy, busy: r.busy, go: () => this.doRemove(), cancel: () => this.setState({ rm: null }), msg: r.msg || false };
+          pin: r.pin || '', setPin: v => this.setState({ rm: { ...r, pin: String(v).replace(/\D/g, '').slice(0, 4), msg: '' } }),
+          ready: !!r.reason && /^\d{4}$/.test(r.pin || '') && !r.busy, busy: r.busy, go: () => this.doRemove(), cancel: () => this.setState({ rm: null }), msg: r.msg || false };
       };
       if (v.checksView) {
         v.checksView.done = S.rmDone || false;
