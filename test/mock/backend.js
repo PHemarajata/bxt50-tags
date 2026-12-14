@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '37 (14 ธ.ค. 69)';
+  const BUILD = '38 (14 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -18,7 +18,17 @@
   S.removeItem = function (key) { return del.call(this, k(key)); };
 
   const m = location.hash.match(/[#&]k=([-\w]+)/);
-  if (m) { localStorage.setItem('key', m[1]); history.replaceState(null, '', location.pathname + location.search); }
+  if (m) localStorage.setItem('key', m[1]);
+  // Home screen (P, 14 Dec 2026). An app added to an iPhone home screen gets its own storage, apart from Safari, so it
+  // did not have the key and asked for it. In a browser tab the address now keeps #k=, so "Add to Home Screen" takes
+  // the key with it (test/manifest.webmanifest has no start_url, so the app opens at the address it was added from).
+  // Inside the home screen app the key is saved on first open and taken out of the address.
+  const standalone = navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const savedKey0 = localStorage.getItem('key'), clean = location.pathname + location.search;
+  try {
+    if (standalone) { if (m) history.replaceState(null, '', clean); }
+    else if (savedKey0 && (!m || m[1] !== savedKey0)) history.replaceState(null, '', clean + '#k=' + savedKey0);
+  } catch (e) {}
 
   const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   async function decrypt(blob, key) {
@@ -139,6 +149,7 @@
       '<form style="background:#fff;border-radius:12px;padding:20px;max-width:380px;width:100%">' +
       '<div style="font-weight:700;margin-bottom:6px">ใส่รหัสเปิดข้อมูลทดสอบ</div>' +
       '<div style="font-size:14px;color:#444;margin-bottom:10px">เปิดจากลิงก์ที่ได้รับ หรือวางรหัสที่อยู่หลัง #k= ในลิงก์</div>' +
+      (standalone ? '<div style="font-size:14px;color:#444;margin-bottom:10px">แอปบนหน้าจอโฮมเก็บข้อมูลแยกจาก Safari จึงต้องใส่รหัสครั้งเดียว: เปิดระบบทดสอบใน Safari แตะปุ่ม “ส่งลิงก์ไปคอมพิวเตอร์” ในแถบสีม่วง เลือกคัดลอก แล้ววางลิงก์ทั้งลิงก์ในช่องนี้</div>' : '') +
       (msg ? '<div style="color:#B3261E;font-size:14px;margin-bottom:8px">' + msg + '</div>' : '') +
       '<input name="k" autocomplete="off" style="width:100%;box-sizing:border-box;font:16px monospace;padding:10px;border:1px solid #999;border-radius:8px">' +
       '<button style="margin-top:12px;width:100%;padding:12px;font:700 16px system-ui;background:#0C2340;color:#fff;border:0;border-radius:8px">เปิด</button></form></div>');
