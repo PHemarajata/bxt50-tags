@@ -104,6 +104,17 @@ function RemoveBox({ r }) {
   </div>`;
 }
 
+
+// The mark in the big verdict block (app/verdict.js): drawn, not an emoji, so it looks the same on every phone.
+const VerdictMark = m => html`
+  <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden="true" style="flex-shrink:0">
+    <circle cx="44" cy="44" r="40" fill="#fff" fillOpacity=".22" stroke="#fff" strokeWidth="5" />
+    ${m === 'ok' ? html`<path d="M25 45 L39 59 L64 31" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" />`
+      : m === 'no' ? html`<path d="M29 29 L59 59 M59 29 L29 59" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" />`
+      : m === 'down' ? html`<path d="M44 22 V60 M28 46 L44 62 L60 46" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" />`
+      : html`<path d="M27 44 H61" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" />`}
+  </svg>`;
+
 export function view(v) {
   const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport','isTeach'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
@@ -325,6 +336,17 @@ ${when(v.isScan, () => html`
 ${when(v.isRecord, () => html`
 <div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
   <button onClick=${v.back} style=${S_BACK}>← สแกนใหม่</button>
+
+  ${when(v.verdict, () => html`
+    <div role="status" aria-live="assertive" data-verdict=${v.verdict.kind} style="background:${v.verdict.bg};color:${v.verdict.fg};border-radius:10px;padding:18px 16px;display:flex;align-items:center;gap:16px;min-height:132px;box-shadow:0 6px 22px rgba(12,35,64,.18)">
+      ${VerdictMark(v.verdict.mark)}
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <div style="font-size:${v.verdict.big ? 52 : 40}px;font-weight:900;line-height:1.05">${v.verdict.word}</div>
+        ${when(v.verdict.alt, () => html`<div style="font-size:20px;font-weight:800;opacity:.95">${v.verdict.alt}</div>`)}
+        <div style="font-size:${v.verdict.big ? 22 : 18}px;font-weight:800;line-height:1.25">${v.verdict.line}</div>
+        ${when(v.verdict.sub, () => html`<div style="font-size:${v.verdict.big ? 18 : 15}px;font-weight:600;opacity:.92;line-height:1.35">${v.verdict.sub}</div>`)}
+      </div>
+    </div>`)}
 
   <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid ${v.st.color};border-radius:4px;padding:16px;box-shadow:0 6px 22px rgba(12,35,64,.07);display:flex;flex-direction:column;gap:12px">
     <div style="display:flex;align-items:flex-start;gap:12px">

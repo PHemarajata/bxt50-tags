@@ -319,3 +319,12 @@ had and the test copy did not: closing and editing a violation from the phone (o
 `app/vio-edit.js`), and the "เชื่อมต่อฐานข้อมูลไม่ได้" box on the sign-in screen when the database can't be reached
 (with "ตรวจสอบอีกครั้ง"), instead of falling back to sample PINs. `app/main.js`, `view.js`, `registry.js`, `scans.js` and
 `nav.js` are the live copies.
+
+## Big verdict
+
+Build 41 (P, 14 Dec 2026: "big verdict screen"). The top of the ป้าย screen is now one large coloured block with a
+drawn mark and one or two words, readable at arm's length: green ✓ จอดได้, amber ↓ ตรวจทะเบียนต่อ (guard still has
+to check the plate), red ✕ ห้ามจอด (suspended, expired, lost, cancelled, returned, not issued, not picked up, or the
+plate on the car does not match), grey ไม่ได้ตรวจทะเบียน (a reason was recorded instead). The line under it is the
+ป้าย status as before, so guards still see only ระงับสิทธิ์จอด, never why. The phone buzzes when a verdict shows (one
+short buzz for green, three long for red, where the phone allows it). `app/verdict.js`.
