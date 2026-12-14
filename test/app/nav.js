@@ -7,7 +7,7 @@
 //                when its track ends. Before this, coming back with back or forward could show the dark
 //                scanner box with the scan line moving but no picture (iOS keeps the old state, not the camera).
 //
-// Back and forward (P's wish list item 5, test site build 34, 14 Dec 2026). Before this, the browser's back button
+// Back and forward (P's wish list item 5, live build 32, 14 Dec 2026, tried first as test site build 34). Before this, the browser's back button
 // and every "← กลับ" went to the scanner, so a guard reading the scan list lost their place.
 //   Path         the app keeps the screens a person moved through since the scanner: for example
 //                scanner > scan list > scan report, or scanner > plate check list > CO001 > form.
@@ -23,7 +23,7 @@
 //   Browser forward is not used: the app keeps one extra history entry so the back gesture lands inside it,
 //   and that entry clears the browser's own forward list. The "ไปต่อ ›" button does that job.
 //
-// Unsaved forms and pull-to-refresh (P's wish list item 7, test site build 36, 14 Dec 2026).
+// Unsaved forms and pull-to-refresh (P's wish list item 7, live build 32, 14 Dec 2026, tried first as test site build 36).
 //   Unsaved form a form with something entered and not yet saved (a photo, a changed field, the PIN or the tick)
 //                asks "ทิ้งข้อมูลที่ยังไม่ได้บันทึกหรือไม่" before "← กลับ", the bar, the phone's back gesture or
 //                "ออกจากระบบ" leaves it. Reloading or closing the page asks too (the browser's own question).

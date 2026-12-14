@@ -138,7 +138,7 @@ export function withScans(Base) {
       const c = j.check;
       this.setState({ edDone: '', ed: { busy: false, msg: '',
         check: c ? { check_id: c.check_id, result: c.result, seen_plate: c.seen_plate || '' } : null,
-        vios: (j.violations || []).map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes || '', resolved: v.resolved === 'ใช่' ? 'ใช่' : 'ไม่' })) } });
+        vios: (j.violations || []).map(v => ({ violation_id: v.violation_id, type: v.type, notes: v.notes || '', resolved: v.resolved === 'ใช่' ? 'ใช่' : 'ไม่', close_note: '' })) } });
     }
     setEd(fn) { this.setState(st => ({ ed: fn({ ...st.ed, msg: '' }) })); }
     async saveScanEdit() {
@@ -151,12 +151,15 @@ export function withScans(Base) {
       }
       body.violations = e.vios.map(v => { const o = (j.violations || []).find(x => x.violation_id === v.violation_id) || {}; const c = {};
         ['type', 'notes', 'resolved'].forEach(k => { if (String(v[k]).trim() !== String(o[k] || (k === 'resolved' ? 'ไม่' : '')).trim()) c[k] = String(v[k]).trim(); });
+        // Closing needs a note, the same as the ปิดเรื่อง button on the ป้าย screen (live, 13 Dec 2026).
+        if (c.resolved === 'ใช่') c.close_note = String(v.close_note || '').trim();
         return Object.keys(c).length ? { violation_id: v.violation_id, ...c } : null; }).filter(Boolean);
+      if (body.violations.some(v => v.resolved === 'ใช่' && !v.close_note)) { this.setState({ ed: { ...e, msg: 'กรุณาบันทึกการปิดเรื่อง เช่น แจ้งเจ้าของแล้ว ย้ายรถแล้ว' } }); return; }
       if (!body.check && !body.violations.length) { this.setState({ ed: { ...e, msg: 'ยังไม่มีอะไรเปลี่ยน' } }); return; }
       this.setState({ ed: { ...e, busy: true, msg: '' } });
       try {
         const r = await this.post(body);
-        if (!r || !r.ok) throw new Error(r && r.error === 'office only' ? 'แก้ไขได้เฉพาะสำนักงานนิติฯ' : 'บันทึกไม่สำเร็จ ลองอีกครั้ง');
+        if (!r || !r.ok) throw new Error(r && r.error === 'office only' ? 'แก้ไขได้เฉพาะสำนักงานนิติฯ' : r && r.error === 'close_note' ? 'กรุณาบันทึกการปิดเรื่อง เช่น แจ้งเจ้าของแล้ว ย้ายรถแล้ว' : 'บันทึกไม่สำเร็จ ลองอีกครั้ง');
         this.setState({ edDone: 'บันทึกการแก้ไขแล้ว ' + r.changed + ' รายการ และสร้างรายงานใหม่แล้ว' });
         await this.openReport(j.scan.scan_id, true, true);
         this.load && this.load();
@@ -246,6 +249,8 @@ export function withScans(Base) {
         vios: ed.vios.map((v, i) => { const upd = f => this.setEd(x => ({ ...x, vios: x.vios.map((y, k) => k === i ? { ...y, ...f } : y) }));
           return { id: v.violation_id, type: v.type, types: LISTS.violation_type.includes(v.type) ? LISTS.violation_type : [v.type, ...LISTS.violation_type],
             setType: e => upd({ type: e.target.value }), notes: v.notes, setNotes: e => upd({ notes: e.target.value }),
+            needNote: v.resolved === 'ใช่' && ((S.report.violations || []).find(x => x.violation_id === v.violation_id) || {}).resolved !== 'ใช่',
+            closeNote: v.close_note, setCloseNote: e => upd({ close_note: e.target.value }),
             states: [['ไม่', 'ยังไม่ปิดเรื่อง', ORANGE], ['ใช่', 'ปิดเรื่องแล้ว', GREEN]].map(([val, label, c]) => ({ label, ...chip(v.resolved === val, c), pick: () => upd({ resolved: val }) })) }; }),
       } : { open: false, start: () => this.openScanEdit() }) : false;
       const reportView = isReport ? {
