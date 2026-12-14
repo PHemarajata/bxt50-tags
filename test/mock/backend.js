@@ -6,7 +6,7 @@
 (function () {
   const TEST_URL = 'https://test.invalid/';
   // Raise this with every change to the test copy, so a phone that still shows an older build is easy to spot.
-  const BUILD = '38 (14 ธ.ค. 69)';
+  const BUILD = '39 (14 ธ.ค. 69)';
   const PREFIX = 'bxt-test:';
   const here = document.currentScript.src.replace(/backend\.js.*$/, '');
 
@@ -72,19 +72,30 @@
       const old = load('files', null);
       if (old) { Object.keys(old).forEach(id => { if (!files[id]) files[id] = old[id]; }); }
     }
-    env = GasShim.loadScript(src, { state, files, cache: load('cache', {}), props: { WRITE_KEY: 'bxt50-test-only', PHOTO_FOLDER_ID: 'test' } });
-    env.seedId = seedBlob.id; await persist();
+    if (!state.props) localStorage.removeItem('props');
+    env = GasShim.loadScript(src, { state, files, cache: load('cache', {}), props: Object.assign(load('props', {}), { WRITE_KEY: 'bxt50-test-only', PHOTO_FOLDER_ID: 'test' }) });
+    env.seedId = seedBlob.id;
+    // Stand-in for the nightly backup trigger (build 39). The first time the test site opens, backups are turned on as
+    // P would from the Sheet menu, and after that the first opening on each new day (Bangkok) runs the nightly backup.
+    // Backups live in this browser's test Drive (IndexedDB), next to the test photos.
+    try {
+      const day = ms => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+      const last = JSON.parse(env.props.BACKUP_LAST || 'null');
+      if (!env.props.BACKUP_ON) env.api.setupBackups();
+      else if (!last || day(last.ms) !== day(Date.now())) env.api.dailyBackup();
+    } catch (e) { console.warn('test backup', e); }
+    await persist();
     if (!photoWarn) localStorage.removeItem('files');
   }
   async function persist() {
     const access = env.ss.getSheetByName('Access');
     if (access && access.data.length > 402) access.data.splice(2, access.data.length - 402);
-    save('state', { seed: env.seedId, sheets: env.ss.toJSON().sheets }); save('cache', env.cache);
-    const ids = Object.keys(env.files), add = ids.filter(id => !stored.has(id)), gone = [...stored].filter(id => !env.files[id]);
+    save('state', { seed: env.seedId, sheets: env.ss.toJSON().sheets, props: 1 }); save('cache', env.cache); save('props', env.props);
+    const ids = Object.keys(env.files), add = ids.filter(id => !stored.has(id) || env.touched.has(id)), gone = [...stored].filter(id => !env.files[id]);
     try {
       if (add.length) await idb.put(add.map(id => [id, env.files[id]]));
       if (gone.length) await idb.del(gone);
-      stored = new Set(ids);
+      stored = new Set(ids); env.touched.clear();
     } catch (e) { photoWarn = true; warnPhotos(); }
   }
   function warnPhotos() {
@@ -137,7 +148,7 @@
     showOff();
     b.querySelector('[data-reset]').onclick = () => {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.querySelector('[data-reset]').textContent = 'แตะอีกครั้งเพื่อล้างข้อมูลทดสอบ'; setTimeout(() => { b.dataset.armed = ''; b.querySelector('[data-reset]').textContent = 'เริ่มข้อมูลใหม่'; }, 4000); return; }
-      ['state', 'cache', 'files', 'offline', 'bxt-tag-session', 'bxt-desk-session'].forEach(x => localStorage.removeItem(x));
+      ['state', 'cache', 'files', 'props', 'offline', 'bxt-tag-session', 'bxt-desk-session'].forEach(x => localStorage.removeItem(x));
       Object.keys(sessionStorage).forEach(x => { if (x.indexOf(PREFIX) === 0) sessionStorage.removeItem(x); });
       idb.clear().catch(() => {}).then(() => location.reload());
     };

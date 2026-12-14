@@ -34,7 +34,7 @@ const USER_LABELS = ['รหัสผู้ใช้ / User ID', 'ชื่อ /
 const ACCESS_COLS = ['timestamp', 'user_id', 'name', 'role', 'action', 'serial', 'detail'];
 const ACCESS_LABELS = ['เวลา / Time', 'รหัสผู้ใช้ / User ID', 'ชื่อ / Name', 'บทบาท / Role', 'การกระทำ / Action', 'เลขที่บัตร / Serial', 'รายละเอียด / Detail'];
 
-function onOpen() { SpreadsheetApp.getUi().createMenu('Tag Register').addItem('Hash pending PINs', 'hashPendingPins').addItem('Setup tabs', 'setup').addSeparator().addItem('Import registry: preview', 'importRegistryPreview').addItem('Import registry: apply', 'importRegistryApply').addItem('Add orange tag (OR) serials', 'addOrangeSerials').addToUi(); }
+function onOpen() { SpreadsheetApp.getUi().createMenu('Tag Register').addItem('Hash pending PINs', 'hashPendingPins').addItem('Setup tabs', 'setup').addSeparator().addItem('Import registry: preview', 'importRegistryPreview').addItem('Import registry: apply', 'importRegistryApply').addItem('Add orange tag (OR) serials', 'addOrangeSerials').addSeparator().addItem('Backups: turn on daily backup', 'setupBackups').addItem('Backups: back up now', 'backupNowMenu').addItem('Backups: restore', 'restoreMenu').addToUi(); }
 function setup() {
   const ss = SpreadsheetApp.getActive();
   const mk = (name, cols, labels) => {
@@ -103,7 +103,7 @@ function newSession(u) {
   return token;
 }
 
-function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 5, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
+function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: SCRIPT_V, users: users().filter(u => u.active).length, idle_minutes: IDLE_MINUTES }); }
 
 // POST JSON (text/plain). Actions:
 //  bootstrap    { key, user_id, name, new_pin }           → only when Users tab is empty: creates the first office user
@@ -121,6 +121,9 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: 5, use
 //  removeDeskRecord  { key, token, pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed
 //  restoreDeskRecord { key, token, pin, client:'desk', kind, room_no|row|item_id } → office only; clears the removed mark
 //  addSerials   { key, token, pin, client:'desk', type:CO|MO|CR|MR|OR, count } → office only; new blank ป้าย serials
+//  backupList   { key, token }                            → office and committee: backups kept, last nightly run, row counts now
+//  backupNow    { key, token, pin, client:'desk' }        → office only; copies the register now (photos and code nightly)
+//  backupRestore { key, token, pin, client:'desk', id }   → office only; backs up the register as it is, then restores id
 //  listUsers    { key, token }                            → office only; [{user_id,name,role,active,last_login}]
 //  setPin       { key, token, pin, user_id, new_pin }     → office only; pin = office's own PIN; new_pin 4 digits, unique
 //  setActive    { key, token, pin, user_id, active }      → office only
@@ -184,6 +187,8 @@ function doPost(e) {
     // Desktop office page (office/): office and committee can read, only office can write. Committee is read-only everywhere.
     if (b.action === 'deskData') return (s.role === 'office' || s.role === 'committee') ? out(getDeskData(s)) : deny();
     if (b.action === 'deskLog') return (s.role === 'office' || s.role === 'committee') ? out(deskLog(b, s)) : deny();
+    // Backups (v6): the committee sees the list, only the office backs up or restores (desktop page, PIN again).
+    if (b.action === 'backupList') return (s.role === 'office' || s.role === 'committee') ? out(backupList()) : deny();
     // Violations are reported from a phone by guards or the office, with at least 1 photo (2 preferred).
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
@@ -193,7 +198,7 @@ function doPost(e) {
       return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
-    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials'];
+    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials', 'backupNow', 'backupRestore'];
     if (DESK.indexOf(b.action) >= 0) {
       if (s.role !== 'office') return deny();
       if (b.client !== 'desk') { logAccess(s, 'denied', b.serial || b.room_no || '', b.action + ' from phone'); return out({ ok: false, error: 'desk only' }); }
@@ -205,6 +210,8 @@ function doPost(e) {
       if (b.action === 'removeDeskRecord') return out(removeDeskRecord(b, s));
       if (b.action === 'restoreDeskRecord') return out(restoreDeskRecord(b, s));
       if (b.action === 'addSerials') return out(addSerials(b, s));
+      if (b.action === 'backupNow') { const r = runBackup('manual', s.name, { dataOnly: true, haveLock: true }); if (r.data) logAccess(s, 'backup', '', r.data.name); return out(r.data ? { ok: true, backup: r.data } : { ok: false, error: r.errors.join(' · ') }); }
+      if (b.action === 'backupRestore') return out(restoreBackup(b.id, s));
     }
     const OFFICE = ['updateViolation', 'listUsers', 'setPin', 'setActive', 'addUser', 'reinvite', 'cancelInvite'];
     if (OFFICE.indexOf(b.action) >= 0) {
@@ -1372,7 +1379,7 @@ function editScan(b, s) {
 // scan records), the row drops out of every list, and the office can restore it from the portal or by clearing
 // removed_at in the sheet. Every change is logged in Access, which the portal reads back as the change log.
 // ─────────────────────────────────────────────────────────────────────────────
-const LOG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_item', 'close_violation', 'edit_violation', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials'];
+const LOG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_item', 'close_violation', 'edit_violation', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials', 'backup', 'restore_backup'];
 const LOG_READ = 5000, LOG_KEEP = 1500;
 function deskLog(b, s) {
   const sh = SpreadsheetApp.getActive().getSheetByName('Access'); if (!sh || sh.getLastRow() < 3) return { ok: true, log: [] };
@@ -1494,4 +1501,237 @@ function addSerials(b, s) {
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
   logAccess(s, 'add_serials', made.join(','), made[0] + ' ถึง ' + made[made.length - 1]);
   return { ok: true, serials: made };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Backups (14 Dec 2026, P: "daily backups of the entire system including all codes and databases", "with an easy way
+// to recover"). Script v6.
+//
+// Every night at about 3:00 (Bangkok) the trigger made by "Tag Register → Backups: turn on daily backup" runs
+// dailyBackup(), as the account that turned it on. Everything goes to one private folder in that account's Drive,
+// "Bxt50 Tags สำรองข้อมูล", which is never shared:
+//   ฐานข้อมูล  a Google Sheet copy of every tab (values, formats, notes), one per backup. The file description holds
+//              the kind, who started it, row counts per tab and the script version. No script code or Script
+//              Properties go into the copy (a new Sheet, tabs copied one by one), so WRITE_KEY is never copied.
+//   รูปถ่าย    one copy of every photo in the photo folder, named by the original file ID, made once and kept.
+//   โค้ด       a zip of the GitHub repository (app, office portal, script source), saved only when main has changed.
+// Kept: every backup from the last 30 days, then the first backup of each month for 12 months. Older ones go to
+// Drive's trash (which keeps them 30 more days). Photos are never pruned. The newest code zip is always kept.
+//
+// Restore (office portal tab สำรองข้อมูล, or the sheet menu "Backups: restore"): first makes a "ก่อนกู้คืน" backup
+// of the register as it is now, so a restore can itself be undone, then writes every tab from the chosen backup back
+// into this same Sheet. The Sheet, the web app address and the photo folder stay the same, so nothing needs
+// redeploying. Users (staff and PIN hashes) and Access (the change log) are left as they are now, so a restore never
+// brings back a removed staff member or an old PIN, and the log keeps a line for the restore itself. Photos the
+// restored rows point to that were trashed are taken out of the trash, and ones deleted for good are copied back from
+// รูปถ่าย, with their links updated.
+// ─────────────────────────────────────────────────────────────────────────────
+const BACKUP_FOLDER = 'Bxt50 Tags สำรองข้อมูล';
+const BACKUP_SUB = { data: 'ฐานข้อมูล', photos: 'รูปถ่าย', code: 'โค้ด' };
+const BACKUP_KEEP_DAYS = 30, BACKUP_KEEP_MONTHS = 12, BACKUP_HOUR = 3;
+const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำรอง', before: 'ก่อนกู้คืน' };
+const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
+const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
+const CODE_REPO = 'PHemarajata/bxt50-tags';
+const SCRIPT_V = 6;
+
+function backupRoot() {
+  const id = PROPS.getProperty('BACKUP_FOLDER_ID');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  const f = DriveApp.createFolder(BACKUP_FOLDER);
+  f.setDescription('สำรองข้อมูลระบบป้ายจอดรถ Brixton Phahol 50 อย่าแชร์โฟลเดอร์นี้ มีข้อมูลส่วนตัวของลูกบ้าน');
+  PROPS.setProperty('BACKUP_FOLDER_ID', f.getId());
+  return f;
+}
+function backupSub(key) {
+  const root = backupRoot(), it = root.getFoldersByName(BACKUP_SUB[key]);
+  return it.hasNext() ? it.next() : root.createFolder(BACKUP_SUB[key]);
+}
+const bkkStamp = (d, fmt) => Utilities.formatDate(d || new Date(), 'Asia/Bangkok', fmt || 'yyyy-MM-dd HH:mm');
+
+// Copies every tab into a new Google Sheet in ฐานข้อมูล. Call with the script lock held, so the copy is consistent.
+function backupData(kind, who) {
+  const ss = SpreadsheetApp.getActive(), stamp = bkkStamp();
+  const copy = SpreadsheetApp.create('Bxt50 ฐานข้อมูล ' + stamp.replace(':', '.') + ' ' + BACKUP_KINDS[kind]);
+  const blank = copy.getSheets()[0].setName('_blank_' + Date.now()), counts = {};
+  ss.getSheets().forEach(sh => {
+    const name = sh.getName(); if (BACKUP_SKIP_TABS.indexOf(name) >= 0) return;
+    sh.copyTo(copy).setName(name);
+    counts[name] = Math.max(0, sh.getLastRow() - 2);
+  });
+  copy.deleteSheet(blank);
+  const file = DriveApp.getFileById(copy.getId());
+  file.moveTo(backupSub('data'));
+  // Names of the Script Properties only, never their values (WRITE_KEY salts every PIN hash).
+  file.setDescription(JSON.stringify({ kind, at: stamp, by: who || '', counts, script_v: SCRIPT_V, props: PROPS.getKeys().sort() }));
+  return { id: file.getId(), name: file.getName(), at: stamp, kind, counts };
+}
+
+// One copy of each photo, made once. Picks up where it stopped if a run takes too long.
+function backupPhotos() {
+  let folder; try { folder = photoFolder(); } catch (e) { return { ok: true, copied: 0, note: 'no photo folder' }; }
+  const dest = backupSub('photos'), since = PROPS.getProperty('BACKUP_PHOTOS_SINCE'), start = new Date();
+  const it = since ? folder.searchFiles("modifiedDate > '" + since + "'") : folder.getFiles();
+  let copied = 0, done = true;
+  while (it.hasNext()) {
+    if (Date.now() - start.getTime() > 4 * 60 * 1000) { done = false; break; }
+    const f = it.next(); if (f.isTrashed() || dest.getFilesByName(f.getId()).hasNext()) continue;
+    f.makeCopy(f.getId(), dest); copied++;
+  }
+  if (done) PROPS.setProperty('BACKUP_PHOTOS_SINCE', new Date(start.getTime() - 60 * 60 * 1000).toISOString().slice(0, 19));
+  return { ok: true, copied, done };
+}
+
+// A zip of the repository's main branch, only when it changed since the last zip.
+function backupCode() {
+  const get = url => UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'bxt50-backup' } });
+  const r = get('https://api.github.com/repos/' + CODE_REPO + '/commits/main');
+  if (r.getResponseCode() !== 200) throw new Error('GitHub ' + r.getResponseCode());
+  const sha = JSON.parse(r.getContentText()).sha, short = String(sha).slice(0, 7), dest = backupSub('code');
+  const files = dest.getFiles();
+  while (files.hasNext()) { const f = files.next(); if (!f.isTrashed() && f.getName().indexOf(short) >= 0) return { ok: true, sha: short, saved: false }; }
+  const z = get('https://codeload.github.com/' + CODE_REPO + '/zip/' + sha);
+  if (z.getResponseCode() !== 200) throw new Error('GitHub zip ' + z.getResponseCode());
+  const f = dest.createFile(z.getBlob().setName('Bxt50 โค้ด ' + bkkStamp(null, 'yyyy-MM-dd') + ' ' + short + '.zip'));
+  f.setDescription(JSON.stringify({ sha, at: bkkStamp() }));
+  return { ok: true, sha: short, saved: true };
+}
+
+// Keeps the last 30 days and the first file of each of the last 12 months. The newest file always stays.
+function pruneBackups(folder) {
+  const now = Date.now(), list = [], it = folder.getFiles();
+  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) list.push(f); }
+  list.sort((a, b) => a.getDateCreated() - b.getDateCreated());
+  const firstOfMonth = {}, cutoffMonth = new Date(); cutoffMonth.setMonth(cutoffMonth.getMonth() - BACKUP_KEEP_MONTHS);
+  list.forEach(f => { const m = bkkStamp(f.getDateCreated(), 'yyyy-MM'); if (!firstOfMonth[m]) firstOfMonth[m] = f.getId(); });
+  let trashed = 0;
+  list.forEach((f, i) => {
+    if (i === list.length - 1) return;
+    const age = (now - f.getDateCreated().getTime()) / 86400000;
+    if (age <= BACKUP_KEEP_DAYS) return;
+    if (firstOfMonth[bkkStamp(f.getDateCreated(), 'yyyy-MM')] === f.getId() && f.getDateCreated() >= cutoffMonth) return;
+    f.setTrashed(true); trashed++;
+  });
+  return trashed;
+}
+
+// Run by the nightly trigger. Data first (with the lock), then photos and code. A failure is recorded for the portal
+// and thrown at the end, so Google also emails the account that owns the trigger.
+// "Back up now" from the office portal runs inside a request that already holds the lock, and copies the register only
+// (dataOnly), so other phones are not kept waiting. Photos and code are picked up by the next nightly run.
+function dailyBackup() { return runBackup('daily', 'ระบบ (อัตโนมัติ)'); }
+function runBackup(kind, who, opt) {
+  opt = opt || {};
+  const res = { at: bkkStamp(), kind, errors: [] };
+  const lock = opt.haveLock ? null : LockService.getScriptLock(); if (lock) lock.waitLock(60000);
+  try { res.data = backupData(kind, who); } catch (e) { res.errors.push('ฐานข้อมูล: ' + e.message); }
+  finally { if (lock) lock.releaseLock(); }
+  if (res.data) PROPS.setProperty('BACKUP_LAST_OK', JSON.stringify({ at: res.at, ms: Date.now(), name: res.data.name }));
+  if (opt.dataOnly) return res;
+  try { res.pruned = pruneBackups(backupSub('data')) + pruneBackups(backupSub('code')); } catch (e) { res.errors.push('ลบไฟล์เก่า: ' + e.message); }
+  try { res.photos = backupPhotos(); } catch (e) { res.errors.push('รูปถ่าย: ' + e.message); }
+  try { res.code = backupCode(); } catch (e) { res.errors.push('โค้ด: ' + e.message); }
+  PROPS.setProperty('BACKUP_LAST', JSON.stringify({ at: res.at, ms: Date.now(), kind, ok: !res.errors.length && !!res.data, errors: res.errors, name: res.data ? res.data.name : '', photos: res.photos ? res.photos.copied : 0, code: res.code ? res.code.sha : '' }));
+  if (kind === 'daily' && res.errors.length) throw new Error('Backup: ' + res.errors.join(' · '));
+  return res;
+}
+
+function backupList() {
+  const it = backupSub('data').getFiles(), list = [];
+  while (it.hasNext()) {
+    const f = it.next(); if (f.isTrashed()) continue;
+    let d = {}; try { d = JSON.parse(f.getDescription() || '{}'); } catch (e) {}
+    list.push({ id: f.getId(), name: f.getName(), at: d.at || bkkStamp(f.getDateCreated()), ms: f.getDateCreated().getTime(), kind: d.kind || '', kind_th: BACKUP_KINDS[d.kind] || '', by: d.by || '', counts: d.counts || {} });
+  }
+  list.sort((a, b) => b.ms - a.ms);
+  const ss = SpreadsheetApp.getActive(), now = {};
+  ss.getSheets().forEach(sh => { if (BACKUP_SKIP_TABS.indexOf(sh.getName()) < 0) now[sh.getName()] = Math.max(0, sh.getLastRow() - 2); });
+  const parse = k => { try { return JSON.parse(PROPS.getProperty(k) || 'null'); } catch (e) { return null; } };
+  return { ok: true, backups: list, now, last: parse('BACKUP_LAST'), last_ok: parse('BACKUP_LAST_OK'), on: !!PROPS.getProperty('BACKUP_ON'), keep_days: BACKUP_KEEP_DAYS, keep_months: BACKUP_KEEP_MONTHS, keep_tabs: BACKUP_KEEP_TABS };
+}
+
+// Writes the chosen backup back into this Sheet. Call with the script lock held.
+function restoreBackup(id, who) {
+  let file; try { file = DriveApp.getFileById(String(id || '')); } catch (e) { return { ok: false, error: 'ไม่พบไฟล์สำรองนี้' }; }
+  const dataId = backupSub('data').getId(), parents = file.getParents(); let inFolder = false;
+  while (parents.hasNext()) if (parents.next().getId() === dataId) inFolder = true;
+  if (!inFolder || file.isTrashed()) return { ok: false, error: 'ไฟล์นี้ไม่ได้อยู่ในโฟลเดอร์สำรองข้อมูล' };
+  const before = backupData('before', who.name);
+  const src = SpreadsheetApp.openById(file.getId()), ss = SpreadsheetApp.getActive(), restored = [], kept = [];
+  src.getSheets().forEach(from => {
+    const name = from.getName(); let to = ss.getSheetByName(name);
+    if (BACKUP_KEEP_TABS.indexOf(name) >= 0 && to && to.getLastRow() >= 3) { kept.push(name); return; }
+    if (!to) to = ss.insertSheet(name);
+    const vals = from.getLastRow() ? from.getRange(1, 1, from.getLastRow(), Math.max(1, from.getLastColumn())).getValues() : [];
+    const fmts = vals.length ? from.getRange(1, 1, vals.length, vals[0].length).getNumberFormats() : [];
+    to.clearContents();
+    if (vals.length) {
+      if (to.getMaxRows() < vals.length) to.insertRowsAfter(to.getMaxRows(), vals.length - to.getMaxRows());
+      if (to.getMaxColumns() < vals[0].length) to.insertColumnsAfter(to.getMaxColumns(), vals[0].length - to.getMaxColumns());
+      writeAsIs(to.getRange(1, 1, vals.length, vals[0].length), vals, fmts);
+    }
+    restored.push(name);
+  });
+  const untouched = ss.getSheets().map(sh => sh.getName()).filter(n => restored.indexOf(n) < 0 && kept.indexOf(n) < 0 && BACKUP_SKIP_TABS.indexOf(n) < 0);
+  let photos = { ok: 0, untrashed: 0, copied: 0, missing: 0 };
+  try { photos = repairPhotos(restored); } catch (e) { photos.error = e.message; }
+  logAccess(who, 'restore_backup', '', file.getName() + ' | ก่อนกู้คืน: ' + before.name);
+  return { ok: true, name: file.getName(), before: before.name, restored, kept, untouched, photos };
+}
+
+// Writes values back exactly as they were read. Sheets reads a written string the way it reads typing, so "0812345678",
+// "303" or "3/34" would turn into a number or a date. Those strings go in with a leading apostrophe (kept as text,
+// not shown, not part of the value), unless the cell is formatted as plain text already. The number formats of the
+// backup go back too, so dates and amounts look the same.
+const LOOKS_TYPED = /^\s*([=+@-]|[\d\s.,\/:%฿$()-]+$|true\s*$|false\s*$)/i;
+function writeAsIs(range, vals, fmts) {
+  if (fmts && fmts.length) range.setNumberFormats(fmts);
+  range.setValues(vals.map((r, i) => r.map((v, j) => typeof v === 'string' && v !== '' && LOOKS_TYPED.test(v) && !(fmts && fmts[i] && fmts[i][j] === '@') ? "'" + v : v)));
+}
+// Photos the restored rows point to: take trashed ones out of the trash, copy back ones deleted for good.
+function repairPhotos(tabs) {
+  const ss = SpreadsheetApp.getActive(), re = /drive\.google\.com\/file\/d\/([-\w]{20,})/g, ids = {}, res = { ok: 0, untrashed: 0, copied: 0, missing: 0 };
+  tabs.forEach(n => { const sh = ss.getSheetByName(n); if (!sh || !sh.getLastRow()) return; sh.getDataRange().getValues().forEach(r => r.forEach(v => { String(v).replace(re, (m, id) => { ids[id] = 1; return m; }); })); });
+  const swap = {}; let bak = null, dest = null;
+  Object.keys(ids).forEach(id => {
+    try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) { res.ok++; return; } f.setTrashed(false); res.untrashed++; return; } catch (e) {}
+    bak = bak || backupSub('photos'); const it = bak.getFilesByName(id);
+    if (!it.hasNext()) { res.missing++; return; }
+    dest = dest || photoFolder(); swap[id] = it.next().makeCopy(id, dest).getId(); res.copied++;
+  });
+  if (res.copied) tabs.forEach(n => {
+    const sh = ss.getSheetByName(n); if (!sh || !sh.getLastRow()) return;
+    const rg = sh.getDataRange(), vals = rg.getValues(); let hit = false;
+    const out = vals.map(r => r.map(v => { if (typeof v !== 'string' || v.indexOf('drive.google.com') < 0) return v; const nv = v.replace(re, (m, id) => swap[id] ? m.replace(id, swap[id]) : m); if (nv !== v) hit = true; return nv; }));
+    if (hit) writeAsIs(rg, out, rg.getNumberFormats());
+  });
+  return res;
+}
+
+// ── Sheet menu (for P, in the Sheet itself) ──
+function setupBackups() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'dailyBackup').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('dailyBackup').timeBased().everyDays(1).atHour(BACKUP_HOUR).inTimezone('Asia/Bangkok').create();
+  PROPS.setProperty('BACKUP_ON', bkkStamp());
+  const r = runBackup('manual', 'ตั้งค่าสำรองข้อมูล');
+  const ui = (() => { try { return SpreadsheetApp.getUi(); } catch (e) { return null; } })();
+  const msg = 'เปิดสำรองข้อมูลอัตโนมัติแล้ว ทุกวันประมาณ ' + BACKUP_HOUR + ':00 น. เก็บในโฟลเดอร์ "' + BACKUP_FOLDER + '" ใน Google Drive ของบัญชีนี้' + (r.errors.length ? '\n\nสำรองครั้งแรกมีปัญหา: ' + r.errors.join(' · ') : '\n\nสำรองครั้งแรกเสร็จแล้ว: ' + r.data.name);
+  if (ui) ui.alert(msg);
+  return r;
+}
+function backupNowMenu() {
+  const r = runBackup('manual', 'เมนูใน Google Sheet');
+  SpreadsheetApp.getUi().alert(r.errors.length ? 'สำรองข้อมูลมีปัญหา: ' + r.errors.join(' · ') : 'สำรองข้อมูลแล้ว: ' + r.data.name);
+}
+function restoreMenu() {
+  const ui = SpreadsheetApp.getUi(), list = backupList().backups.slice(0, 20);
+  if (!list.length) { ui.alert('ยังไม่มีข้อมูลสำรอง'); return; }
+  const p = ui.prompt('กู้คืนข้อมูล', 'พิมพ์หมายเลขของข้อมูลสำรองที่ต้องการ\n\n' + list.map((b, i) => (i + 1) + '. ' + b.at + ' ' + b.kind_th).join('\n'), ui.ButtonSet.OK_CANCEL);
+  if (p.getSelectedButton() !== ui.Button.OK) return;
+  const pick = list[parseInt(p.getResponseText(), 10) - 1]; if (!pick) { ui.alert('ไม่มีหมายเลขนี้'); return; }
+  const sure = ui.alert('กู้คืนข้อมูลจาก ' + pick.at, 'ทุกแท็บจะกลับไปเป็นเหมือนเวลานั้น ยกเว้น Users และ Access ระบบจะสำรองข้อมูลตอนนี้ไว้ก่อน จึงย้อนกลับได้', ui.ButtonSet.OK_CANCEL);
+  if (sure !== ui.Button.OK) return;
+  const lock = LockService.getScriptLock(); lock.waitLock(60000);
+  let r; try { r = restoreBackup(pick.id, { user_id: 'sheet', name: 'เมนูใน Google Sheet', role: 'office' }); } finally { lock.releaseLock(); }
+  ui.alert(r.ok ? 'กู้คืนแล้ว จาก ' + r.name + '\nข้อมูลก่อนกู้คืนเก็บไว้ที่ ' + r.before : 'กู้คืนไม่สำเร็จ: ' + r.error);
 }
