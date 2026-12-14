@@ -17,6 +17,7 @@
 // A parking tag is always ป้าย. คูปอง is kept for future single-use parking coupons.
 // ─────────────────────────────────────────────────────────────────────────────
 import CONFIG from '../config.js';
+import { castFor } from '../app/cast.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -66,29 +67,38 @@ async function call(body) {
     const l = await send({ action: 'login', pin: session.pin });
     if (l.ok) { session.token = l.token; j = await send({ pin: session.pin, ...body }); }
   }
+  // Three wrong PINs when confirming a removal (script v9): the script ends the session, and the page signs out too
+  // instead of signing straight back in with the PIN it keeps.
+  if (!j.ok && j.error === 'pin_signout') { Object.assign(session, { token: '', pin: '' }); setTimeout(() => signOut && signOut(errText('pin_signout')), 0); }
   return j;
 }
-const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: 'ใส่ PIN ผิดหลายครั้ง ระบบพักการเข้าสู่ระบบ 15 นาที', 'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้', 'desk only': 'แก้ไขได้จากหน้าสำนักงานบนคอมพิวเตอร์เท่านั้น', session: 'หมดเวลาใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'unknown action': 'สคริปต์ยังเป็นเวอร์ชันเก่า กรุณา deploy register/apps-script.gs เวอร์ชันล่าสุด', 'not found': 'ไม่พบรายการนี้ อาจถูกแก้หรือลบไปแล้ว กรุณาโหลดใหม่' };
-const errText = e => ERR[e] || e || 'บันทึกไม่สำเร็จ';
+let signOut = null;
+const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: 'ใส่ PIN ผิดหลายครั้ง ระบบพักการเข้าสู่ระบบ 15 นาที', 'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้', 'desk only': 'แก้ไขได้จากหน้าสำนักงานบนคอมพิวเตอร์เท่านั้น', session: 'หมดเวลาใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'unknown action': 'สคริปต์ยังเป็นเวอร์ชันเก่า กรุณา deploy register/apps-script.gs เวอร์ชันล่าสุด', 'not found': 'ไม่พบรายการนี้ อาจถูกแก้หรือลบไปแล้ว กรุณาโหลดใหม่',
+  confirm_pin: 'PIN ที่ใส่เพื่อยืนยันไม่ถูกต้อง ไม่ได้ลบ', pin_signout: 'ใส่ PIN ยืนยันการลบผิด 3 ครั้ง ระบบออกจากระบบให้แล้ว กรุณาเข้าสู่ระบบอีกครั้ง' };
+const errText = (e, j) => e === 'confirm_pin' && j && j.left > 0 && j.left < 3 ? ERR.confirm_pin + ' (ใส่ได้อีก ' + j.left + ' ครั้ง)' : ERR[e] || e || 'บันทึกไม่สำเร็จ';
 
 // ── Unsaved edits: every form with changes registers here, so leaving the unit or the page asks first. ──
 const dirty = new Set();
 function useDirty(id, isDirty) { useEffect(() => { if (isDirty) dirty.add(id); else dirty.delete(id); return () => dirty.delete(id); }, [id, isDirty]); }
 window.addEventListener('beforeunload', e => { if (dirty.size) { e.preventDefault(); e.returnValue = ''; } });
 
-// ── Confirmation box (no browser pop-ups). ask({ title, body, ok, danger, reasons }) resolves to { ok, reason }. ──
+// ── Confirmation box (no browser pop-ups). ask({ title, body, ok, danger, reasons, pin }) resolves to { ok, reason, pin }.
+// pin: true asks the person to type their own PIN again (every removal and a backup restore, P, 14 Dec 2026). ──
 let askBox = null;
 const ask = o => new Promise(res => askBox ? askBox({ ...o, res }) : res({ ok: false }));
 function ConfirmHost() {
-  const [o, setO] = useState(null), [reason, setReason] = useState('');
-  useEffect(() => { askBox = x => { setReason(''); setO(x); }; return () => { askBox = null; }; }, []);
+  const [o, setO] = useState(null), [reason, setReason] = useState(''), [pin, setPin] = useState('');
+  useEffect(() => { askBox = x => { setReason(''); setPin(''); setO(x); }; return () => { askBox = null; }; }, []);
   if (!o) return null;
-  const done = ok => { o.res({ ok, reason }); setO(null); };
+  const ready = !(o.reasons && !reason) && !(o.pin && !/^\d{4}$/.test(pin));
+  const done = ok => { if (ok && !ready) return; o.res({ ok, reason, pin }); setO(null); setPin(''); };
   return html`<div class="modal-bg" onClick=${e => e.target === e.currentTarget && done(false)}><div class="modal" role="dialog" aria-modal="true">
     <h2>${o.title}</h2>${o.body && html`<div class="modal-body">${o.body}</div>`}
     ${o.reasons && html`<label class="f" style="margin-top:10px">เหตุผล<select value=${reason} onChange=${e => setReason(e.target.value)} autofocus><option value="">— เลือกเหตุผล —</option>${o.reasons.map(r => html`<option value=${r}>${r}</option>`)}</select></label>`}
+    ${o.pin && html`<label class="f" style="margin-top:10px">ใส่ PIN ของคุณเพื่อยืนยัน<input type="password" inputmode="numeric" autocomplete="off" maxlength="4" data-confirm-pin value=${pin}
+      onInput=${e => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} onKeyDown=${e => e.key === 'Enter' && done(true)} style="max-width:140px;letter-spacing:4px" /></label>`}
     <div class="actions" style="justify-content:flex-end;margin-top:14px"><button onClick=${() => done(false)}>ยกเลิก</button>
-      <button class=${o.danger ? 'danger' : 'primary'} disabled=${o.reasons && !reason} onClick=${() => done(true)}>${o.ok || 'ตกลง'}</button></div>
+      <button class=${o.danger ? 'danger' : 'primary'} disabled=${!ready} onClick=${() => done(true)}>${o.ok || 'ตกลง'}</button></div>
   </div></div>`;
 }
 // Short notice at the bottom of the screen, for a save whose card closes afterwards (a removal).
@@ -116,7 +126,7 @@ function useSaver(reload) {
   const [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
   const save = async (body, okText, gone) => {
     setBusy(true); setMsg(null);
-    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error)); setMsg({ ok: true, text: okText }); if (gone) toast(okText); await reload(); return j; }
+    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error, j)); setMsg({ ok: true, text: okText }); if (gone) toast(okText); await reload(); return j; }
     catch (e) { setMsg({ ok: false, text: e.message }); return null; }
     finally { setBusy(false); }
   };
@@ -132,6 +142,14 @@ function useForm(rec, pick) {
 }
 
 // ── Sign-in ──
+// ── Brixton Pet & Play design system: the logo in the navy bar, the orange line under it, Sarabun and JetBrains Mono,
+// and the committee pets (app/cast.js, same cuts and poses as the phone app). One line-up per page load, so the login,
+// the empty unit panel and an empty removed list each show a different pet. ──
+const CAST = castFor(Math.floor(Math.random() * 7));
+function Pet({ p, h }) {
+  if (!p) return null;
+  return html`<img class="pet" src=${'../' + p.src} alt=${p.th} title=${p.th} draggable="false" style=${'height:' + h + 'px'} />`;
+}
 function Login({ onIn }) {
   const [pin, setPin] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   const go = async () => {
@@ -146,7 +164,8 @@ function Login({ onIn }) {
     } catch (e) { setErr(e.message); setPin(''); } finally { setBusy(false); }
   };
   return html`<div class="login">
-    <h1>ทะเบียนป้ายจอดรถ</h1><p>หน้าสำหรับสำนักงานนิติฯ (บันทึก) และกรรมการ (ดูอย่างเดียว) ใช้บนคอมพิวเตอร์ ใช้ PIN เดียวกับแอปบนมือถือ</p>
+    <div class="login-head"><div><div class="eyebrow">SIGN IN · OFFICE</div><h1>รหัส PIN <span class="accent">ส่วนตัว</span></h1></div><${Pet} p=${CAST.login} h=${96} /></div>
+    <p>หน้าสำหรับสำนักงานนิติฯ (บันทึก) และกรรมการ (ดูอย่างเดียว) ใช้บนคอมพิวเตอร์ ใช้ PIN เดียวกับแอปบนมือถือ การเข้าใช้ทุกครั้งถูกบันทึก</p>
     <input type="password" inputmode="numeric" autocomplete="off" value=${pin} maxlength="4" autofocus
       onChange=${e => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} onKeyDown=${e => e.key === 'Enter' && go()} />
     <button class="primary" style="width:100%" disabled=${busy} onClick=${go}>${busy ? 'กำลังตรวจสอบ…' : 'เข้าสู่ระบบ'}</button>
@@ -197,9 +216,9 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
   const saveUnit = () => s.save({ action: 'updateUnit', room_no: unit.room_no, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกข้อมูลห้องแล้ว');
   const heldNow = tags.filter(held);
   const removeUnit = async () => {
-    const a = await ask({ title: 'ลบ ' + unitLabel(unit) + ' ออกจากทะเบียน?', danger: true, ok: 'ลบห้องนี้', reasons: data.remove_reasons,
+    const a = await ask({ title: 'ลบ ' + unitLabel(unit) + ' ออกจากทะเบียน?', danger: true, ok: 'ลบห้องนี้', reasons: data.remove_reasons, pin: true,
       body: html`<p>ห้องนี้จะหายจากทุกรายการ พร้อมทะเบียนในประวัติ ${plates.length} รายการ และงานติดตาม ${items.length} รายการของห้องนี้</p><p class="small">ไม่ได้ลบจริง กู้คืนได้จากแท็บรายการที่ลบ ใช้เมื่อบันทึกห้องผิดหรือซ้ำเท่านั้น</p>` });
-    if (a.ok) await rm.save({ action: 'removeDeskRecord', kind: 'unit', room_no: unit.room_no, reason: a.reason }, 'ลบ ' + unitLabel(unit) + ' แล้ว', true);
+    if (a.ok) await rm.save({ action: 'removeDeskRecord', kind: 'unit', room_no: unit.room_no, reason: a.reason, confirm_pin: a.pin }, 'ลบ ' + unitLabel(unit) + ' แล้ว', true);
   };
   const missingNow = missing(unit, tags);
   return html`<div>
@@ -354,9 +373,9 @@ function PlateRow({ p, lists, ro, portal, reasons, reload }) {
   useDirty('plate:' + p._row, edit && changed.length > 0);
   const F = (k, o = {}) => html`<${Field} label="" k=${k} form=${f} set=${setF} ...${o} />`;
   const remove = async () => {
-    const a = await ask({ title: 'ลบทะเบียน ' + (plateText(p) || '') + ' ออกจากประวัติ?', danger: true, ok: 'ลบ', reasons,
+    const a = await ask({ title: 'ลบทะเบียน ' + (plateText(p) || '') + ' ออกจากประวัติ?', danger: true, ok: 'ลบ', reasons, pin: true,
       body: html`<p class="small">ใช้เมื่อบันทึกผิดหรือซ้ำ รถที่ถอดออกแล้วให้เปลี่ยนสถานะเป็น "ถอดออกแล้ว" แทน กู้คืนได้จากแท็บรายการที่ลบ</p>` });
-    if (a.ok) await s.save({ action: 'removeDeskRecord', kind: 'plate', row: p._row, room_no: p.room_no, reason: a.reason }, 'ลบทะเบียน ' + plateText(p) + ' แล้ว', true);
+    if (a.ok) await s.save({ action: 'removeDeskRecord', kind: 'plate', row: p._row, room_no: p.room_no, reason: a.reason, confirm_pin: a.pin }, 'ลบทะเบียน ' + plateText(p) + ' แล้ว', true);
   };
   if (edit) return html`<tr class="editing"><td><div style="display:flex;gap:4px">${F('plate_letters', { mono: true })}${F('plate_number', { mono: true })}</div>${F('plate_province')}</td>
     <td>${F('vehicle_class', { list: ['รถยนต์', 'จักรยานยนต์'] })}</td><td>${F('plate_state', { list: lists.plate_states })}</td><td class="small">${p.source}</td><td>${F('removed_on')}</td>
@@ -383,9 +402,9 @@ function ItemRow({ item, ro, portal, reasons, reload, unit }) {
   useDirty('item:' + item.item_id, ans !== (item.answer || ''));
   const open = item.item_state !== 'ปิด';
   const remove = async () => {
-    const a = await ask({ title: 'ลบงานติดตาม ' + item.item_id + '?', danger: true, ok: 'ลบ', reasons,
+    const a = await ask({ title: 'ลบงานติดตาม ' + item.item_id + '?', danger: true, ok: 'ลบ', reasons, pin: true,
       body: html`<p>${item.issue_type}: ${item.question}</p><p class="small">ใช้เมื่อบันทึกผิดหรือซ้ำ เรื่องที่ทำเสร็จแล้วให้กดปิดเรื่องแทน กู้คืนได้จากแท็บรายการที่ลบ</p>` });
-    if (a.ok) await s.save({ action: 'removeDeskRecord', kind: 'item', item_id: item.item_id, reason: a.reason }, 'ลบงานติดตาม ' + item.item_id + ' แล้ว', true);
+    if (a.ok) await s.save({ action: 'removeDeskRecord', kind: 'item', item_id: item.item_id, reason: a.reason, confirm_pin: a.pin }, 'ลบงานติดตาม ' + item.item_id + ' แล้ว', true);
   };
   return html`<div class="tag" style=${open ? '' : 'opacity:.75'}>
     <div class="head"><span class=${'pill ' + (open ? 'warn' : 'muted')}>${open ? 'เปิด' : 'ปิด'}</span><b>${item.issue_type}</b><span class="small mono">${item.item_id} ${item.serial}</span>${unit && html`<span class="small">${unitLabel(unit)}</span>`}<span class="small" style="margin-left:auto">เปิด ${item.opened_on}${item.closed_on ? ' · ปิด ' + item.closed_on + ' ' + item.closed_by : ''}</span></div>
@@ -441,7 +460,7 @@ const FIELD_TH = { address_no: 'บ้านเลขที่', room_no: 'ห�
   serial: 'เลขป้าย', issue_type: 'เรื่อง', question: 'ประเด็น', requested_action: 'สิ่งที่ต้องทำ', answer: 'คำตอบ', item_state: 'สถานะ', opened_on: 'เปิดเมื่อ', closed_on: 'ปิดเมื่อ', closed_by: 'ปิดโดย',
   item_id: 'เลขที่', type: 'ประเภท', resolved: 'ปิดเรื่อง', close_note: 'บันทึกการปิดเรื่อง', closed_at: 'ปิดเมื่อ', datetime: 'วัน-เวลา', reported_by: 'ผู้รายงาน', result: 'ผลตรวจ', seen_plate: 'ทะเบียนที่พบ' };
 const ACTION_TH = { edit: 'แก้ไขป้าย', edit_unit: 'แก้ไขข้อมูลห้อง', edit_plate: 'ทะเบียนในประวัติ', edit_item: 'งานติดตาม', close_violation: 'ปิดเรื่องความผิด', edit_violation: 'แก้ไขความผิด',
-  edit_scan: 'แก้ไขบันทึกสแกน', remove: 'ลบบันทึกสแกน', remove_record: 'ลบข้อมูล', restore_record: 'กู้คืนข้อมูล', add_serials: 'เพิ่มเลขป้ายว่าง' };
+  edit_scan: 'แก้ไขบันทึกสแกน', remove: 'ลบบันทึกสแกน', remove_record: 'ลบข้อมูล', restore_record: 'กู้คืนข้อมูล', add_serials: 'เพิ่มเลขป้ายว่าง', pin_wrong: 'PIN ยืนยันการลบผิด' };
 const SKIP_FIELDS = ['recorded_by', 'recorded_at', 'closed_on', 'closed_by', 'opened_on', 'closed_at'];
 function LogDetail({ e }) {
   const parts = String(e.detail || '').split(' | ').filter(Boolean);
@@ -580,8 +599,9 @@ function RemovedTab({ data, ro, reload, openUnit }) {
   const by = x => html`<td class="small">${x.removed_at}<br />${x.removed_by}</td><td>${x.remove_reason}</td>`;
   const btn = (body, what) => !ro && html`<td><button disabled=${s.busy} onClick=${() => restore(body, what)}>กู้คืน</button></td>`;
   return html`<div class="card">
-    <p class="small">รายการที่ลบไม่ได้หายจากชีต ยังอยู่พร้อมชื่อผู้ลบ เวลา และเหตุผล กู้คืนห้องแล้วทะเบียนและงานติดตามที่ลบไปพร้อมกันจะกลับมาด้วย</p>
+    <p class="small">รายการที่ลบไม่ได้หายจากชีต ยังอยู่พร้อมชื่อผู้ลบ เวลา และเหตุผล การลบทุกครั้งต้องใส่ PIN ของผู้ลบอีกครั้ง และบันทึกในประวัติการแก้ไข กู้คืนห้องแล้วทะเบียนและงานติดตามที่ลบไปพร้อมกันจะกลับมาด้วย</p>
     <${Msg} m=${s.msg} />
+    ${!r.units.length && !r.plates.length && !r.items.length && html`<div class="empty"><${Pet} p=${CAST.recordOk} h=${100} /><div class="small">ยังไม่มีรายการที่ลบ</div></div>`}
     <h3>ห้อง (${r.units.length})</h3>
     ${r.units.length ? html`<table><tr><th>ห้อง</th><th>เจ้าของ</th><th>ลบเมื่อ / โดย</th><th>เหตุผล</th><th></th></tr>
       ${r.units.map(u => html`<tr><td class="nowrap">${unitLabel(u)}</td><td>${ownerName(u)}</td>${by(u)}${btn({ kind: 'unit', room_no: u.room_no }, unitLabel(u))}</tr>`)}</table>` : html`<p class="small">ไม่มี</p>`}
@@ -608,20 +628,20 @@ function BackupTab({ ro, scriptV, reload }) {
   if (!info) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดรายการสำรองข้อมูล…'}</div>`;
   const run = async (body, okText) => {
     setBusy(true); setMsg(null);
-    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error)); setMsg({ ok: true, text: okText(j) }); await load(); if (body.action === 'backupRestore') await reload(); }
+    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error, j)); setMsg({ ok: true, text: okText(j) }); await load(); if (body.action === 'backupRestore') await reload(); }
     catch (e) { setMsg({ ok: false, text: e.message }); }
     finally { setBusy(false); }
   };
   const counts = c => BACKUP_COUNTS.filter(([k]) => c[k] != null).map(([k, label]) => label + ' ' + c[k]).join(' · ');
   const restore = async b => {
     const rows = BACKUP_COUNTS.filter(([k]) => b.counts[k] != null || info.now[k] != null);
-    const a = await ask({ title: 'กู้คืนข้อมูลจาก ' + b.at + '?', ok: 'กู้คืนข้อมูล', danger: true, body: html`<div>
+    const a = await ask({ title: 'กู้คืนข้อมูลจาก ' + b.at + '?', ok: 'กู้คืนข้อมูล', danger: true, pin: true, body: html`<div>
       <p>ทะเบียนทั้งหมด (ห้อง ป้าย ทะเบียน งานติดตาม ความผิด การสแกน) จะกลับไปเป็นเหมือนเวลา ${b.at} การแก้ไขหลังจากนั้นจะหายไปจากทะเบียน</p>
       <p>ไม่เปลี่ยน: รายชื่อเจ้าหน้าที่ PIN และประวัติการแก้ไข</p>
       <table><tr><th></th><th>ตอนนี้</th><th>ในข้อมูลสำรอง</th></tr>${rows.map(([k, label]) => html`<tr><td>${label}</td><td>${info.now[k] ?? '—'}</td><td>${b.counts[k] ?? '—'}</td></tr>`)}</table>
       <p class="small">ก่อนกู้คืน ระบบจะสำรองข้อมูลตอนนี้ไว้ก่อน (แบบ ก่อนกู้คืน) ถ้ากู้คืนผิด ให้กู้คืนจากรายการนั้นเพื่อย้อนกลับ</p></div>` });
     if (!a.ok) return;
-    await run({ action: 'backupRestore', id: b.id }, j => 'กู้คืนข้อมูลจาก ' + b.at + ' แล้ว ข้อมูลก่อนกู้คืนเก็บไว้ในรายการ ก่อนกู้คืน' +
+    await run({ action: 'backupRestore', id: b.id, confirm_pin: a.pin }, j => 'กู้คืนข้อมูลจาก ' + b.at + ' แล้ว ข้อมูลก่อนกู้คืนเก็บไว้ในรายการ ก่อนกู้คืน' +
       (j.photos && j.photos.copied + j.photos.untrashed ? ' · นำรูปกลับมา ' + (j.photos.copied + j.photos.untrashed) + ' รูป' : '') +
       (j.photos && j.photos.missing ? ' · หารูปไม่พบ ' + j.photos.missing + ' รูป' : '') +
       (j.untouched && j.untouched.length ? ' · แท็บที่ไม่มีในข้อมูลสำรองยังเหมือนเดิม: ' + j.untouched.join(', ') : ''));
@@ -728,7 +748,7 @@ function Desk({ user, onOut, scriptV }) {
         </table></div>
       </div>
       <div>${sel === 'new' ? html`<${AddUnit} data=${data} reload=${load} done=${room => setSelRaw(room || null)} />`
-        : unit ? html`<${UnitPanel} key=${unit.room_no} unit=${unit} data=${data} ro=${ro} reload=${load} portal=${portal} />` : html`<div class="card small">เลือกห้องจากรายการทางซ้าย</div>`}</div>
+        : unit ? html`<${UnitPanel} key=${unit.room_no} unit=${unit} data=${data} ro=${ro} reload=${load} portal=${portal} />` : html`<div class="card empty"><${Pet} p=${CAST.users} h=${120} /><div class="small">เลือกห้องจากรายการทางซ้าย</div></div>`}</div>
     </div>`}
   </div>`;
 }
@@ -737,11 +757,13 @@ function App() {
   const [user, setUser] = useState(null), [notice, setNotice] = useState(''), [scriptV, setScriptV] = useState(0);
   useEffect(() => { if (URL_) fetch(URL_).then(r => r.json()).then(j => setScriptV(+(j && j.v) || 0)).catch(() => {}); }, []);
   const out = msg => { dirty.clear(); Object.assign(session, { token: '', pin: '', user: null }); setUser(null); setNotice(typeof msg === 'string' ? msg : ''); };
+  signOut = out;
   return html`<div>
     <div class="phone-note">หน้านี้ใช้บนคอมพิวเตอร์เท่านั้น บนมือถือใช้แอปสแกนป้ายที่ <a href="../">หน้าแรก</a></div>
     <div class="app">
-      <div class="top"><h1>Brixton Phahol 50 · ทะเบียนป้ายจอดรถ</h1><span class="sp"></span>
+      <div class="top"><img class="logo" src="../assets/brixton-logo.png" alt="Brixton" /><div><h1>ทะเบียนป้ายจอดรถ</h1><div class="sub">BRIXTON PHAHOL 50 · สำนักงานนิติฯ</div></div><span class="sp"></span>
         ${user && html`<span>${user.name} · ${user.role === 'office' ? 'สำนักงานนิติฯ' : 'กรรมการ'}</span><button onClick=${async () => { if (await leaveOk()) out(); }}>ออกจากระบบ</button>`}</div>
+      <div class="stripe"></div>
       ${user ? html`<${Desk} user=${user} onOut=${out} scriptV=${scriptV} />` : html`<div>${notice && html`<div class="msg bad" style="max-width:360px;margin:20px auto 0">${notice}</div>`}<${Login} onIn=${u => { setNotice(''); setUser(u); }} /></div>`}
     </div>
     <${ConfirmHost} /><${ToastHost} />
