@@ -6,7 +6,7 @@
 //   status()     a unit in arrears shows ระงับสิทธิ์จอด on every tag it holds. Guards never see why.
 //                A tag issued but not yet collected (รอรับ) does not allow parking yet.
 //   renderVals() no tag registration or editing on a phone: the office does that on the desktop page
-//                (office/). Guards and the office report violations here, with at least 2 photos.
+//                (office/). Guards and the office report violations here, with at least 1 photo (2 preferred), from the camera or the camera roll.
 //                The committee only views.
 //   post()       sends the violation photos with addViolation.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -129,7 +129,7 @@ export function withRegistry(Base) {
       let feeFlag = v.feeFlag;
       if (feeFlag && !rec.second_vehicle_fee_paid_through) feeFlag = false;
       if (feeFlag) feeFlag = { ...feeFlag, text: feeFlag.text.replace('รถคันที่ 2', isOR ? 'ป้ายส้ม' : 'รถคันที่ 2').replace('ค่าธรรมเนียม', 'ค่าเช่าจอด') };
-      // Violation form: photos, at least 2.
+      // Violation form: photos, at least 1 (2 preferred).
       const isVioNew = !!v.isEdit && S.editKind === 'vio';
       const photos = S.vioPhotos || [];
       const needMore = isVioNew && photos.length < MIN_PHOTOS;

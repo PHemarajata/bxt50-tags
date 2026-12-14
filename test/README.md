@@ -311,3 +311,11 @@ From this folder, with `out/` holding the workbook and three test photos (`out/p
 
 `make-test.js` stops with a count of any real name or phone left in the data. It must say 0 for both.
 The QR codes hold only the tag number (for example `CO076`), which is what the scanner looks for.
+
+## Catching up with live
+
+Build 40 (P, 14 Dec 2026: "put the two features on live but not test"). The test app now has the two things the live app
+had and the test copy did not: closing and editing a violation from the phone (office only, closing needs a note,
+`app/vio-edit.js`), and the "เชื่อมต่อฐานข้อมูลไม่ได้" box on the sign-in screen when the database can't be reached
+(with "ตรวจสอบอีกครั้ง"), instead of falling back to sample PINs. `app/main.js`, `view.js`, `registry.js`, `scans.js` and
+`nav.js` are the live copies.

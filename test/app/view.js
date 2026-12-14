@@ -74,6 +74,7 @@ function EditBox({ e }) {
       <select value=${v.type} onChange=${v.setType} style=${S_EDFIELD}>${v.types.map(t => html`<option value=${t}>${t}</option>`)}</select>
       <textarea value=${v.notes} onInput=${v.setNotes} rows="3" placeholder="รายละเอียด" style=${S_EDFIELD}></textarea>
       <div style="display:flex;gap:6px">${v.states.map(x => html`<button onClick=${x.pick} style=${S_CHIP(x, x.bg === '#fff' ? x.fg : x.bg)}>${x.label}</button>`)}</div>
+      ${v.needNote ? html`<input value=${v.closeNote} onInput=${v.setCloseNote} placeholder="บันทึกการปิดเรื่อง เช่น แจ้งเจ้าของแล้ว ย้ายรถแล้ว" style=${S_EDFIELD} />` : ''}
     </div>`)}
     ${!e.check && !e.vios.length ? html`<div style="font-size:13px;color:#5B6B85">การสแกนนี้ไม่มีผลตรวจทะเบียนหรือการกระทำผิดให้แก้ไข</div>` : ''}
     <div style="font-size:12px;color:#5B6B85">ระบบเก็บค่าเดิม ผู้แก้ไข และเวลาไว้ในชีต</div>
@@ -155,6 +156,12 @@ ${when(v.isLogin, () => html`
   </div>
   ${when(v.loginNotice, () => html`
     <div style="background:#FFF3DC;border:1px solid #F0D29A;border-left:5px solid #9A5B00;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#5A3600">${v.loginNotice}</div>`)}
+  ${when(v.connError, () => html`
+    <div role="alert" style="display:flex;flex-direction:column;gap:10px;background:#FDECEA;border:1px solid #F3B8B2;border-left:5px solid #B3261E;border-radius:4px;padding:12px 14px">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#B3261E">NOT CONNECTED</div>
+      <div style="font-size:14px;font-weight:700;color:#7A1C14;line-height:1.5">${v.connError}</div>
+      <button onClick=${v.reping} style="align-self:flex-start;background:#B3261E;color:#fff;border:0;border-radius:4px;padding:8px 16px;font-weight:800;font-size:14px;cursor:pointer;min-height:40px">ตรวจสอบอีกครั้ง</button>
+    </div>`)}
   ${when(v.redeemMode, () => html`
   <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #E8762B;border-radius:4px;padding:16px;display:flex;flex-direction:column;gap:10px">
     <div style="font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;color:#E8762B">FIRST-TIME · INVITE</div>
@@ -450,7 +457,14 @@ ${when(v.isRecord, () => html`
         <div style="border-left:5px solid ${x.color};background:#F7F8FB;border-radius:4px;padding:10px 12px;display:flex;flex-direction:column;gap:3px">
           <div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:800;color:#0C2340">${x.type}</span><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#5B6B85">${x.datetime}</span></div>
           <div style="font-size:13px;color:#13233B">${x.line}</div>
-          <div style="font-size:12px;font-weight:700;color:${x.color}">${x.state}</div>
+          ${when(x.closedLine, () => html`<div style="font-size:12px;color:#145A2B">${x.closedLine}</div>`)}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="flex:1;font-size:12px;font-weight:700;color:${x.color}">${x.state}${x.id ? ' · ' + x.id : ''}</span>
+            ${when(x.canClose, () => html`
+              <button onClick=${x.close} style="background:#1B7F3B;color:#fff;border:0;border-radius:99px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;min-height:32px;white-space:nowrap">ปิดเรื่อง</button>`)}
+            ${when(x.canAct, () => html`
+              <button onClick=${x.edit} style="background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-radius:99px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;min-height:32px;white-space:nowrap">แก้ไข</button>`)}
+          </div>
         </div>`)}
       ${when(v.noVios, () => html`<div style="font-size:14px;color:#5B6B85">— ไม่มีรายการ</div>`)}
     </div>`)}
