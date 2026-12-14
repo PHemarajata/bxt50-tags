@@ -19,6 +19,7 @@
 import CONFIG from '../config.js';
 import { deviceFields, keepDevicePass, signInError } from '../app/device.js';
 import { PROVINCES, cleanLetters, cleanNumber, cleanProvince, plateWarnings } from './plate-check.js';
+import { SOON_DAYS, endingList } from './ending.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -581,6 +582,24 @@ function PlatesTab({ data, openUnit, unitOf }) {
         <td><span class=${'pill ' + (p.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${p.plate_state}</span></td><td class="small">${p.source}</td><td>${p.removed_on}</td></tr>`)}
     </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและแก้ไขหรือลบทะเบียน</p></div>`;
 }
+function EndingTab({ data, openUnit, unitOf }) {
+  const rows = useMemo(() => endingList(data), [data]);
+  const thd = d => d ? d.getDate() + ' ' + ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][d.getMonth()] + ' ' + String(d.getFullYear() + 543).slice(2) : '';
+  const GROUPS = [['past', 'หมดอายุแล้ว แต่ป้ายยังใช้งานอยู่', 'bad'], ['soon', 'หมดภายใน ' + SOON_DAYS + ' วัน', 'warn'], ['none', 'ไม่มีวันหมดอายุ (ทั้งที่ป้ายและสัญญาเช่า)', 'muted']];
+  const left = r => r.days == null ? '' : r.days < 0 ? 'เลยมา ' + (-r.days) + ' วัน' : r.days === 0 ? 'วันนี้' : 'อีก ' + r.days + ' วัน';
+  return html`<div class="card" data-ending>
+    <p class="small">ป้ายผู้เช่า (CR, MR) ที่ยังใช้งานหรือรอรับ วันหมดอายุใช้วันที่มาก่อนระหว่างวันหมดอายุป้ายกับวันสิ้นสุดสัญญาเช่าของห้อง โทรศัพท์ รปภ. ดูเฉพาะวันหมดอายุป้าย ป้ายที่ไม่มีวันหมดอายุจะใช้ได้ถึงสิ้นปีป้าย</p>
+    ${!rows.length && html`<p class="small">ไม่มีป้ายผู้เช่าที่ใกล้หมด</p>`}
+    ${GROUPS.map(([g, title, tone]) => { const list = rows.filter(r => r.group === g); return list.length ? html`<div key=${g} data-ending-group=${g}>
+      <h3 style="margin:14px 0 6px"><span class=${'pill ' + tone}>${list.length}</span> ${title}</h3>
+      <div class="list"><table><tr><th>ป้าย</th><th>ห้อง</th><th>ผู้เช่า</th><th>โทรศัพท์</th><th>สถานะป้าย</th><th>หมดอายุ</th><th></th></tr>
+        ${list.map(r => html`<tr class="row" key=${r.t.serial} onClick=${() => openUnit(r.t.room_no)}><td class="mono">${r.t.serial}</td><td class="nowrap">${unitLabel(unitOf[r.t.room_no], r.t.room_no)}</td>
+          <td>${tenantName(r.u)}</td><td class="mono nowrap">${r.u.tenant_phone || ''}</td><td>${r.t.tag_status}</td>
+          <td class="nowrap">${thd(r.end)}${r.from === 'สัญญาเช่า' ? html`<div class="small">${r.differ ? 'สัญญาเช่าสิ้นสุดก่อน ป้ายหมด ' + r.t.expiry_date : 'จากสัญญาเช่า ป้ายยังไม่มีวันหมดอายุ'}</div>` : r.differ ? html`<div class="small">สัญญาเช่าสิ้นสุด ${r.u.lease_end}</div>` : ''}</td>
+          <td class="nowrap">${left(r)}</td></tr>`)}
+      </table></div></div>` : ''; })}
+    <p class="small">คลิกแถวเพื่อเปิดห้องนั้น ต่ออายุป้ายโดยแก้วันหมดอายุป้าย หรือเปลี่ยนสถานะป้ายเมื่อผู้เช่าย้ายออก</p></div>`;
+}
 function ViosTab({ data, ro, reload, openUnit, unitOf }) {
   const [state, setState] = useState('open');
   const tagRoom = Object.fromEntries(data.tags.map(t => [t.serial, t.room_no]));
@@ -702,8 +721,9 @@ function Desk({ user, onOut, scriptV }) {
   const ors = heldTags.filter(t => type(t) === 'OR');
   const unit = sel && sel !== 'new' && unitOf[sel];
   const openVios = (data.vios || []).filter(v => !yes(v.resolved)).length;
+  const endingN = endingList(data).filter(r => r.group !== 'none').length;
   const removedN = data.removed ? data.removed.units.length + data.removed.plates.length + data.removed.items.length : 0;
-  const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')],
+  const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['ending', 'ป้ายผู้เช่าใกล้หมด' + (endingN ? ' (' + endingN + ')' : '')], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')],
     ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ' + (removedN ? ' (' + removedN + ')' : '')]] : []), ['backup', 'สำรองข้อมูล']];
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   return html`<div class="wrap">
@@ -714,6 +734,7 @@ function Desk({ user, onOut, scriptV }) {
       <div class="stat"><b>${heldTags.filter(t => t.parking_suspended === 'ใช่').length}</b>ป้ายถูกระงับ (ค้างส่วนกลาง)</div>
       <div class="stat"><b>${heldTags.filter(t => t.tag_status === 'รอรับ').length}</b>ป้ายรอรับ</div>
       <div class="stat"><b>${ors.length}</b>ป้ายส้ม · ${ors.reduce((s, t) => s + (+String(t.parking_rent_baht || 0).replace(/,/g, '') || 0), 0).toLocaleString()} บาท/เดือน</div>
+      <div class="stat" data-ending-stat><b>${endingN}</b>ป้ายผู้เช่าหมดหรือใกล้หมด (${SOON_DAYS} วัน)</div>
       <div class="stat"><b>${data.items.filter(i => i.item_state !== 'ปิด').length}</b>งานติดตามที่เปิดอยู่</div>
       <div class="stat"><b>${openVios}</b>ความผิดที่ยังไม่ปิด</div>
     </div>
@@ -722,6 +743,7 @@ function Desk({ user, onOut, scriptV }) {
     ${err && html`<div class="msg bad">${err}</div>`}
     ${tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'ending' ? html`<${EndingTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'vios' ? html`<${ViosTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`

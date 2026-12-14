@@ -373,3 +373,15 @@ like a Thai plate (an optional digit and 1 to 3 Thai letters, then 1 to 4 digits
 plate already on a ป้าย in use or in a plate history (not marked ถอดออกแล้ว), naming the unit and room. Saving still
 works after one more tap on "บันทึกทั้งที่มีคำเตือน", since a car can really move between units. To try it: open
 3/29 ห้อง 236 and add plate 5ขท 3459 to its plate history (it is also on ป้าย CO084 of 3/190 ห้อง 707).
+
+## Tenant ป้าย ending soon (office page)
+
+Build 46. The office page has a tab ป้ายผู้เช่าใกล้หมด and a count at the top. It lists tenant ป้าย (CR, MR) that still read ใช้งาน or รอรับ, in three groups.
+
+- หมดอายุแล้ว: the end date has passed but the ป้าย is still in use.
+- หมดภายใน 30 วัน: ends in the next 30 days.
+- ไม่มีวันหมดอายุ: neither the ป้าย nor the unit has a date. Guard phones treat these as good until the end of the ป้าย year.
+
+The end date is the earlier of the ป้าย's วันหมดอายุป้าย and the unit's สิ้นสุดสัญญาเช่า, so a lease that ends first still shows. Guard phones read only the ป้าย's date, so a row that takes its date from the lease says so. Clicking a row opens the unit, where the office extends the ป้าย or changes its status when the tenant moves out. The logic is in `office/ending.js`.
+
+To try it: open the test office page, sign in as office, and open the tab. In the test database CR006 (3/50 ห้อง 319) ends 31 ธ.ค. 69, and eight tenant ป้าย have no date.
