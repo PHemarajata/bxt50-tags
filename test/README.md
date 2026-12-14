@@ -5,7 +5,7 @@ https://phemarajata.github.io/bxt50-tags/test/ and the desktop office page at `/
 
 It never contacts the live Apps Script or the live Google Sheet. `config.js` points at `https://test.invalid/`,
 and `mock/backend.js` catches those calls and runs the real Apps Script code (`mock/apps-script.gs`, a copy of
-`register/apps-script.gs`, live version 4 of 13 Dec 2026 plus the office portal actions below, so version 5) inside the browser, with `mock/gas-shim.js`
+`register/apps-script.gs`, live version 4 of 13 Dec 2026 plus the office portal actions below, so version 5, and the backups below, version 6) inside the browser, with `mock/gas-shim.js`
 standing in for SpreadsheetApp, CacheService, DriveApp and the rest. Each phone keeps its own copy of the test
 data. The purple bar at the top has a button that starts the data over.
 
@@ -49,6 +49,43 @@ script version and, on version 4, hides removal, history and new numbers and say
 To open the test office page on a computer, the computer needs the test key once. On a phone that already opens the
 test site, "ส่งลิงก์ไปคอมพิวเตอร์" in the purple bar (build 33) shares or copies the office page link with that phone's
 saved key, to send to the computer. The button shows only when the phone has the key.
+
+## Backups and restore
+
+Build 39 (P, 14 Dec 2026: "add daily backups of the entire system including all codes and databases", "with an easy
+way to recover"). Script version 6, in `mock/apps-script.gs` only for now. The live script and office page are unchanged
+until P says yes.
+
+What the live script will do, once P turns it on from the Sheet menu (Tag Register → Backups: turn on daily backup):
+
+- Every night at about 03:00 (Bangkok) it copies every tab of the register into a new Google Sheet in a private folder,
+  "Bxt50 Tags สำรองข้อมูล", in the Drive of the account that turned it on. Nothing in that folder is shared. The copy is
+  made tab by tab into a new Sheet, so no script code and no Script Properties go with it. `WRITE_KEY` is never copied.
+  The backup's description lists the Script Property names only, with row counts and the script version.
+- It copies each new photo from the photo folder once, into the same backup folder, named by the photo's file ID.
+- It saves a zip of this repository (app, office portal, script source) when main has changed since the last zip.
+- It keeps every backup from the last 30 days, then the first one of each month for 12 months. Older ones go to Drive's
+  trash, which keeps them 30 more days. Photos are kept. The newest code zip is always kept.
+- If a run fails, the สำรองข้อมูล tab shows it, and Google emails the account that owns the trigger.
+
+The office portal has a new tab, สำรองข้อมูล. Everyone who can open the portal sees the backups, the last nightly run
+and the row counts now. Only the office can press สำรองข้อมูลตอนนี้ (copies the register right away, for example before
+a big change) or กู้คืน on a backup. A restore asks first, with the row counts now and in the backup side by side. Then
+it backs up the register as it is now (kind ก่อนกู้คืน), and writes every tab of the chosen backup back into the same
+Sheet, so the web app address, the photo folder and the phones keep working with nothing to redeploy. It does not touch
+Users (staff and PINs) or Access (the change log), so a restore never brings back an old PIN or a removed staff member,
+and the log keeps a line for the backup and the restore. To undo a restore, restore the ก่อนกู้คืน backup. Photos the
+restored rows point to are taken out of Drive's trash, or copied back from the backup folder if they were deleted for
+good, with their links updated. P can also restore from the Sheet itself (Tag Register → Backups: restore), for a day
+when the web app is down.
+
+On the test site, backups live in the phone's or computer's own test storage, next to the test photos. The first time the
+test site opens, backups are turned on, and the first opening on each later day stands in for the nightly run. The code
+backup saves a small stand-in file, not the repository. เริ่มข้อมูลใหม่ in the purple bar clears the backups too.
+
+`tools/backup-check.js` runs the whole flow in Node with no real data (backup, a refused restore from outside the
+folder, a committee refusal, a restore with a deleted photo, an undo, the 30-day and monthly pruning):
+`node test/tools/backup-check.js`.
 
 ## Test data
 

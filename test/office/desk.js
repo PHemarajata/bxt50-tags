@@ -9,7 +9,7 @@
 //
 // Sign-in: the same personal PINs as the phone app. Data: the same Apps Script (config.js), actions deskData, deskLog,
 // updateUnit, updateTag, savePlate, saveOpenItem, removeDeskRecord, restoreDeskRecord, addSerials (sent with
-// client: 'desk') and updateViolation. The script checks the committee's rules (one side per unit, one vehicle per
+// client: 'desk'), updateViolation, and backupList, backupNow, backupRestore (script v6, tab สำรองข้อมูล). The script checks the committee's rules (one side per unit, one vehicle per
 // unit, orange tag only next to CO or MO, no new tag for a unit in arrears) and refuses a save that breaks them.
 //
 // Nothing is deleted. A removal marks the row removed (who, when, why), it drops out of every list, and the office
@@ -594,6 +594,57 @@ function RemovedTab({ data, ro, reload, openUnit }) {
   </div>`;
 }
 
+// ── Backups (script v6, 14 Dec 2026). Every night the script copies the whole register to a private folder in the
+// Drive of the account that owns the Sheet, with the photos and the code. Here the office sees the backups, backs up
+// before a big change, and restores. A restore makes a backup of now first, so it can itself be undone. Staff, PINs
+// and the change log are never rolled back. The committee sees the list only.
+const BACKUP_SCRIPT_V = 6;
+const BACKUP_COUNTS = [['Units', 'ห้อง'], ['Tags', 'ป้าย'], ['Plates', 'ทะเบียนในประวัติ'], ['OpenItems', 'งานติดตาม'], ['Violations', 'ความผิด'], ['Scans', 'การสแกน']];
+function BackupTab({ ro, scriptV, reload }) {
+  const [info, setInfo] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
+  const load = async () => { const j = await call({ action: 'backupList' }); if (!j.ok) { setErr(errText(j.error)); return; } setErr(''); setInfo(j); };
+  useEffect(() => { if (+scriptV >= BACKUP_SCRIPT_V) load(); }, [scriptV]);
+  if (+scriptV < BACKUP_SCRIPT_V) return html`<div class="card"><div class="msg warn">การสำรองข้อมูลจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${BACKUP_SCRIPT_V} (ตอนนี้เวอร์ชัน ${scriptV || '?'})</div></div>`;
+  if (!info) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดรายการสำรองข้อมูล…'}</div>`;
+  const run = async (body, okText) => {
+    setBusy(true); setMsg(null);
+    try { const j = await call(body); if (!j.ok) throw new Error(errText(j.error)); setMsg({ ok: true, text: okText(j) }); await load(); if (body.action === 'backupRestore') await reload(); }
+    catch (e) { setMsg({ ok: false, text: e.message }); }
+    finally { setBusy(false); }
+  };
+  const counts = c => BACKUP_COUNTS.filter(([k]) => c[k] != null).map(([k, label]) => label + ' ' + c[k]).join(' · ');
+  const restore = async b => {
+    const rows = BACKUP_COUNTS.filter(([k]) => b.counts[k] != null || info.now[k] != null);
+    const a = await ask({ title: 'กู้คืนข้อมูลจาก ' + b.at + '?', ok: 'กู้คืนข้อมูล', danger: true, body: html`<div>
+      <p>ทะเบียนทั้งหมด (ห้อง ป้าย ทะเบียน งานติดตาม ความผิด การสแกน) จะกลับไปเป็นเหมือนเวลา ${b.at} การแก้ไขหลังจากนั้นจะหายไปจากทะเบียน</p>
+      <p>ไม่เปลี่ยน: รายชื่อเจ้าหน้าที่ PIN และประวัติการแก้ไข</p>
+      <table><tr><th></th><th>ตอนนี้</th><th>ในข้อมูลสำรอง</th></tr>${rows.map(([k, label]) => html`<tr><td>${label}</td><td>${info.now[k] ?? '—'}</td><td>${b.counts[k] ?? '—'}</td></tr>`)}</table>
+      <p class="small">ก่อนกู้คืน ระบบจะสำรองข้อมูลตอนนี้ไว้ก่อน (แบบ ก่อนกู้คืน) ถ้ากู้คืนผิด ให้กู้คืนจากรายการนั้นเพื่อย้อนกลับ</p></div>` });
+    if (!a.ok) return;
+    await run({ action: 'backupRestore', id: b.id }, j => 'กู้คืนข้อมูลจาก ' + b.at + ' แล้ว ข้อมูลก่อนกู้คืนเก็บไว้ในรายการ ก่อนกู้คืน' +
+      (j.photos && j.photos.copied + j.photos.untrashed ? ' · นำรูปกลับมา ' + (j.photos.copied + j.photos.untrashed) + ' รูป' : '') +
+      (j.photos && j.photos.missing ? ' · หารูปไม่พบ ' + j.photos.missing + ' รูป' : '') +
+      (j.untouched && j.untouched.length ? ' · แท็บที่ไม่มีในข้อมูลสำรองยังเหมือนเดิม: ' + j.untouched.join(', ') : ''));
+  };
+  const last = info.last, lastOk = info.last_ok;
+  const stale = !lastOk || Date.now() - lastOk.ms > 36 * 3600000;
+  return html`<div class="card">
+    <p class="small">ระบบสำรองข้อมูลทุกคืนประมาณ 03:00 น. ทั้งทะเบียน รูปถ่าย และโค้ดของแอป เก็บใน Google Drive ส่วนตัวของผู้ดูแลระบบ ไม่ได้แชร์ให้ใคร เก็บข้อมูลสำรองรายวัน ${info.keep_days} วัน และฉบับแรกของแต่ละเดือนอีก ${info.keep_months} เดือน</p>
+    ${!info.on && html`<div class="msg warn">ยังไม่ได้เปิดสำรองข้อมูลอัตโนมัติ ผู้ดูแลระบบเปิดได้ใน Google Sheet เมนู Tag Register → Backups: turn on daily backup</div>`}
+    ${info.on && stale && html`<div class="msg bad">ไม่มีการสำรองข้อมูลสำเร็จเกิน 36 ชั่วโมง กรุณาแจ้งผู้ดูแลระบบ</div>`}
+    ${last && !last.ok && html`<div class="msg bad">การสำรองรอบล่าสุด (${last.at}) มีปัญหา: ${(last.errors || []).join(' · ')}</div>`}
+    ${last && last.ok && html`<div class="msg ok">สำรองครบชุดรอบล่าสุด (ทะเบียน รูปถ่าย โค้ด) ${last.at} สำเร็จ</div>`}
+    <${Msg} m=${msg} />
+    ${!ro && html`<div class="actions"><button class="primary" disabled=${busy} onClick=${() => run({ action: 'backupNow' }, j => 'สำรองข้อมูลแล้ว ' + j.backup.at)}>สำรองข้อมูลตอนนี้</button>
+      <span class="small">ควรกดก่อนแก้ไขข้อมูลจำนวนมาก รูปถ่ายและโค้ดจะสำรองในรอบกลางคืน</span>${busy && html`<span class="small">กำลังทำงาน อาจใช้เวลาครึ่งนาที…</span>`}</div>`}
+    <h3>ข้อมูลสำรองที่เก็บไว้ (${info.backups.length})</h3>
+    ${info.backups.length ? html`<table><tr><th>วันเวลา</th><th>แบบ</th><th>สั่งโดย</th><th>จำนวนในทะเบียน</th>${!ro && html`<th></th>`}</tr>
+      ${info.backups.map(b => html`<tr><td class="nowrap">${b.at}</td><td>${b.kind_th}</td><td>${b.by}</td><td class="small">${counts(b.counts)}</td>
+        ${!ro && html`<td><button disabled=${busy} onClick=${() => restore(b)}>กู้คืน</button></td>`}</tr>`)}</table>` : html`<p class="small">ยังไม่มี</p>`}
+    <p class="small">ตอนนี้: ${counts(info.now)}</p>
+  </div>`;
+}
+
 // ── Page ──
 function Desk({ user, onOut, scriptV }) {
   const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('units'), [sel, setSelRaw] = useState(null);
@@ -633,7 +684,7 @@ function Desk({ user, onOut, scriptV }) {
   const openVios = (data.vios || []).filter(v => !yes(v.resolved)).length;
   const removedN = data.removed ? data.removed.units.length + data.removed.plates.length + data.removed.items.length : 0;
   const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')],
-    ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ' + (removedN ? ' (' + removedN + ')' : '')]] : [])];
+    ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ' + (removedN ? ' (' + removedN + ')' : '')]] : []), ['backup', 'สำรองข้อมูล']];
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   return html`<div class="wrap">
     ${!portal && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} การลบ ประวัติการแก้ไข และการเพิ่มเลขป้ายจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${PORTAL_SCRIPT_V}</div>`}
@@ -655,6 +706,7 @@ function Desk({ user, onOut, scriptV }) {
     : tab === 'vios' ? html`<${ViosTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'removed' ? html`<${RemovedTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} />`
+    : tab === 'backup' ? html`<${BackupTab} ro=${ro} scriptV=${scriptV} reload=${load} />`
     : html`<div class="cols">
       <div>
         <div class="filters"><input placeholder="ค้นหา ห้อง บ้านเลขที่ ชื่อ เบอร์ ป้าย ทะเบียน" value=${q} onChange=${e => setQ(e.target.value)} />
