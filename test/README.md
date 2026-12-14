@@ -362,3 +362,14 @@ kenderaan, Tidak boleh letak kenderaan, Periksa nombor plat, Plat tidak diperiks
 who speaks it before it goes live. With the spoken verdict also on, the phone says it in Malay after Thai if it has a
 Malay voice. The phone never says why a ป้าย is suspended. Each switch plays or buzzes once when turned on, so the
 guard knows it works. `app/helpers.js`.
+
+## Fewer typing mistakes and duplicate plates (office page)
+
+Build 45 (P, 14 Dec 2026: "Fewer typing mistakes and dup plate warning for registration"). Office page only
+(`office/plate-check.js`). Wherever the office types a plate (a ป้าย, a new ป้าย, a plate in a unit's plate history):
+the province box offers the 77 provinces and fixes short forms (กทม → กรุงเทพมหานคร), the plate boxes change Thai
+digits to 0-9 and drop spaces and dashes, and a yellow note under the form warns about a plate that doesn't look
+like a Thai plate (an optional digit and 1 to 3 Thai letters, then 1 to 4 digits), a province not on the list, and a
+plate already on a ป้าย in use or in a plate history (not marked ถอดออกแล้ว), naming the unit and room. Saving still
+works after one more tap on "บันทึกทั้งที่มีคำเตือน", since a car can really move between units. To try it: open
+3/29 ห้อง 236 and add plate 5ขท 3459 to its plate history (it is also on ป้าย CO084 of 3/190 ห้อง 707).

@@ -18,6 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import CONFIG from '../config.js';
 import { deviceFields, keepDevicePass, signInError } from '../app/device.js';
+import { PROVINCES, cleanLetters, cleanNumber, cleanProvince, plateWarnings } from './plate-check.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -103,9 +104,13 @@ function ToastHost() {
 const leaveOk = async () => !dirty.size || (await ask({ title: 'มีข้อมูลที่ยังไม่บันทึก', body: 'ถ้าไปต่อ การแก้ไขที่ยังไม่ได้กดบันทึกจะหายไป', ok: 'ทิ้งการแก้ไข', danger: true })).ok;
 
 // ── Small form helpers ──
+// Plate boxes clean what is typed (Thai digits to 0-9, no spaces) and the province box offers the 77 provinces
+// (office/plate-check.js, test build 45).
+const CLEAN = { plate_letters: cleanLetters, plate_number: cleanNumber };
 function Field({ label, k, form, set, list, ro, w, ph, area, mono }) {
   const v = form[k] ?? '';
-  const on = e => set({ ...form, [k]: e.target.value });
+  const on = e => set({ ...form, [k]: CLEAN[k] ? CLEAN[k](e.target.value) : e.target.value });
+  if (k === 'plate_province' && !list && !area) return html`<label class=${'f ' + (w || '')}>${label}<input value=${v} list="dl-provinces" onChange=${on} onBlur=${e => { const c = cleanProvince(e.target.value); if (c !== e.target.value) set({ ...form, [k]: c }); }} disabled=${ro} placeholder=${ph || 'เลือกหรือพิมพ์จังหวัด'} /><datalist id="dl-provinces">${PROVINCES.map(o => html`<option value=${o} />`)}</datalist></label>`;
   const input = list
     ? html`<select value=${v} onChange=${on} disabled=${ro}>${['', ...(list.indexOf(v) < 0 && v ? [v] : []), ...list].map(o => html`<option value=${o}>${o || '—'}</option>`)}</select>`
     : area ? html`<textarea rows="2" value=${v} onChange=${on} disabled=${ro} placeholder=${ph || ''}></textarea>`
@@ -113,6 +118,9 @@ function Field({ label, k, form, set, list, ro, w, ph, area, mono }) {
   return html`<label class=${'f ' + (w || '')}>${label}${input}</label>`;
 }
 const Msg = ({ m }) => m ? html`<div class=${'msg ' + (m.ok ? 'ok' : 'bad')}>${m.text}</div>` : null;
+// Plate warnings (office/plate-check.js): shown under the form as it is typed, and asked once more on save.
+const PlateWarn = ({ w }) => w && w.length ? html`<div class="msg" data-plate-warn style="background:#FFF3DC;color:#5A3600;border-left:4px solid #9A5B00">${w.map(x => html`<div>⚠ ${x}</div>`)}</div>` : null;
+const plateOk = async w => !w.length || (await ask({ title: 'มีคำเตือนเรื่องทะเบียนรถ', ok: 'บันทึกทั้งที่มีคำเตือน', body: html`${w.map(x => html`<p>${x}</p>`)}<p class="small">ตรวจอีกครั้งก่อนบันทึก ถ้ารถย้ายห้องจริง ให้เปลี่ยนสถานะทะเบียนเดิมเป็น "ถอดออกแล้ว" ด้วย</p>` })).ok;
 function useSaver(reload) {
   const [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
   const save = async (body, okText, gone) => {
@@ -224,8 +232,8 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
 
     <div class="card"><h2>ทะเบียนรถที่มีในประวัติ (ไม่มีป้ายปัจจุบัน)</h2>
       ${plates.length ? html`<table><tr><th>ทะเบียน</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่ถอดออก</th><th></th></tr>
-        ${plates.map(p => html`<${PlateRow} key=${p._row} p=${p} lists=${lists} ro=${ro} portal=${portal} reasons=${data.remove_reasons} reload=${reload} />`)}</table>` : html`<p class="small">ไม่มี</p>`}
-      ${!ro && html`<${AddPlate} unit=${unit} lists=${lists} reload=${reload} />`}
+        ${plates.map(p => html`<${PlateRow} key=${p._row} p=${p} data=${data} lists=${lists} ro=${ro} portal=${portal} reasons=${data.remove_reasons} reload=${reload} />`)}</table>` : html`<p class="small">ไม่มี</p>`}
+      ${!ro && html`<${AddPlate} unit=${unit} data=${data} lists=${lists} reload=${reload} />`}
     </div>
 
     <div class="card"><h2>งานติดตามของห้องนี้</h2>
@@ -275,7 +283,10 @@ function TagForm({ tag, data, ro, reload }) {
   useDirty('tag:' + tag.serial, changed.length > 0);
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
   const st = tag.parking_suspended === 'ใช่' && held(tag) ? html`<span class="pill bad">ระงับสิทธิ์จอด</span>` : '';
+  const plateChanged = ['plate_letters', 'plate_number', 'plate_province'].some(k => changed.indexOf(k) >= 0);
+  const warn = plateChanged ? plateWarnings(form, data, { room_no: tag.room_no, serial: tag.serial }, unitLabel) : [];
   const save = async () => {
+    if (!(await plateOk(warn))) return;
     if (held(tag) && !held(form)) {
       const a = await ask({ title: 'เปลี่ยนป้าย ' + tag.serial + ' เป็น "' + (form.tag_status || 'ไม่มีสถานะ') + '"?', ok: 'เปลี่ยนสถานะ', danger: true,
         body: html`<p>ป้ายนี้จะไม่ใช้งานอีก รปภ. สแกนแล้วจะเห็นว่าป้ายใช้ไม่ได้ และห้อง ${unitLabel({ room_no: tag.room_no, address_no: tag.address_no })} ออกป้ายใหม่ได้</p>` });
@@ -294,6 +305,7 @@ function TagForm({ tag, data, ro, reload }) {
       ${car ? F('อนุญาตช่องผู้พิการ', 'disabled_parking_ok', { list: ['ใช่', 'ไม่'] }) : F('อนุญาตช่องบิ๊กไบค์', 'big_bike_ok', { list: ['ใช่', 'ไม่'] })}
       ${F('หมายเหตุ', 'notes', { w: 'w4' })}
     </div>
+    ${!ro && html`<${PlateWarn} w=${warn} />`}
     ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${save}>บันทึกป้าย</button>
       ${changed.length ? html`<button disabled=${s.busy} onClick=${() => setForm(pickTag(tag))}>ยกเลิกการแก้ไข</button>` : ''}
       <span class="small">แก้ไขล่าสุด ${tag.updated_at || '—'} ${tag.updated_by || ''}</span><span class="sp"></span>
@@ -324,7 +336,9 @@ function IssueTag({ unit, data, reload }) {
   const s = useSaver(reload);
   useDirty('issue:' + unit.room_no, !!(f.serial || f.plate_letters || f.plate_number));
   const isOR = f.serial.startsWith('OR');
+  const warn = plateWarnings(f, data, { room_no: unit.room_no, serial: f.serial }, unitLabel);
   const go = async () => {
+    if (!(await plateOk(warn))) return;
     const fields = { room_no: unit.room_no, address_no: unit.address_no, tag_status: f.tag_status, plate_letters: f.plate_letters, plate_number: f.plate_number, plate_province: f.plate_province, issue_date: today(), vehicle_no: isOR ? '2' : '1' };
     if (isOR) Object.assign(fields, { parking_rent_baht: f.parking_rent_baht, parking_rent_start: f.parking_rent_start });
     if (f.serial[1] === 'O' && !isOR) fields.expiry_date = '31 ธ.ค. ' + String(+(CONFIG.tagYear || 2570)).slice(2);
@@ -339,6 +353,7 @@ function IssueTag({ unit, data, reload }) {
       ${F('จังหวัด', 'plate_province', { w: 'w2' })}
       ${isOR && html`${F('ค่าเช่าจอด/เดือน (บาท)', 'parking_rent_baht', { mono: true })} ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start', { ph: '1 ธ.ค. 69' })}`}
     </div>
+    <${PlateWarn} w=${warn} />
     <div class="actions"><button class="accent" disabled=${s.busy || !f.serial} onClick=${go}>ออกป้าย</button>
       <span class="small">${free.length ? '' : 'ไม่มีเลขป้ายว่างของประเภทนี้ เพิ่มเลขป้ายว่างได้ในแท็บป้ายทั้งหมด'}</span></div>
     <${Msg} m=${s.msg} />
@@ -348,13 +363,14 @@ function today() { const d = new Date(); return d.getDate() + ' ' + ['ม.ค.',
 
 const PLATE_KEYS = ['plate_letters', 'plate_number', 'plate_province', 'vehicle_class', 'plate_state', 'removed_on'];
 const pickPlate = p => Object.fromEntries(PLATE_KEYS.map(k => [k, p[k] || '']));
-function PlateRow({ p, lists, ro, portal, reasons, reload }) {
+function PlateRow({ p, data, lists, ro, portal, reasons, reload }) {
   const [edit, setEdit] = useState(false);
   const [f, setF] = useForm(p, pickPlate);
   const s = useSaver(reload);
   const changed = PLATE_KEYS.filter(k => f[k] !== (p[k] || ''));
   useDirty('plate:' + p._row, edit && changed.length > 0);
   const F = (k, o = {}) => html`<${Field} label="" k=${k} form=${f} set=${setF} ...${o} />`;
+  const warn = edit && changed.length && f.plate_state !== 'ถอดออกแล้ว' ? plateWarnings(f, data, { room_no: p.room_no, row: p._row }, unitLabel) : [];
   const remove = async () => {
     const a = await ask({ title: 'ลบทะเบียน ' + (plateText(p) || '') + ' ออกจากประวัติ?', danger: true, ok: 'ลบ', reasons,
       body: html`<p class="small">ใช้เมื่อบันทึกผิดหรือซ้ำ รถที่ถอดออกแล้วให้เปลี่ยนสถานะเป็น "ถอดออกแล้ว" แทน กู้คืนได้จากแท็บรายการที่ลบ</p>` });
@@ -362,21 +378,23 @@ function PlateRow({ p, lists, ro, portal, reasons, reload }) {
   };
   if (edit) return html`<tr class="editing"><td><div style="display:flex;gap:4px">${F('plate_letters', { mono: true })}${F('plate_number', { mono: true })}</div>${F('plate_province')}</td>
     <td>${F('vehicle_class', { list: ['รถยนต์', 'จักรยานยนต์'] })}</td><td>${F('plate_state', { list: lists.plate_states })}</td><td class="small">${p.source}</td><td>${F('removed_on')}</td>
-    <td><button class="primary" disabled=${s.busy || !changed.length || !f.plate_number} onClick=${async () => { if (await s.save({ action: 'savePlate', row: p._row, fields: { room_no: p.room_no, ...f } }, 'บันทึกทะเบียนแล้ว')) setEdit(false); }}>บันทึก</button>
-      <button onClick=${() => { setF(pickPlate(p)); setEdit(false); }}>ยกเลิก</button><${Msg} m=${s.msg} /></td></tr>`;
+    <td><button class="primary" disabled=${s.busy || !changed.length || !f.plate_number} onClick=${async () => { if (await plateOk(warn) && await s.save({ action: 'savePlate', row: p._row, fields: { room_no: p.room_no, ...f } }, 'บันทึกทะเบียนแล้ว')) setEdit(false); }}>บันทึก</button>
+      <button onClick=${() => { setF(pickPlate(p)); setEdit(false); }}>ยกเลิก</button><${PlateWarn} w=${warn} /><${Msg} m=${s.msg} /></td></tr>`;
   return html`<tr><td class="mono">${plateText(p) || '—'}</td><td>${p.vehicle_class || '—'}</td><td><span class=${'pill ' + (p.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${p.plate_state}</span></td><td class="small">${p.source}</td><td>${p.removed_on}</td>
     <td class="nowrap">${!ro && html`<button onClick=${() => setEdit(true)}>แก้ไข</button>`} ${!ro && portal && html`<button class="link-danger" disabled=${s.busy} onClick=${remove}>ลบ</button>`}<${Msg} m=${s.msg && !s.msg.ok ? s.msg : null} /></td></tr>`;
 }
-function AddPlate({ unit, lists, reload }) {
+function AddPlate({ unit, data, lists, reload }) {
   const blank = { room_no: unit.room_no, plate_letters: '', plate_number: '', plate_province: '', vehicle_class: '', plate_state: 'เกินสิทธิ์', source: 'สำนักงานนิติฯ', removed_on: '' };
   const [f, setF] = useState(blank);
   const s = useSaver(reload);
   useDirty('addplate:' + unit.room_no, !!(f.plate_letters || f.plate_number));
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${f} set=${setF} ...${o} />`;
+  const warn = f.plate_state !== 'ถอดออกแล้ว' ? plateWarnings(f, data, { room_no: unit.room_no }, unitLabel) : [];
   return html`<details style="margin-top:6px"><summary style="cursor:pointer">+ เพิ่มทะเบียนในประวัติ</summary>
     <div class="grid" style="margin-top:8px">${F('หมวดอักษร', 'plate_letters', { mono: true })} ${F('เลขทะเบียน', 'plate_number', { mono: true })} ${F('จังหวัด', 'plate_province')}
       ${F('ประเภทรถ', 'vehicle_class', { list: ['รถยนต์', 'จักรยานยนต์'] })} ${F('สถานะ', 'plate_state', { list: lists.plate_states })} ${F('วันที่ถอดออก', 'removed_on')}</div>
-    <div class="actions"><button disabled=${s.busy || !f.plate_number} onClick=${async () => { if (await s.save({ action: 'savePlate', fields: f }, 'เพิ่มทะเบียนแล้ว')) setF(blank); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
+    <${PlateWarn} w=${warn} />
+    <div class="actions"><button disabled=${s.busy || !f.plate_number} onClick=${async () => { if (await plateOk(warn) && await s.save({ action: 'savePlate', fields: f }, 'เพิ่มทะเบียนแล้ว')) setF(blank); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
 }
 function ItemRow({ item, ro, portal, reasons, reload, unit }) {
   const [ans, setAns] = useState(item.answer || '');
