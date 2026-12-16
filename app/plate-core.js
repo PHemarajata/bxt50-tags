@@ -307,6 +307,17 @@ export function learnSamples(glyphs, registered) {
   if (!m || !Array.isArray(glyphs) || glyphs.length !== m[1].length) return [];
   return glyphs.map((gl, i) => (gl && /^[0-9a-f]+$/.test(gl.g) && gl.g.length === glyphHexLen() ? { ch: m[1][i], g: gl.g, ar: gl.ar } : null)).filter(Boolean);
 }
+// Shapes to learn from a plate the office typed in by hand (plate lookup, P, 16 Dec 2026: "edit misread license
+// plate for training"). glyphs are the reader's cut-outs for the letters. The fixed plate gives each one its letter.
+// When the reader cut out a leading digit as a letter too (3 cut-outs for 1 digit and 2 letters), the first cut-out
+// gets the digit. Any other count does not line up, and nothing is learned ([]).
+export function fixSamples(glyphs, plate) {
+  const m = normPlate(plate).match(/^(\d?)([ก-ฮ]{1,3})\d{1,4}$/);
+  if (!m || !Array.isArray(glyphs) || !glyphs.length) return [];
+  const chs = glyphs.length === m[2].length ? m[2].split('') : m[1] && glyphs.length === m[2].length + 1 ? [m[1], ...m[2].split('')] : null;
+  if (!chs) return [];
+  return glyphs.map((gl, i) => (gl && /^[0-9a-f]+$/.test(gl.g) && gl.g.length === glyphHexLen() ? { ch: chs[i], g: gl.g, ar: gl.ar } : null)).filter(Boolean);
+}
 
 // ── reading ─────────────────────────────────────────────────────────────────
 // ocr(img, psm, whitelist) → { text, conf } is the OCR engine (Tesseract on the phone, the same in tests).
