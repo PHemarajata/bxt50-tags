@@ -14,5 +14,9 @@
     { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "assets/screenshots/scan.png", "sizes": "824x1768", "type": "image/png", "form_factor": "narrow", "label": "หน้าหลัก รปภ. — สแกนทะเบียนและตรวจป้ายจอดรถ" },
+    { "src": "assets/screenshots/signin.png", "sizes": "824x1768", "type": "image/png", "form_factor": "narrow", "label": "เข้าสู่ระบบด้วยรหัส PIN ส่วนตัว" }
   ]
 }
