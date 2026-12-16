@@ -108,7 +108,7 @@ function RemoveBox({ r }) {
 }
 
 export function view(v) {
-  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport','isTeach'].find(k => v[k]) + ':' + (v.rec?.serial || '');
+  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport','isTeach','isLookup'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
   return html`
 <div style="max-width:430px;margin:0 auto;min-height:100vh;background:#EEF1F6;display:flex;flex-direction:column;position:relative;box-shadow:0 0 0 1px rgba(12,35,64,.12)">
@@ -293,6 +293,10 @@ ${when(v.isScan, () => html`
   ${when(v.isScan, () => html`
     <button onClick=${v.openChecks} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #1B7F3B;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
       ${I('id-card', 18, { stroke: 2 })}รายการตรวจทะเบียนรถทั้งหมด
+    </button>`)}
+  ${when(v.openLookup, () => html`
+    <button onClick=${v.openLookup} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #E8762B;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
+      ${I('id-card', 18, { stroke: 2 })}สแกนทะเบียนรถ หาเลขป้าย
     </button>`)}
   ${when(v.openTeach, () => html`
     <button onClick=${v.openTeach} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #5B6B85;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
@@ -491,6 +495,69 @@ ${when(v.isRecord, () => html`
     <button onClick=${v.rescan} style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));margin-top:4px;display:flex;align-items:center;justify-content:center;gap:10px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:16px;font-weight:800;font-size:17px;cursor:pointer;min-height:56px;box-shadow:0 6px 20px rgba(12,35,64,.25)">
       ${I('qr-code', 22, { color: '#fff', stroke: 2 })}สแกนป้ายถัดไป
     </button>`)}
+</div>`)}
+
+${when(v.isLookup, () => html`
+<div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
+  <button onClick=${v.lookupView.back} style=${S_BACK}>← กลับ</button>
+  <div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.14em;color:#E8762B">PLATE LOOKUP</div>
+    <div style="font-size:22px;font-weight:800;color:#0C2340">หา<span style="color:#E8762B">เลขป้าย</span>จากทะเบียนรถ</div>
+    <div style="font-size:13px;color:#5B6B85">สแกนทะเบียนรถ ระบบหาเลขป้ายในทะเบียนให้ ถ้าอ่านผิด แก้ทะเบียนในช่อง แล้วกดบันทึกเพื่อสอนตัวอ่าน การค้นหาไม่บันทึกอะไรในระบบ</div>
+  </div>
+  ${when(v.lookupView.done, () => html`<div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.lookupView.done}</div>`)}
+  ${when(!v.lookupView.result && !v.lookupView.busy, () => html`
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button onClick=${v.lookupView.live} style="background:#E8762B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">สแกนทะเบียนรถ</button>
+      <label style="display:flex;align-items:center;justify-content:center;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:6px;font-weight:800;font-size:15px;min-height:52px;cursor:pointer;text-align:center">
+        ถ่ายรูป
+        <input type="file" accept="image/*" capture="environment" onChange=${v.lookupView.onPhoto} style="display:none" />
+      </label>
+    </div>`)}
+  ${when(v.lookupView.busy, () => html`<div style="font-size:14px;font-weight:700;color:#5B6B85">${v.lookupView.busy}</div>`)}
+  ${when(v.lookupView.result, () => html`
+    <div style="background:#fff;border:1px solid rgba(12,35,64,.16);border-top:4px solid #E8762B;border-radius:4px;padding:12px;display:flex;flex-direction:column;gap:10px">
+      ${when(v.lookupView.result.photo, () => html`<img src=${v.lookupView.result.photo} alt="รูปทะเบียน" style="width:100%;max-height:160px;object-fit:contain;background:#0C2340;border-radius:4px" />`)}
+      <input value=${v.lookupView.result.read} onInput=${v.lookupView.result.setRead} placeholder="เช่น 1กข 1234" style="font-size:22px;font-weight:800;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:52px;font-family:'JetBrains Mono',monospace" />
+      <div style="font-size:13px;color:#5B6B85">${v.lookupView.result.how}</div>
+      ${when(v.lookupView.result.hitHead, () => html`<div style="font-size:13px;font-weight:700;color:#0C2340">${v.lookupView.result.hitHead}</div>`)}
+      ${each(v.lookupView.result.hits, h => html`
+        <button onClick=${h.open} style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;background:${h.bg};border:0;border-left:5px solid ${h.color};border-radius:4px;padding:10px 12px;cursor:pointer">
+          <span style="font-family:'JetBrains Mono',monospace;font-size:28px;font-weight:800;color:#0C2340">${h.serial}</span>
+          <span style="font-size:15px;font-weight:800;color:${h.color}">${h.status}</span>
+          <span style="font-size:13px;color:#13233B">${h.line}</span>
+          <span style="font-size:12px;color:#5B6B85;text-decoration:underline">เปิดป้ายนี้</span>
+        </button>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:-4px">
+          <div style="font-size:13px;font-weight:700;color:#B3261E">แจ้งความผิด ป้าย ${h.serial} (แนบรูปที่สแกนให้แล้ว)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            ${each(h.report, x => html`<button onClick=${x.pick} style="background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:8px 6px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">${x.label}</button>`)}
+          </div>
+        </div>`)}
+      ${when(v.lookupView.result.none, () => html`<div style="background:#FDECEA;border-left:5px solid #B3261E;border-radius:4px;padding:10px 12px;font-size:15px;font-weight:800;color:#B3261E">${v.lookupView.result.none}</div>`)}
+      ${when(v.lookupView.result.noneNote, () => html`<div style="font-size:13px;color:#5B6B85">${v.lookupView.result.noneNote}</div>`)}
+      ${when(v.lookupView.result.near.length, () => html`
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div style="font-size:13px;color:#5B6B85">ทะเบียนใกล้เคียงในระบบ แตะถ้าเป็นคันนี้</div>
+          ${each(v.lookupView.result.near, x => html`
+            <button onClick=${x.pick} style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#F7F8FB;border:1px solid rgba(12,35,64,.2);border-radius:4px;padding:8px 10px;cursor:pointer;text-align:left">
+              <b style="font-size:16px;color:#0C2340">${x.plate}</b><span style="font-size:13px;color:#5B6B85">${x.line}</span>
+            </button>`)}
+        </div>`)}
+      ${when(v.lookupView.result.cuts.length && !v.lookupView.done, () => html`
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          ${each(v.lookupView.result.cuts, c => html`
+            <div style="display:flex;flex-direction:column;align-items:center;gap:4px">
+              <svg viewBox=${c.box} width="48" height="60" style="background:#fff;border:1px solid rgba(12,35,64,.3);border-radius:4px"><path d=${c.path} fill="#0C2340" /></svg>
+              <b style="font-size:20px;color:#0C2340">${c.ch}</b>
+            </div>`)}
+        </div>`)}
+      ${when(v.lookupView.result.teachNote, () => html`<div style="font-size:13px;color:#13233B">${v.lookupView.result.teachNote}</div>`)}
+      ${when(v.lookupView.result.canTeach, () => html`<button onClick=${v.lookupView.result.teach} style="background:#1B7F3B;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">${v.lookupView.result.teachLabel}</button>`)}
+      ${when(v.lookupView.result.toTeach, () => html`<button onClick=${v.lookupView.result.toTeach} style="background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:4px;padding:10px;font-weight:800;font-size:14px;cursor:pointer;min-height:44px">ไปหน้าสอนตัวอักษร</button>`)}
+      <button onClick=${v.lookupView.result.again} style="background:#E8762B;color:#fff;border:0;border-radius:4px;padding:12px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">สแกนคันถัดไป</button>
+    </div>`)}
+  ${when(v.lookupView.msg, () => html`<div style=${S_ERR}>${v.lookupView.msg}</div>`)}
 </div>`)}
 
 ${when(v.isTeach, () => html`
