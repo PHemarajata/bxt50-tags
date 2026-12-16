@@ -373,6 +373,20 @@ export function withPlateRead(Base) {
         } else this.setState({ teachSaving: false, lkMsg: (j && j.error) || 'บันทึกไม่สำเร็จ ลองอีกครั้ง' });
       } catch (e) { this.setState({ teachSaving: false, lkMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
     }
+    // Report a violation from the lookup (P, 16 Dec 2026: "I need this function to also be able to report
+    // violations"). It goes on the ป้าย found for the plate, with the lookup photo as the first photo, through the same
+    // form as the quick reports on a ป้าย (offense.js): type set, at least 1 photo, PIN to save. o is one of OFFENSES,
+    // or null for the form with no type picked (อื่น ๆ and the rest of the list).
+    reportFromLookup(serial, o) {
+      const lk = this.state.lk || {}, rec = this.record(serial);
+      if (!rec) return;
+      this.stopPlateCam();
+      const registered = regOf(rec);
+      this.setState({ serial }, () => {
+        this.openEdit('vio');
+        this.setState(st => ({ form: o ? { ...st.form, type: o.type } : st.form, vioPhotos: lk.photo ? [lk.photo] : [], quick: o ? { ...o, registered } : null, seenPlate: '', quickMsg: '' }));
+      });
+    }
     // The cut-outs don't line up with the fixed plate: open them on the teach screen, one box per cut-out.
     lookupToTeach() {
       const lk = this.state.lk; if (!lk) return;
@@ -390,7 +404,8 @@ export function withPlateRead(Base) {
       };
       if (!lk || lk.phase !== 'done') return view;
       const k = P.normPlate(lk.read), fixed = !!k && k !== P.normPlate(lk.ocr);
-      const row = t => { const st = this.status(t); return { serial: t.serial, line: ['ทะเบียน ' + (t.plate || '-'), t.room_no && 'ห้อง ' + t.room_no, t.address_no && 'เลขที่ ' + t.address_no].filter(Boolean).join(' · '), status: st.text, color: st.color, bg: st.bg, open: () => this.go(t.serial) }; };
+      const row = t => { const st = this.status(t); return { serial: t.serial, line: ['ทะเบียน ' + (t.plate || '-'), t.room_no && 'ห้อง ' + t.room_no, t.address_no && 'เลขที่ ' + t.address_no].filter(Boolean).join(' · '), status: st.text, color: st.color, bg: st.bg, open: () => this.go(t.serial),
+        report: [...OFFENSES.filter(o => !o.plate).map(o => ({ label: o.label, pick: () => this.reportFromLookup(t.serial, o) })), { label: 'อื่น ๆ', pick: () => this.reportFromLookup(t.serial, null) }] }; };
       const hits = k.length >= 3 ? tags.filter(t => t.serial && P.normPlate(t.plate) === k) : [];
       const all = tags.filter(t => t.serial && P.normPlate(t.plate).length >= 3);
       const near = !hits.length && k.length >= 3 ? P.matchRegistry(k, '', all).closest : [];
@@ -401,6 +416,7 @@ export function withPlateRead(Base) {
         how: !lk.ocr ? (lk.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : 'อ่านทะเบียนไม่ได้ พิมพ์ทะเบียนที่เห็น หรือสแกนใหม่') : fixed ? 'แก้จากที่ระบบอ่านได้ (' + lk.ocr + ')' : 'ระบบอ่านได้ แก้ได้ถ้าอ่านผิด',
         hits: hits.map(row), hitHead: hits.length ? 'พบในระบบ ' + hits.length + ' ป้าย' : false,
         none: k.length >= 3 && !hits.length ? 'ไม่พบทะเบียนนี้ในระบบ' : false,
+        noneNote: k.length >= 3 && !hits.length ? 'แจ้งความผิดได้เมื่อรถมีป้ายในระบบ ถ้าอ่านผิด แก้ทะเบียนในช่องก่อน' : false,
         near: near.map(x => ({ plate: P.prettyPlate(P.normPlate(x.plate)), line: 'ป้าย ' + x.serial + (x.room_no ? ' · ห้อง ' + x.room_no : ''), pick: () => this.setLookupText(P.prettyPlate(P.normPlate(x.plate))) })),
         // The shapes and the letter each one would be taught as, so the office sees what is saved.
         cuts: learn.map(x => ({ path: P.glyphPath(x.g), box: '0 0 ' + P.glyphBox(x.g).join(' '), ch: x.ch })),
