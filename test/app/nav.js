@@ -33,7 +33,7 @@
 //                and a reload threw away a half-filled report). The app has its own "โหลดใหม่" buttons.
 // ─────────────────────────────────────────────────────────────────────────────
 const NAMES = { scan: 'หน้าสแกน', edit: 'แบบฟอร์ม', users: 'จัดการผู้ใช้', history: 'ประวัติการกระทำผิด', scans: 'รายการสแกน',
-  scanReport: 'รายงานสแกน', checks: 'รายการตรวจทะเบียน', teach: 'สอนตัวอักษร' };
+  scanReport: 'รายงานสแกน', checks: 'รายการตรวจทะเบียน', teach: 'สอนตัวอักษร', lookup: 'หาเลขป้าย' };
 const MAX_PATH = 30;
 const keyOf = p => p && [p.screen, p.serial || '', p.kind || '', p.rid || ''].join('|');
 // Screens that the forward button may not reopen (see Limits above).
