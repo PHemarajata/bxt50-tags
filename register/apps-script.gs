@@ -132,6 +132,13 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: SCRIPT
 //  addUser      { key, token, pin, name, role }           → office only; auto user_id; returns one-time invite code
 //  reinvite     { key, token, pin, user_id }              → office only; clears PIN, returns new invite (forgot PIN / new phone)
 //  redeem       { key, code, new_pin }                    → no sign-in; new user sets own PIN with the invite code
+//  addLibPhotos { key, token, photos:[{b64, thumb_b64, kind}], plate?, room_no?, serial_seen? } → any signed-in role; up to 6 photos into the library
+//  libPhotos    { key, token }                            → office and committee: the library, newest first, with where each photo is in use
+//  libThumbs    { key, token, ids:[photo_id] }            → office and committee: small copies, up to 60 at a time
+//  libPhoto     { key, token, photo_id }                  → office and committee: one photo, full size
+//  attachLibPhoto { key, token, pin, client:'desk', photo_id, serial, field, clear? } → office only: puts a library photo in a ป้าย photo field
+//  removeLibPhoto { key, token, pin, confirm_pin, client:'desk', photo_id, reason } → office only: marks a library photo removed
+//  photo        { key, token, serial, field?, small? }    → the photo in a ป้าย photo field (vehicle_photo when none is named)
 function doPost(e) {
   let b; try { b = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad json' }); }
   if (b.key !== WRITE_KEY) return out({ ok: false, error: 'unauthorised' });
@@ -157,7 +164,9 @@ function doPost(e) {
     if (!live) { CacheService.getScriptCache().remove('s:' + b.token); logAccess(s0, 'session_revoked', '', 'user removed or suspended'); return out({ ok: false, error: 'session' }); }
     const s = { user_id: live.user_id, name: live.name, role: live.role };
     if (b.action === 'ping') return out({ ok: true });
-    if (b.action === 'photo') return out(getPhoto(b, s));
+    // Photo library (v9): one line here, the rest is in its own block below.
+    if (LIB_ACTIONS.indexOf(b.action) >= 0) return out(libAction(b, s));
+    if (b.action === 'photo') return out(b.field || b.small ? getTagFieldPhoto(b, s) : getPhoto(b, s));
     if (b.action === 'data') return out(getData(s));
     if (b.action === 'log') { logAccess(s, 'view', b.serial, b.detail || ''); return out({ ok: true }); }
     // Plate checks (11 Dec 2026): guards and the office record every check, the list is open to every signed-in role.
@@ -1589,6 +1598,132 @@ function addSerials(b, s) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Photo library (P, 17 Dec 2026: "phone apps can save photos which are held in the database and the office can view
+// them and add to any record", "photos can be contributed from any scanner user, not just guards"). Script v9
+// (tried first as test script v10, test build 55).
+//
+// Phone    anyone signed in (guard, office, committee) sends up to LIB_MAX photos at a time from the คลังรูป screen,
+//          each with a kind (รถทั้งคัน, ทะเบียนรถ, ป้ายแบบเก่า, ป้ายแบบใหม่, อื่น ๆ) and, for the whole set, the plate,
+//          the room and the ป้าย number seen if the person knows them. No PIN, since it only adds photos.
+// Office   the office page lists the library (office and committee), shows small copies first and the full photo on
+//          request, and attaches a photo to a field of a ป้าย: รูปรถ (vehicle_photo), รูปป้ายทะเบียน (plate_photo) or
+//          รูปป้ายเดิม (old_tag_photo). Attaching writes the photo's Drive link into that cell, like a photo sent
+//          with the record, so one photo can serve more than one record. Only the office attaches (PIN, desk page).
+// Remove   only the office, with a reason and the PIN typed again. The row is marked removed and the file stays in
+//          Drive, like every other removal. A photo already attached to a ป้าย stays on that ป้าย.
+// Storage  each photo is a Drive file in the photo folder (about 1280 px) plus a small copy (about 240 px) for the
+//          list. The Photos tab keeps one row per photo, never the image itself.
+// ─────────────────────────────────────────────────────────────────────────────
+const LIB_DEF = [['photo_id', 'เลขที่รูป / Photo ID'], ['set_id', 'ชุด / Set'], ['taken_at', 'วัน-เวลา / Date-time'], ['taken_by', 'ผู้ส่ง / Sent by'], ['role', 'บทบาท / Role'],
+  ['kind', 'รูปของ / Kind'], ['plate', 'ทะเบียนที่ระบุ / Plate'], ['room_no', 'เลขห้องที่ระบุ / Unit'], ['serial_seen', 'เลขป้ายที่เห็น / Tag seen'],
+  ['file', 'ไฟล์รูป / Photo file'], ['thumb', 'รูปย่อ / Thumbnail'], ['removed_at', 'ลบเมื่อ / Removed at'], ['removed_by', 'ลบโดย / Removed by'], ['remove_reason', 'เหตุผลที่ลบ / Reason']];
+const LIB_KINDS = ['รถทั้งคัน', 'ทะเบียนรถ', 'ป้ายแบบเก่า', 'ป้ายแบบใหม่', 'อื่น ๆ'];
+const LIB_MAX = 6, LIB_THUMBS_MAX = 60;
+// The ป้าย fields a library photo can go into. vehicle_photo is the registry photo the app already shows.
+const LIB_TAG_FIELDS = [['vehicle_photo', 'รูปรถ / Vehicle photo'], ['plate_photo', 'รูปป้ายทะเบียน / Plate photo'], ['old_tag_photo', 'รูปป้ายเดิม / Old tag photo']];
+const LIB_REMOVE_REASONS = ['ถ่ายผิด / ไม่ชัด', 'ซ้ำกับรูปอื่น', 'ไม่เกี่ยวกับรถในโครงการ', 'มีข้อมูลส่วนตัวที่ไม่ควรเก็บ', 'อื่น ๆ'];
+const LIB_ACTIONS = ['addLibPhotos', 'libPhotos', 'libThumbs', 'libPhoto', 'attachLibPhoto', 'removeLibPhoto'];
+const libTab = () => simpleTab('Photos', LIB_DEF);
+const fileId = url => { const m = String(url || '').match(/[-\w]{25,}/); return m ? m[0] : ''; };
+const libClean = { plate: v => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 30), room_no: v => String(v || '').replace(/\D/g, '').slice(0, 6), serial_seen: v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) };
+// One router line calls this. Roles and the PIN are checked here, so the rest of doPost is unchanged.
+function libAction(b, s) {
+  const reader = s.role === 'office' || s.role === 'committee';
+  const officeDesk = () => { if (s.role !== 'office') return 'office only'; if (b.client !== 'desk') return 'desk only'; const u = users().find(x => x.user_id === s.user_id && x.active); return !u || u.pin_hash !== hashPin(b.pin || '') ? 'pin' : ''; };
+  if (b.action === 'addLibPhotos') return addLibPhotos(b, s);
+  if (!reader) { logAccess(s, 'denied', '', b.action); return { ok: false, error: 'office only' }; }
+  if (b.action === 'libPhotos') return libPhotos(s);
+  if (b.action === 'libThumbs') return libThumbs(b);
+  if (b.action === 'libPhoto') return libPhoto(b, s);
+  const bad = officeDesk(); if (bad) { if (bad !== 'pin') logAccess(s, 'denied', b.serial || '', b.action); return { ok: false, error: bad }; }
+  if (b.action === 'attachLibPhoto') return attachLibPhoto(b, s);
+  if (b.action === 'removeLibPhoto') { const no = confirmPin(b, s, 'photo removal ' + (b.photo_id || '')); if (no) return no; return removeLibPhoto(b, s); }
+  return { ok: false, error: 'unknown action' };
+}
+function addLibPhotos(b, s) {
+  const list = (Array.isArray(b.photos) ? b.photos : []).filter(p => p && p.b64);
+  if (!list.length) return { ok: false, error: 'ไม่มีรูป' };
+  if (list.length > LIB_MAX) return { ok: false, error: 'ส่งได้ครั้งละไม่เกิน ' + LIB_MAX + ' รูป' };
+  if (list.some(p => LIB_KINDS.indexOf(p.kind) < 0)) return { ok: false, error: 'เลือกว่าเป็นรูปของอะไร' };
+  const sh = libTab(), col = headerMap(sh), folder = photoFolder();
+  const n0 = Math.max(0, sh.getLastRow() - 2), stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
+  const when = thaiNow(), ids = [];
+  const meta = { plate: libClean.plate(b.plate), room_no: libClean.room_no(b.room_no), serial_seen: libClean.serial_seen(b.serial_seen) };
+  const rows = list.map((p, i) => {
+    const id = 'PH' + ('00000' + (n0 + i + 1)).slice(-5); ids.push(id);
+    const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(p.b64), 'image/jpeg', 'lib_' + id + '_' + stamp + '.jpg'));
+    const thumb = p.thumb_b64 ? folder.createFile(Utilities.newBlob(Utilities.base64Decode(p.thumb_b64), 'image/jpeg', 'lib_' + id + '_small.jpg')) : null;
+    const f = Object.assign({ photo_id: id, set_id: 'PH' + ('00000' + (n0 + 1)).slice(-5), taken_at: when, taken_by: s.name + ' (' + s.user_id + ')', role: s.role, kind: p.kind,
+      file: file.getUrl(), thumb: thumb ? thumb.getUrl() : '' }, meta);
+    const row = new Array(sh.getLastColumn()).fill(''); Object.keys(f).forEach(k => { if (col[k]) row[col[k] - 1] = f[k]; });
+    return row;
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  logAccess(s, 'library_add', meta.serial_seen, ids.join(',') + ' | ' + list.map(p => p.kind).join(', ') + (meta.plate ? ' | plate "' + meta.plate + '"' : '') + (meta.room_no ? ' | room ' + meta.room_no : ''));
+  return { ok: true, photo_ids: ids, taken_at: when };
+}
+// Where each library photo is in use, found from the ป้าย photo cells, so it is always current.
+function libUses() {
+  const by = {};
+  rowsOf('Tags').forEach(t => LIB_TAG_FIELDS.forEach(([k]) => { const id = fileId(t[k]); if (id) (by[id] = by[id] || []).push({ serial: t.serial, field: k }); }));
+  return by;
+}
+function libPhotos(s) {
+  const uses = libUses();
+  const photos = rowsOf('Photos').filter(p => p.photo_id && !p.removed_at).reverse().map(p => ({ photo_id: p.photo_id, set_id: p.set_id, taken_at: p.taken_at, taken_by: p.taken_by, role: p.role, kind: p.kind,
+    plate: p.plate, room_no: p.room_no, serial_seen: p.serial_seen, has_thumb: !!fileId(p.thumb), used: uses[fileId(p.file)] || [] }));
+  return { ok: true, photos, kinds: LIB_KINDS, fields: LIB_TAG_FIELDS.map(([k, l]) => ({ k, label: l.split(' / ')[0] })), remove_reasons: LIB_REMOVE_REASONS, max: LIB_MAX };
+}
+function libThumbs(b) {
+  const want = (Array.isArray(b.ids) ? b.ids : []).slice(0, LIB_THUMBS_MAX).map(String), thumbs = {};
+  rowsOf('Photos').forEach(p => { if (want.indexOf(p.photo_id) >= 0) thumbs[p.photo_id] = photoData(p.thumb || p.file); });
+  return { ok: true, thumbs };
+}
+function libPhoto(b, s) {
+  const p = rowsOf('Photos').find(x => x.photo_id === String(b.photo_id)); if (!p) return { ok: false, error: 'not found' };
+  const data = photoData(p.file); if (!data) return { ok: false, error: 'no photo' };
+  logAccess(s, 'view_photo', p.serial_seen || '', p.photo_id);
+  return { ok: true, data };
+}
+function attachLibPhoto(b, s) {
+  const field = String(b.field || ''); if (!LIB_TAG_FIELDS.some(([k]) => k === field)) return { ok: false, error: 'ช่องรูปไม่ถูกต้อง' };
+  const p = b.clear ? null : rowsOf('Photos').find(x => x.photo_id === String(b.photo_id));
+  if (!b.clear && !p) return { ok: false, error: 'not found' };
+  const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Tags'), LIB_TAG_FIELDS.map(d => d[0]), LIB_TAG_FIELDS.map(d => d[1])), col = headerMap(sh);
+  const serials = sh.getRange(3, col.serial, sh.getLastRow() - 2, 1).getValues().map(r => String(r[0]).trim());
+  const i = serials.indexOf(String(b.serial || '').trim()); if (i < 0) return { ok: false, error: 'serial not found' };
+  const cell = sh.getRange(i + 3, col[field]), before = String(cell.getValue()), after = p ? p.file : '';
+  if (before !== after) {
+    cell.setValue(after);
+    if (col.updated_at) sh.getRange(i + 3, col.updated_at).setValue(thaiNow());
+    if (col.updated_by) sh.getRange(i + 3, col.updated_by).setValue(s.name + ' (' + s.user_id + ')');
+  }
+  logAccess(s, p ? 'attach_photo' : 'detach_photo', b.serial, field + (p ? ' ← ' + p.photo_id : '') + (before ? ' | was ' + (fileId(before) || before) : ''));
+  return { ok: true, serial: b.serial, field, photo_id: p ? p.photo_id : '' };
+}
+function removeLibPhoto(b, s) {
+  const reason = String(b.reason || '').trim(); if (LIB_REMOVE_REASONS.indexOf(reason) < 0) return { ok: false, error: 'เลือกเหตุผล' };
+  const sh = libTab(), col = headerMap(sh);
+  const ids = sh.getRange(3, col.photo_id, Math.max(1, sh.getLastRow() - 2), 1).getValues().map(r => String(r[0]).trim());
+  const i = ids.indexOf(String(b.photo_id)); if (i < 0) return { ok: false, error: 'not found' };
+  if (String(sh.getRange(i + 3, col.removed_at).getValue())) return { ok: false, error: 'not found' };
+  sh.getRange(i + 3, col.removed_at).setValue(thaiNow()); sh.getRange(i + 3, col.removed_by).setValue(s.name + ' (' + s.user_id + ')'); sh.getRange(i + 3, col.remove_reason).setValue(reason);
+  logAccess(s, 'remove', '', 'photo ' + b.photo_id + ' | ' + reason);
+  return { ok: true };
+}
+// The photo in one ป้าย field (vehicle_photo when none is named). small: true sends the library's small copy if the
+// photo came from the library, for the office page's photo boxes.
+function getTagFieldPhoto(b, s) {
+  const field = LIB_TAG_FIELDS.some(([k]) => k === b.field) ? b.field : 'vehicle_photo';
+  const t = rowsOf('Tags').find(x => x.serial === String(b.serial || '').trim()); if (!t) return { ok: false, error: 'serial not found' };
+  const id = fileId(t[field]); if (!id) return { ok: false, error: 'no photo' };
+  const lib = rowsOf('Photos').find(p => fileId(p.file) === id) || null;
+  const data = (b.small && lib && lib.thumb && photoData(lib.thumb)) || photoData(t[field]); if (!data) return { ok: false, error: 'no photo' };
+  if (!b.small) logAccess(s, 'view_photo', t.serial, field);
+  return { ok: true, data, photo_id: lib ? lib.photo_id : '' };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Backups (14 Dec 2026, P: "daily backups of the entire system including all codes and databases", "with an easy way
 // to recover"). Script v6.
 //
@@ -1618,7 +1753,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 8; // 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026)
+const SCRIPT_V = 9; // 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026), 9 = photo library (17 Dec 2026, tried first as test script v10)
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

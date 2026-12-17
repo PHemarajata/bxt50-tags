@@ -109,7 +109,7 @@ function RemoveBox({ r }) {
 
 
 export function view(v) {
-  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport','isTeach','isLookup'].find(k => v[k]) + ':' + (v.rec?.serial || '');
+  const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport','isTeach','isLookup','isPhotoLib'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
   return html`
 <div style="max-width:430px;margin:0 auto;min-height:100vh;background:#EEF1F6;display:flex;flex-direction:column;position:relative;box-shadow:0 0 0 1px rgba(12,35,64,.12)">
@@ -330,6 +330,10 @@ ${when(v.isScan, () => html`
     <button onClick=${v.openTeach} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #5B6B85;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
       ${I('id-card', 18, { stroke: 2 })}สอนตัวอักษรให้ตัวอ่านทะเบียน
     </button>`)}
+  ${when(v.openPhotoLib, () => html`
+    <button onClick=${v.openPhotoLib} data-open-photolib style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #C2410C;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
+      ${I('camera', 18, { stroke: 2 })}คลังรูป ส่งรูปให้สำนักงาน
+    </button>`)}
   ${when(v.canSearch, () => html`
     <button onClick=${v.openHistory} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-top:4px solid #E8762B;border-radius:4px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">
       ${I('clipboard-list', 18, { stroke: 2 })}ประวัติการกระทำผิดทั้งหมด · ${v.openVioCount} เรื่องค้าง
@@ -528,6 +532,7 @@ ${when(v.isRecord, () => html`
     </button>`)}
 </div>`)}
 
+${v.photoLibScreen || null}
 ${when(v.isLookup, () => html`
 <div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
   <button onClick=${v.lookupView.back} style=${S_BACK}>← กลับ</button>
