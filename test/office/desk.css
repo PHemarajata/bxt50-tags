@@ -99,3 +99,6 @@ table.log td { font-size: 13px; } s.old { color: #8A94A6; }
   .print-report tr.pr-photos td { border-top: none; } .print-report .pr-photos img { height: 34mm; width: auto; margin: 0 4px 2px 0; }
   @page { size: A4 landscape; margin: 10mm; }
 }
+/* Orange ป้าย in one step (17 Dec 2026) */
+button.orange-btn { background: #FCE3D2; color: #9A3D00; border-color: #E8762B; font-weight: 700; }
+.modal.wide { width: min(860px, 94vw); max-height: 92vh; overflow: auto; }
