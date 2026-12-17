@@ -7,6 +7,7 @@
 // boxes on every ป้าย (รูปรถ, รูปป้ายทะเบียน, รูปป้ายเดิม), and the same boxes in the new ป้าย and ป้ายส้ม forms, where the
 // chosen photos go onto the ป้าย right after it is issued. desk.js passes in its own helpers, so this file adds no copy
 // of the sign-in, the PIN or the confirm box. The committee sees everything and changes nothing.
+// Also the photo chooser for a violation the office records on its own page (PickMany, libFull, test build 56).
 const { useState, useEffect, useMemo } = React;
 
 // The ป้าย fields a library photo can go into, and the kind of photo each one usually takes.
@@ -224,5 +225,31 @@ export function makePhotoLib({ html, call, ask, toast, errText, unitLabel, Msg }
     return bad;
   }
 
-  return { LibraryTab, PhotoSlots, PickSlots, attachPicks, useLib };
+  // Choose several photos at once, for a violation the office records on this page. Click a photo to choose it or
+  // to take it back. Photos that match the record come first. `max` is how many more the form can take.
+  function PickMany({ hint, unitOf, max, chosen, onDone, close }) {
+    const l = useLib();
+    const [sel, setSel] = useState(chosen || []), [kind, setKind] = useState('');
+    if (!l) return null;
+    const ids = sel.map(p => p.photo_id);
+    const list = (l.photos || []).filter(p => !kind || p.kind === kind).map(p => [score(p, hint), p]).sort((a, b) => b[0] - a[0]).map(x => x[1]).slice(0, 90);
+    const flip = p => setSel(ids.indexOf(p.photo_id) >= 0 ? sel.filter(x => x.photo_id !== p.photo_id) : sel.length < max ? sel.concat([p]) : sel);
+    return html`<div class="modal-bg" style="z-index:56" onClick=${e => e.target === e.currentTarget && close()}><div class="modal wide" role="dialog" aria-modal="true" data-lib-pickmany>
+      <h2>เลือกรูปจากคลังรูป</h2>
+      ${!l.ok ? html`<div class="msg bad">${errText(l.error)}</div>` : html`
+        <div class="filters"><select value=${kind} onChange=${e => setKind(e.target.value)}><option value="">รูปทุกชนิด</option>${(l.kinds || []).map(k => html`<option value=${k}>${k}</option>`)}</select>
+          <span class="small">เลือกแล้ว ${sel.length} จาก ${max} รูป</span><span class="sp"></span><button onClick=${() => loadLib(true)}>โหลดใหม่</button></div>
+        ${list.length ? html`<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">${list.map(p => html`<div style="width:128px">
+          <${Thumb} id=${p.photo_id} sel=${ids.indexOf(p.photo_id) >= 0} onClick=${() => flip(p)} />
+          <div class="small"><b>${p.kind}</b>${score(p, hint) ? html` <span class="pill ok">ตรงกับฟอร์ม</span>` : ''}</div>
+          <div class="small">${p.taken_at.split(' ').slice(0, 3).join(' ')} · ${who(p)}</div>
+          <div class="small mono">${[p.plate, p.room_no && unitLabel(unitOf && unitOf[p.room_no], p.room_no)].filter(Boolean).join(' · ')}</div></div>`)}</div>`
+        : html`<p class="small">ยังไม่มีรูปในคลัง ให้ส่งรูปจากปุ่ม "คลังรูป" ในหน้าสแกนของแอป</p>`}`}
+      <div class="actions" style="justify-content:flex-end;margin-top:10px"><button onClick=${close}>ยกเลิก</button><button class="primary" onClick=${() => onDone(sel)}>ใช้รูปที่เลือก (${sel.length})</button></div>
+    </div></div>`;
+  }
+  // The full-size photo of a library entry, as a data URL ('' when the script cannot open it).
+  const libFull = id => call({ action: 'libPhoto', photo_id: id }).then(j => (j.ok && j.data) || '').catch(() => '');
+
+  return { LibraryTab, PhotoSlots, PickSlots, PickMany, Thumb, attachPicks, libFull, useLib };
 }
