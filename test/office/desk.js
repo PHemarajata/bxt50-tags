@@ -24,6 +24,7 @@ import { castFor } from '../app/cast.js';
 import { RecordTable, details, forget, buildSectionsWorkbook, reportStamp, reportFileStamp } from './report.js';
 import { glyphPath, glyphBox, THAI_LETTERS, DIGITS } from '../app/plate-core.js';
 import { makePhotoLib } from './photos.js';
+import { buildDayPdf } from './pdf.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -1262,20 +1263,38 @@ function DayReport({ day, who, dv, unitOf, tagRoom, close }) {
   const [busy, setBusy] = useState(''), [msg, setMsg] = useState(''), [pr, setPr] = useState(null);
   const by = session.user && session.user.name;
   const chosen = secs.filter(s => on.has(s.k));
-  const doPrint = async () => {
-    setMsg(''); const pics = {};
+  const loadPics = async () => {
+    const pics = {};
     if (photos && on.has('vios')) for (let n = 0; n < dv.vios.length; n++) {
       const v = dv.vios[n].v; setBusy('กำลังโหลดรูป ' + (n + 1) + ' จาก ' + dv.vios.length);
       const d = await details('dayvios', v.violation_id, () => vioPhotos(v)); pics[v.violation_id] = (d.photos || []).slice(0, 2);
     }
+    return pics;
+  };
+  const save = (blob, ext) => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, ' ') + ' ' + reportFileStamp() + ext;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  };
+  const doPrint = async () => {
+    setMsg(''); const pics = await loadPics();
     setBusy(''); setPr({ pics }); setTimeout(() => { window.print(); setPr(null); }, 400);
+  };
+  // The PDF is made here, not by the browser's print box, so its text can be selected, highlighted and marked up
+  // (P, 17 Dec 2026). See pdf.js.
+  const doPdf = async () => {
+    setMsg('');
+    try {
+      const pics = await loadPics(); setBusy('กำลังสร้างไฟล์ PDF');
+      const sections = chosen.map(s => s.k !== 'vios' || !photos ? s : { ...s, pics: Object.fromEntries(s.rows.map((r, n) => [n, pics[r[1]] || []]).filter(x => x[1].length)) });
+      save(await buildDayPdf({ name, by, stamp: reportStamp(), note: note.trim(), summary, sections }), '.pdf');
+      setMsg('ดาวน์โหลดไฟล์ PDF แล้ว');
+    } catch (e) { setMsg('สร้างไฟล์ PDF ไม่สำเร็จ กรุณาลองอีกครั้ง'); }
+    setBusy('');
   };
   const doExcel = async () => {
     setMsg(''); setBusy('กำลังสร้างไฟล์ Excel');
     try {
-      const blob = await buildSectionsWorkbook(chosen, name, by, note.trim(), summary);
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, ' ') + ' ' + reportFileStamp() + '.xlsx';
-      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      save(await buildSectionsWorkbook(chosen, name, by, note.trim(), summary), '.xlsx');
       setMsg('ดาวน์โหลดไฟล์แล้ว');
     } catch (e) { setMsg('สร้างไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง'); }
     setBusy('');
@@ -1288,12 +1307,12 @@ function DayReport({ day, who, dv, unitOf, tagRoom, close }) {
       <label class="f">บันทึกส่งเวร (ถ้ามี ใส่ในรายงานนี้เท่านั้น ไม่ได้บันทึกในระบบ)<textarea rows="3" value=${note} onInput=${e => setNote(e.target.value)} onChange=${e => setNote(e.target.value)} data-day-note></textarea></label>
       <div class="small"><b>สรุป</b> ${summary.map(([k, v]) => k + ' ' + v).join(' · ')}</div>
       <div class="colgrid" style="margin-top:8px">${secs.map(s => html`<label key=${s.k}><input type="checkbox" checked=${on.has(s.k)} onChange=${() => tog(s.k)} data-day-sec=${s.k} />${s.title} (${s.rows.length})</label>`)}</div>
-      <label class="inline" style="margin-top:6px"><input type="checkbox" checked=${photos} onChange=${e => setPhotos(e.target.checked)} />ใส่รูปความผิด เรื่องละไม่เกิน 2 รูป (เฉพาะตอนพิมพ์)</label>
+      <label class="inline" style="margin-top:6px"><input type="checkbox" checked=${photos} onChange=${e => setPhotos(e.target.checked)} />ใส่รูปความผิด เรื่องละไม่เกิน 2 รูป (ใน PDF และตอนพิมพ์)</label>
       ${busy && html`<p class="small"><b>${busy}…</b></p>`}${msg && html`<div class="msg ok">${msg}</div>`}
     </div>
-    <div class="actions"><button class="primary" disabled=${!!busy || !chosen.length} onClick=${doPrint}>พิมพ์ / บันทึก PDF</button><button class="accent" disabled=${!!busy || !chosen.length} onClick=${doExcel}>ดาวน์โหลด Excel</button>
+    <div class="actions"><button class="primary" disabled=${!!busy || !chosen.length} onClick=${doPdf} data-day-pdf>ดาวน์โหลด PDF</button><button class="accent" disabled=${!!busy || !chosen.length} onClick=${doExcel}>ดาวน์โหลด Excel</button><button disabled=${!!busy || !chosen.length} onClick=${doPrint}>พิมพ์</button>
       <span class="sp"></span><button disabled=${!!busy} onClick=${close}>ปิด</button></div>
-    <p class="small">สำหรับผู้จัดการอาคารและเจ้าหน้าที่เวรวันถัดไป พิมพ์: เลือกเครื่องพิมพ์ หรือเลือก "บันทึกเป็น PDF" ในกล่องพิมพ์ของเบราว์เซอร์</p>
+    <p class="small">สำหรับผู้จัดการอาคารและเจ้าหน้าที่เวรวันถัดไป ไฟล์ PDF เลือกข้อความ ไฮไลต์ และเขียนหมายเหตุได้ใน Preview และ Acrobat ปุ่มพิมพ์ใช้ส่งเข้าเครื่องพิมพ์</p>
   </div>
   ${pr && ReactDOM.createPortal(html`<div class="print-report" data-day-print>
     <div class="pr-head"><div><div class="eyebrow">BRIXTON PHAHOL 50 · ทะเบียนป้ายจอดรถ</div><h1>${name}</h1></div><div class="small">สร้างเมื่อ ${reportStamp()}${by ? ' · โดย ' + by : ''}</div></div>
