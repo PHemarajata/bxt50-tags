@@ -689,7 +689,14 @@ function getDeskData(s) {
   logAccess(s, 'load_desk', '', tags.length + ' tags');
   return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items: readRows('OpenItems', 'item_id'),
     lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
-    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS };
+    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
+}
+// The newest scan of every ป้าย, for the office page (P, 17 Dec 2026: "should show last scanned date and time").
+// Scans are added in time order, so the last row for a serial is its newest scan. scan_id lets the page show its photos.
+function lastScans() {
+  const out = {};
+  rowsOf('Scans').forEach(x => { if (x.serial) out[x.serial] = { scan_id: x.scan_id, datetime: x.datetime, by: x.scanned_by, result: x.result }; });
+  return out;
 }
 function writeFields(sh, row, fields, who, allowed) {
   const col = headerMap(sh), changes = [];
@@ -1262,7 +1269,13 @@ function listScans(s) {
   const checks = rowsOf('PlateChecks'), vios = rowsOf('Violations');
   const scans = rowsOf('Scans').reverse().slice(0, 500).map(x => {
     const c = checks.filter(k => k.scan_id === x.scan_id).pop();
-    return { ...x, plate_result: c ? c.result : '', offenses: vios.filter(v => v.scan_id === x.scan_id).length };
+    const v = vios.filter(k => k.scan_id === x.scan_id);
+    // The office page's scan table and reports also show the plate check and the offenses (17 Dec 2026). No photos
+    // here: the page asks for those one scan at a time (scanReport).
+    return { ...x, plate_result: c ? c.result : '', offenses: v.length, seen_plate: c ? c.seen_plate || '' : '', read_plate: c ? c.read_plate || '' : '', read_method: c ? c.read_method || '' : '',
+      skip_reason: c ? c.skip_reason || '' : '', violation_ids: v.map(k => k.violation_id).join(', '), violation_types: v.map(k => k.type).join(', '),
+      violation_notes: v.map(k => k.notes).filter(Boolean).join(' | '), resolved: v.map(k => k.resolved).join(', '),
+      photo_count: v.reduce((n, k) => n + String(k.photos || '').split('\n').filter(Boolean).length, c && c.result === 'ตรง' ? String(c.photos || '').split('\n').filter(Boolean).length : 0) };
   });
   return { ok: true, scans };
 }
