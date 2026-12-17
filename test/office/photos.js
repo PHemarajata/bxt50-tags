@@ -251,5 +251,5 @@ export function makePhotoLib({ html, call, ask, toast, errText, unitLabel, Msg }
   // The full-size photo of a library entry, as a data URL ('' when the script cannot open it).
   const libFull = id => call({ action: 'libPhoto', photo_id: id }).then(j => (j.ok && j.data) || '').catch(() => '');
 
-  return { LibraryTab, PhotoSlots, PickSlots, PickMany, Thumb, attachPicks, libFull, useLib };
+  return { LibraryTab, PhotoSlots, PickSlots, PickMany, Thumb, attachPicks, libFull, useLib, loadLib };
 }
