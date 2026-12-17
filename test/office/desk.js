@@ -21,6 +21,7 @@ import { deviceFields, keepDevicePass, signInError } from '../app/device.js';
 import { PROVINCES, cleanLetters, cleanNumber, cleanProvince, plateWarnings } from './plate-check.js';
 import { SOON_DAYS, endingList } from './ending.js';
 import { castFor } from '../app/cast.js';
+import { RecordTable, details } from './report.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -34,6 +35,13 @@ const NOT_HELD = ['', 'ยังไม่ออก', 'ยกเลิก', 'ค�
 const held = t => NOT_HELD.indexOf((t.tag_status || '').trim()) < 0;
 const type = t => (t.serial || '').slice(0, 2).toUpperCase();
 const TYPES = ['CO', 'MO', 'CR', 'MR', 'OR'];
+// Orange ป้าย rent (P, 17 Dec 2026: "OR is 1000THB/MO"). The page warns when an OR has another amount.
+const OR_RENT = 1000;
+const rentOf = t => +String(t.parking_rent_baht || '').replace(/[,\s]/g, '') || 0;
+const rentOff = t => type(t) === 'OR' && rentOf(t) !== OR_RENT;
+// The newest scan of a ป้าย: script v10 sends last_scans with deskData, older scripts get it from the scan list.
+const lastScan = (data, serial) => (data.last_scans || {})[serial] || null;
+const scanText = x => x ? [x.datetime, x.by].filter(Boolean).join(' · ') : '';
 const TYPE_TH = { CO: 'CO · รถยนต์เจ้าของร่วม', MO: 'MO · มอเตอร์ไซค์เจ้าของร่วม', CR: 'CR · รถยนต์ผู้เช่า', MR: 'MR · มอเตอร์ไซค์ผู้เช่า', OR: 'OR · ป้ายส้ม (คันที่ 2 เช่าจอด)' };
 // Sign-out after this many minutes with no activity. The script sends its own number (IDLE_MINUTES) at sign-in,
 // so the phone app and this page stay the same. 60 if the script sends none (P, 13 Dec 2026).
@@ -316,7 +324,8 @@ function TagForm({ tag, data, ro, reload }) {
   };
   return html`<div class=${'tag' + (isOR ? ' or' : '') + (held(tag) ? '' : ' off')}>
     <div class="head"><b class="mono" style="font-size:15px">${tag.serial}</b><span class="small">${TYPE_TH[ty] || ty}</span>
-      <span class=${'pill ' + (held(tag) ? 'ok' : 'muted')}>${tag.tag_status || 'ยังไม่ออก'}</span>${st}${tag.plate_temporary === 'ใช่' && html`<span class="pill warn">ป้ายแดง</span>`}</div>
+      <span class=${'pill ' + (held(tag) ? 'ok' : 'muted')}>${tag.tag_status || 'ยังไม่ออก'}</span>${st}${tag.plate_temporary === 'ใช่' && html`<span class="pill warn">ป้ายแดง</span>`}
+      <span class="sp"></span><${LastScan} x=${lastScan(data, tag.serial)} /></div>
     <div class="grid">
       ${F('สถานะป้าย', 'tag_status', { list: data.lists.tag_status })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })} ${F('จังหวัด', 'plate_province', { ph: 'กรุงเทพมหานคร' })}
       ${F('ป้ายแดง (ชั่วคราว)', 'plate_temporary', { list: ['ใช่', 'ไม่'] })} ${F('ยี่ห้อ', 'make')} ${F('รุ่น', 'model')} ${F('สี', 'colour')}
@@ -325,6 +334,7 @@ function TagForm({ tag, data, ro, reload }) {
       ${car ? F('อนุญาตช่องผู้พิการ', 'disabled_parking_ok', { list: ['ใช่', 'ไม่'] }) : F('อนุญาตช่องบิ๊กไบค์', 'big_bike_ok', { list: ['ใช่', 'ไม่'] })}
       ${F('หมายเหตุ', 'notes', { w: 'w4' })}
     </div>
+    ${isOR && form.parking_rent_baht && rentOff(form) ? html`<div class="small warn-text">ค่าเช่าจอดป้ายส้มคือ ${OR_RENT.toLocaleString()} บาท/เดือน ป้ายนี้ลงไว้ ${form.parking_rent_baht} บาท</div>` : ''}
     ${!ro && html`<${PlateWarn} w=${warn} />`}
     ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${save}>บันทึกป้าย</button>
       ${changed.length ? html`<button disabled=${s.busy} onClick=${() => setForm(pickTag(tag))}>ยกเลิกการแก้ไข</button>` : ''}
@@ -332,6 +342,9 @@ function TagForm({ tag, data, ro, reload }) {
       <${MoveTag} tag=${tag} data=${data} save=${s.save} busy=${s.busy} /></div>`}
     <${Msg} m=${s.msg} />
   </div>`;
+}
+function LastScan({ x }) {
+  return x ? html`<span class="small" title=${'ผล: ' + (x.result || '—')}>สแกนล่าสุด <b>${x.datetime}</b>${x.by ? ' · ' + x.by : ''}</span>` : html`<span class="small">ยังไม่มีการสแกน</span>`;
 }
 // Moves a ป้าย to another unit (a tag recorded on the wrong unit). The script checks the rules for the new unit.
 function MoveTag({ tag, data, save, busy }) {
@@ -542,32 +555,132 @@ function Items({ data, ro, portal, reload, openUnit, unitOf }) {
       ${list.map(i => html`<tr class="row" onClick=${() => openUnit(i.room_no)}><td class="mono">${i.item_id}</td><td class="nowrap">${unitLabel(unitOf[i.room_no], i.room_no)}</td><td>${i.issue_type}</td><td>${i.question}</td><td>${i.answer}</td><td><span class=${'pill ' + (i.item_state === 'ปิด' ? 'muted' : 'warn')}>${i.item_state}</span></td></tr>`)}
     </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและตอบ ปิดเรื่อง หรือลบ</p></div>`;
 }
+// All ป้าย in one table (P, 17 Dec 2026): the office picks the columns, can show photos (the registry photo, or the
+// photos of the latest scan), ticks records and makes a report of them. Clicking a row opens the unit.
+const pillCls = t => 'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok');
+function tagCols(data, unitOf) {
+  const u = t => unitOf[t.room_no] || {};
+  const openV = {}; (data.vios || []).forEach(v => { if (!yes(v.resolved)) openV[v.serial] = (openV[v.serial] || 0) + 1; });
+  const ls = t => lastScan(data, t.serial) || {};
+  return [
+    { k: 'serial', label: 'เลขป้าย', get: t => t.serial, on: true, mono: true, w: 9 },
+    { k: 'type', label: 'ประเภท', get: t => TYPE_TH[type(t)] || type(t), w: 26 },
+    { k: 'status', label: 'สถานะ', get: t => (t.tag_status || 'ยังไม่ออก') + (t.parking_suspended === 'ใช่' && held(t) ? ' · ระงับ' : ''), on: true, w: 12,
+      cell: t => html`<span class=${pillCls(t)}>${t.tag_status || 'ยังไม่ออก'}</span>${t.parking_suspended === 'ใช่' && held(t) ? html`<span class="pill bad">ระงับ</span>` : ''}` },
+    { k: 'unit', label: 'ห้อง', get: t => t.room_no ? unitLabel(unitOf[t.room_no], t.room_no) : '', on: true, w: 16 },
+    { k: 'resident', label: 'ผู้อยู่อาศัย', get: t => u(t).resident_type || '', w: 11 },
+    { k: 'owner', label: 'เจ้าของ', get: t => t.room_no ? ownerName(u(t)) : '', w: 24 },
+    { k: 'tenant', label: 'ผู้เช่า', get: t => t.room_no ? tenantName(u(t)) : '', w: 24 },
+    { k: 'phone', label: 'เบอร์ผู้ใช้ป้าย', get: t => [t.phone, t.phone_2].filter(Boolean).join(', '), w: 14 },
+    { k: 'plate', label: 'ทะเบียน', get: t => [t.plate_letters && t.plate_number ? t.plate_letters + ' ' + t.plate_number : t.plate].filter(Boolean).join(''), on: true, mono: true, w: 12 },
+    { k: 'province', label: 'จังหวัด', get: t => t.plate_province || '', w: 14 },
+    { k: 'car', label: 'รถ', get: t => [t.make, t.model, t.colour].filter(Boolean).join(' '), on: true, w: 22 },
+    { k: 'fuel', label: 'ระบบขับเคลื่อน', get: t => t.fuel || '', w: 10 },
+    { k: 'issue', label: 'วันที่ออกป้าย', get: t => t.issue_date || '', w: 12 },
+    { k: 'expiry', label: 'วันหมดอายุป้าย', get: t => t.expiry_date || '', w: 12 },
+    { k: 'lease', label: 'สิ้นสุดสัญญาเช่าห้อง', get: t => /^(CR|MR)/.test(t.serial) ? u(t).lease_end || '' : '', w: 12 },
+    { k: 'rent', label: 'ค่าเช่าจอด/เดือน', get: t => type(t) === 'OR' ? t.parking_rent_baht || '' : '', w: 10,
+      cell: t => type(t) === 'OR' ? html`<span class=${rentOff(t) && held(t) ? 'warn-text' : ''}>${t.parking_rent_baht || '—'}</span>` : '' },
+    { k: 'rent_start', label: 'วันเริ่มเช่าจอด', get: t => type(t) === 'OR' ? t.parking_rent_start || '' : '', w: 12 },
+    { k: 'paid', label: 'ชำระค่าเช่าจอดถึง', get: t => type(t) === 'OR' ? t.second_vehicle_fee_paid_through || '' : '', w: 12 },
+    { k: 'fee', label: 'ค่าส่วนกลาง', get: t => t.room_no ? u(t).common_fee_status || '' : '', w: 16 },
+    { k: 'last_scan', label: 'สแกนล่าสุด', get: t => ls(t).datetime || '', on: true, w: 16 },
+    { k: 'last_by', label: 'ผู้สแกนล่าสุด', get: t => ls(t).by || '', w: 14 },
+    { k: 'last_result', label: 'ผลสแกนล่าสุด', get: t => ls(t).result || '', w: 10 },
+    { k: 'vios', label: 'ความผิดที่ยังไม่ปิด', get: t => openV[t.serial] ? String(openV[t.serial]) : '', w: 10 },
+    { k: 'priority', label: 'งานด่วน', get: t => t.room_no ? u(t).juristic_priority || '' : '', w: 14 },
+    { k: 'notes', label: 'หมายเหตุ', get: t => t.notes || '', w: 30, wrap: true },
+    { k: 'updated', label: 'แก้ไขล่าสุด', get: t => [t.updated_at, t.updated_by].filter(Boolean).join(' '), w: 18 },
+  ];
+}
+// Photos of a ป้าย: the registry photo if there is one, then up to 3 photos of its latest scan.
+async function tagPhotos(data, t) {
+  const photos = [];
+  if (t.vehicle_photo) { const j = await call({ action: 'photo', serial: t.serial }); if (j.ok && j.data) photos.push(j.data); }
+  const x = lastScan(data, t.serial);
+  if (x && x.scan_id) { const j = await call({ action: 'scanReport', scan_id: x.scan_id }); if (j.ok) photos.push(...(j.photos || []).slice(0, 3)); }
+  return { photos, fields: {} };
+}
 function TagsTab({ data, ro, reload, openUnit, unitOf }) {
-  const [q, setQ] = useState(''), [ty, setTy] = useState(''), [st, setSt] = useState('');
+  const [q, setQ] = useState(''), [ty, setTy] = useState(''), [st, setSt] = useState(''), [scan, setScan] = useState('');
   const ql = q.trim().toLowerCase().replace(/\s+/g, '');
+  const days = d => { const x = lastScan(data, d.serial); return x ? x.datetime.split(' ').slice(0, 3).join(' ') : ''; };
   const list = data.tags.filter(t => (!ty || type(t) === ty) &&
-    (!st || (st === 'held' ? t.room_no && held(t) : st === 'free' ? !t.room_no && !held(t) : st === 'off' ? t.room_no && !held(t) : t.tag_status === st)) &&
-    (!ql || [t.serial, plateText(t), unitLabel(unitOf[t.room_no], t.room_no), t.make, t.model, t.colour].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
+    (!st || (st === 'held' ? t.room_no && held(t) : st === 'free' ? !t.room_no && !held(t) : st === 'off' ? t.room_no && !held(t) : st === 'rent' ? held(t) && rentOff(t) : t.tag_status === st)) &&
+    (!scan || (scan === 'never' ? held(t) && !lastScan(data, t.serial) : scan === 'today' ? days(t) === today() : !!lastScan(data, t.serial))) &&
+    (!ql || [t.serial, plateText(t), unitLabel(unitOf[t.room_no], t.room_no), t.make, t.model, t.colour, ownerName(unitOf[t.room_no] || {}), tenantName(unitOf[t.room_no] || {})].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
     .sort((a, b) => a.serial.localeCompare(b.serial));
   const free = TYPES.map(x => [x, data.tags.filter(t => type(t) === x && !t.room_no && !held(t)).length]);
-  return html`<div class="cols">
-    <div class="card">
-      <div class="filters"><input placeholder="ค้นหา เลขป้าย ทะเบียน ห้อง ยี่ห้อ สี" value=${q} onChange=${e => setQ(e.target.value)} />
-        <select value=${ty} onChange=${e => setTy(e.target.value)}><option value="">ทุกประเภท</option>${TYPES.map(x => html`<option value=${x}>${TYPE_TH[x]}</option>`)}</select>
-        <select value=${st} onChange=${e => setSt(e.target.value)}><option value="">ทุกสถานะ</option><option value="held">ออกให้ห้องแล้ว (ใช้อยู่)</option><option value="free">เลขว่าง ยังไม่ออก</option><option value="off">เลิกใช้แล้ว (ยกเลิก คืน หาย หมดอายุ)</option>
-          ${data.lists.tag_status.map(x => html`<option value=${x}>${x}</option>`)}</select>
-        <span class="small">${list.length} ป้าย</span></div>
-      <div class="list"><table><tr><th>เลขป้าย</th><th>สถานะ</th><th>ห้อง</th><th>ทะเบียน</th><th>รถ</th></tr>
-        ${list.map(t => html`<tr class=${t.room_no ? 'row' : ''} onClick=${() => t.room_no && openUnit(t.room_no)}><td class="mono">${t.serial}</td>
-          <td><span class=${'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok')}>${t.tag_status || 'ยังไม่ออก'}</span>${t.parking_suspended === 'ใช่' && held(t) ? html`<span class="pill bad">ระงับ</span>` : ''}</td>
-          <td class="nowrap">${t.room_no ? unitLabel(unitOf[t.room_no], t.room_no) : html`<span class="small">ยังไม่ออก</span>`}</td><td class="mono">${plateText(t)}</td><td class="small">${[t.make, t.model, t.colour].filter(Boolean).join(' ')}</td></tr>`)}
-      </table></div><p class="small">คลิกแถวเพื่อเปิดห้องที่ถือป้ายนั้น</p>
-    </div>
-    <div>
+  const cols = useMemo(() => tagCols(data, unitOf), [data, unitOf]);
+  return html`<div>
+    <div class="cols tags-top">
       <div class="card"><h2>เลขป้ายว่างที่ยังไม่ออก</h2>
         <table><tr>${free.map(([x]) => html`<th>${x}</th>`)}</tr><tr>${free.map(([x, n]) => html`<td class=${n ? '' : 'zero'}><b>${n}</b></td>`)}</tr></table></div>
       ${!ro && html`<${AddSerials} data=${data} reload=${reload} />`}
     </div>
+    <div class="card">
+      <${RecordTable} id="tags" rows=${list} cols=${cols} keyOf=${t => t.serial} enrich=${t => tagPhotos(data, t)} photoLabel="รูปรถ" title=${'รายงานป้ายจอดรถ'}
+        by=${session.user && session.user.name} onOpen=${t => t.room_no && openUnit(t.room_no)} note="คลิกแถวเพื่อเปิดห้องที่ถือป้ายนั้น ติ๊กช่องหน้าแถวเพื่อเลือกเข้ารายงาน รูปรถคือรูปในทะเบียน หรือรูปจากการสแกนครั้งล่าสุด">
+        <input placeholder="ค้นหา เลขป้าย ทะเบียน ห้อง ชื่อ ยี่ห้อ สี" value=${q} onChange=${e => setQ(e.target.value)} />
+        <select value=${ty} onChange=${e => setTy(e.target.value)}><option value="">ทุกประเภท</option>${TYPES.map(x => html`<option value=${x}>${TYPE_TH[x]}</option>`)}</select>
+        <select value=${st} onChange=${e => setSt(e.target.value)}><option value="">ทุกสถานะ</option><option value="held">ออกให้ห้องแล้ว (ใช้อยู่)</option><option value="free">เลขว่าง ยังไม่ออก</option><option value="off">เลิกใช้แล้ว (ยกเลิก คืน หาย หมดอายุ)</option>
+          <option value="rent">ป้ายส้มที่ค่าเช่าไม่ใช่ ${OR_RENT.toLocaleString()} บาท</option>${data.lists.tag_status.map(x => html`<option value=${x}>${x}</option>`)}</select>
+        <select value=${scan} onChange=${e => setScan(e.target.value)}><option value="">การสแกนทั้งหมด</option><option value="today">สแกนวันนี้</option><option value="any">เคยสแกน</option><option value="never">ป้ายที่ใช้อยู่ แต่ยังไม่เคยสแกน</option></select>
+      <//>
+    </div>
+  </div>`;
+}
+// Scans from the guards' phones (P, 17 Dec 2026): the report is made here instead of on the phone. The script sends
+// the latest 500 scans with their plate checks and offenses. Photos load one scan at a time.
+const SCAN_RESULT = r => r.result === 'ผ่าน' && (r.plate_result === 'ไม่ตรง' || +r.offenses > 0) ? 'ป้ายใช้ได้ · มีเรื่องแจ้ง' : r.result || '';
+function scanCols(unitOf) {
+  return [
+    { k: 'scan_id', label: 'เลขที่การสแกน', get: r => r.scan_id, mono: true, w: 11 },
+    { k: 'datetime', label: 'วัน-เวลา', get: r => r.datetime, on: true, w: 16 },
+    { k: 'serial', label: 'เลขป้าย', get: r => r.serial, on: true, mono: true, w: 9 },
+    { k: 'unit', label: 'ห้อง', get: r => r.room_no ? unitLabel(unitOf[r.room_no] || { room_no: r.room_no, address_no: r.address_no }) : '', on: true, w: 16 },
+    { k: 'registered_plate', label: 'ทะเบียนที่ลงไว้', get: r => r.registered_plate || '', on: true, mono: true, w: 16 },
+    { k: 'result', label: 'ผล', get: SCAN_RESULT, on: true, w: 14,
+      cell: r => html`<span class=${'pill ' + (r.result !== 'ผ่าน' ? 'bad' : r.plate_result === 'ไม่ตรง' || +r.offenses > 0 ? 'warn' : 'ok')}>${SCAN_RESULT(r)}</span>` },
+    { k: 'tag_status', label: 'สถานะในทะเบียน', get: r => r.tag_status || '', w: 12 },
+    { k: 'result_text', label: 'ข้อความที่แสดง', get: r => r.result_text || '', w: 30, wrap: true },
+    { k: 'plate_result', label: 'ตรวจทะเบียน', get: r => r.plate_result || '', on: true, w: 10 },
+    { k: 'seen_plate', label: 'ทะเบียนที่พบ', get: r => r.seen_plate || '', mono: true, w: 13 },
+    { k: 'read_plate', label: 'ระบบอ่านได้', get: r => r.read_plate || '', mono: true, w: 13 },
+    { k: 'read_method', label: 'ได้ทะเบียนจาก', get: r => r.read_method || '', w: 13 },
+    { k: 'skip_reason', label: 'เหตุที่ไม่ได้ตรวจทะเบียน', get: r => r.skip_reason || '', w: 15 },
+    { k: 'offenses', label: 'ความผิด (เรื่อง)', get: r => +r.offenses ? String(r.offenses) : '', on: true, w: 9 },
+    { k: 'violation_types', label: 'ประเภทความผิด', get: r => r.violation_types || '', w: 28, wrap: true },
+    { k: 'violation_notes', label: 'รายละเอียดความผิด', get: r => r.violation_notes || '', w: 34, wrap: true },
+    { k: 'resolved', label: 'ปิดเรื่องแล้ว', get: r => r.resolved || '', w: 9 },
+    { k: 'photo_count', label: 'จำนวนรูป', get: r => r.photo_count ? String(r.photo_count) : '', w: 8 },
+    { k: 'source', label: 'วิธี', get: r => r.source || '', w: 11 },
+    { k: 'scanned_by', label: 'ผู้สแกน', get: r => r.scanned_by || '', on: true, w: 14 },
+    { k: 'role', label: 'บทบาท', get: r => r.role || '', w: 9 },
+  ];
+}
+const dayOf = r => String(r.datetime || '').split(' ').slice(0, 3).join(' ');
+function ScansTab({ data, openUnit, unitOf }) {
+  const [scans, setScans] = useState(null), [err, setErr] = useState(''), [day, setDay] = useState(''), [res, setRes] = useState(''), [q, setQ] = useState('');
+  const load = async () => { setErr(''); const j = await call({ action: 'scans' }); if (!j.ok) { setErr(errText(j.error)); return; } setScans(j.scans || []); };
+  useEffect(() => { load(); }, []);
+  const cols = useMemo(() => scanCols(unitOf), [unitOf]);
+  if (!scans) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดการสแกน…'}</div>`;
+  const dayList = [...new Set(scans.map(dayOf))].filter(Boolean);
+  const ql = q.trim().toLowerCase().replace(/\s+/g, '');
+  const list = scans.filter(r => (!day || dayOf(r) === day) &&
+    (!res || (res === 'fail' ? r.result !== 'ผ่าน' : res === 'issue' ? r.plate_result === 'ไม่ตรง' || +r.offenses > 0 : res === 'vio' ? +r.offenses > 0 : r.result === 'ผ่าน' && r.plate_result !== 'ไม่ตรง' && !(+r.offenses > 0))) &&
+    (!ql || [r.serial, r.registered_plate, r.seen_plate, r.scanned_by, unitLabel(unitOf[r.room_no], r.room_no)].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)));
+  const enrich = async r => { const j = await call({ action: 'scanReport', scan_id: r.scan_id }); if (!j.ok) throw new Error(j.error); return { photos: j.photos || [], fields: {} }; };
+  return html`<div class="card">
+    ${err && html`<div class="msg bad">${err}</div>`}
+    <${RecordTable} id="scans" rows=${list} cols=${cols} keyOf=${r => r.scan_id} enrich=${enrich} photoLabel="รูป" title=${'รายงานการสแกน' + (day ? ' ' + day : '')}
+      by=${session.user && session.user.name} onOpen=${r => r.room_no && openUnit(r.room_no)} note=${'แสดงการสแกนล่าสุดไม่เกิน 500 ครั้ง ใหม่สุดอยู่บน คลิกแถวเพื่อเปิดห้อง ติ๊กช่องหน้าแถวเพื่อเลือกเข้ารายงาน'}>
+      <input placeholder="ค้นหา เลขป้าย ทะเบียน ห้อง ผู้สแกน" value=${q} onChange=${e => setQ(e.target.value)} />
+      <select value=${day} onChange=${e => setDay(e.target.value)}><option value="">ทุกวัน</option>${dayList.map(x => html`<option value=${x}>${x}</option>`)}</select>
+      <select value=${res} onChange=${e => setRes(e.target.value)}><option value="">ทุกผล</option><option value="ok">ผ่าน ไม่มีเรื่อง</option><option value="issue">มีเรื่องแจ้ง (ทะเบียนไม่ตรงหรือมีความผิด)</option><option value="vio">มีความผิด</option><option value="fail">ป้ายใช้ไม่ได้</option></select>
+      <button onClick=${load}>โหลดใหม่</button>
+    <//>
   </div>`;
 }
 function AddSerials({ data, reload }) {
@@ -708,7 +821,12 @@ function BackupTab({ ro, scriptV, reload }) {
 function Desk({ user, onOut, scriptV }) {
   const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('units'), [sel, setSelRaw] = useState(null);
   const [q, setQ] = useState(''), [pri, setPri] = useState(''), [res, setRes] = useState(''), [tagF, setTagF] = useState(''), [onlyArrears, setOnlyArrears] = useState(false), [onlyOpen, setOnlyOpen] = useState(false), [onlyMissing, setOnlyMissing] = useState(false);
-  const load = async () => { const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; } setErr(''); setData(j); };
+  const load = async () => {
+    const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; }
+    setErr(''); setData(j);
+    // Older scripts send no last_scans: take the newest scan of each ป้าย from the scan list (latest 500 scans).
+    if (!j.last_scans) { const k = await call({ action: 'scans' }); if (k.ok) { const m = {}; (k.scans || []).forEach(x => { if (x.serial && !m[x.serial]) m[x.serial] = { scan_id: x.scan_id, datetime: x.datetime, by: x.scanned_by, result: x.result }; }); setData(d => d === j ? { ...j, last_scans: m } : d); } }
+  };
   useEffect(() => { load(); }, []);
   // Sign out after idleMin() minutes without activity, and forget the PIN.
   const last = useRef(Date.now());
@@ -743,7 +861,7 @@ function Desk({ user, onOut, scriptV }) {
   const openVios = (data.vios || []).filter(v => !yes(v.resolved)).length;
   const endingN = endingList(data).filter(r => r.group !== 'none').length;
   const removedN = data.removed ? data.removed.units.length + data.removed.plates.length + data.removed.items.length : 0;
-  const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['ending', 'ป้ายผู้เช่าใกล้หมด' + (endingN ? ' (' + endingN + ')' : '')], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')],
+  const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['ending', 'ป้ายผู้เช่าใกล้หมด' + (endingN ? ' (' + endingN + ')' : '')], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')], ['scans', 'การสแกน'],
     ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ' + (removedN ? ' (' + removedN + ')' : '')]] : []), ['backup', 'สำรองข้อมูล']];
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   return html`<div class="wrap">
@@ -753,7 +871,7 @@ function Desk({ user, onOut, scriptV }) {
       <div class="stat"><b>${heldTags.length}</b>ป้ายที่ออกแล้ว</div>
       <div class="stat"><b>${heldTags.filter(t => t.parking_suspended === 'ใช่').length}</b>ป้ายถูกระงับ (ค้างส่วนกลาง)</div>
       <div class="stat"><b>${heldTags.filter(t => t.tag_status === 'รอรับ').length}</b>ป้ายรอรับ</div>
-      <div class="stat"><b>${ors.length}</b>ป้ายส้ม · ${ors.reduce((s, t) => s + (+String(t.parking_rent_baht || 0).replace(/,/g, '') || 0), 0).toLocaleString()} บาท/เดือน</div>
+      <div class="stat"><b>${ors.length}</b>ป้ายส้ม · ${ors.reduce((s, t) => s + rentOf(t), 0).toLocaleString()} บาท/เดือน${ors.some(rentOff) ? html`<div class="small warn-text">ค่าเช่าไม่ใช่ ${OR_RENT.toLocaleString()} บาท: ${ors.filter(rentOff).map(t => t.serial).join(', ')}</div>` : ''}</div>
       <div class="stat" data-ending-stat><b>${endingN}</b>ป้ายผู้เช่าหมดหรือใกล้หมด (${SOON_DAYS} วัน)</div>
       <div class="stat"><b>${data.items.filter(i => i.item_state !== 'ปิด').length}</b>งานติดตามที่เปิดอยู่</div>
       <div class="stat"><b>${openVios}</b>ความผิดที่ยังไม่ปิด</div>
@@ -766,6 +884,7 @@ function Desk({ user, onOut, scriptV }) {
     : tab === 'ending' ? html`<${EndingTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'vios' ? html`<${ViosTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'scans' ? html`<${ScansTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'removed' ? html`<${RemovedTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} />`
     : tab === 'backup' ? html`<${BackupTab} ro=${ro} scriptV=${scriptV} reload=${load} />`
