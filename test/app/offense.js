@@ -28,6 +28,9 @@ export const OFFENSES = [
 ];
 OFFENSES.forEach(o => { if (!LISTS.violation_type.includes(o.type)) LISTS.violation_type.splice(LISTS.violation_type.length - 1, 0, o.type); });
 
+// The first words of a no-plate, no-ป้าย case. The office page lists these cases by them (office/desk.js).
+const NO_PLATE_HEAD = 'รถไม่มีทะเบียนและไม่มีป้าย';
+
 // Tags that cannot be on a car right now: no plate check for these.
 const NOT_ON_CAR = ['', 'ยังไม่ออก', 'ยกเลิก', 'คืนแล้ว'];
 
@@ -127,7 +130,9 @@ export function withOffense(Base) {
         const q = this.state.quick, f = body.fields || {}, vp = this.vioPlate();
         const seenText = vp.seen || (vp.none ? 'มองไม่เห็นทะเบียน' : 'ดูในรูป');
         // A car with no ป้าย (notag.js) has no plate on file to compare, so no plate check goes with it.
-        const head = vp.noTag ? 'รถไม่มีป้าย · ทะเบียนที่พบ ' + seenText + (vp.onFile ? ' · ทะเบียนนี้ลงไว้กับ' + vp.onFile : '')
+        // A car with no plate and no ป้าย gets its kind and color instead of a plate (notag.js).
+        const head = vp.noPlate ? NO_PLATE_HEAD + ' · ' + (vp.kind || 'ไม่ระบุประเภทรถ') + ' · ' + (vp.color ? 'สี' + vp.color : 'ไม่ระบุสี')
+          : vp.noTag ? 'รถไม่มีป้าย · ทะเบียนที่พบ ' + seenText + (vp.onFile ? ' · ทะเบียนนี้ลงไว้กับ' + vp.onFile : '')
           : 'ทะเบียนที่ลงไว้ ' + (vp.registered || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + seenText + (vp.mismatch ? ' (ไม่ตรง)' : vp.same ? ' (ตรง)' : '');
         body = { ...body, fields: { ...f, notes: [head, String(f.notes || '').trim()].filter(Boolean).join(' · ') } };
         if (!vp.noTag && ((q && q.plate) || vp.mismatch)) body.plate_check = { seen: vp.seen };
