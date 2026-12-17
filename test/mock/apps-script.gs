@@ -1554,8 +1554,10 @@ function removedRows(name) {
   return vals.slice(2).map((r, i) => { const o = { _row: i + 3 }; keys.forEach((k, j) => { if (k) o[k] = String(r[j]).trim(); }); return o; }).filter(o => o.removed_at);
 }
 function deskRemoved() { return { units: removedRows('Units'), plates: removedRows('Plates'), items: removedRows('OpenItems') }; }
+// Every violation, those with no ป้าย number too (script v11 on test, 17 Dec 2026). Before this the list read the tab
+// with readTab, which keeps only rows that have a ป้าย number, so reports of cars with no ป้าย were saved but never shown.
 function deskVios() {
-  return readTab('Violations').map(v => ({ violation_id: v.violation_id, serial: v.serial, datetime: v.datetime, type: v.type, notes: v.notes, reported_by: v.reported_by,
+  return rowsOf('Violations').filter(v => v.violation_id).map(v => ({ violation_id: v.violation_id, serial: v.serial, datetime: v.datetime, type: v.type, notes: v.notes, reported_by: v.reported_by,
     resolved: v.resolved, close_note: v.close_note || '', closed_by: v.closed_by || '', closed_at: v.closed_at || '', photo_count: String(v.photos || '').split('\n').filter(Boolean).length }));
 }
 // Marks (or clears) the removed columns on the rows that match. match gets the row object with _row.
@@ -1803,7 +1805,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 10; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026). Live is 7.
+const SCRIPT_V = 11; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026). Live is 7.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
