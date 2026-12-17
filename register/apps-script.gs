@@ -121,6 +121,8 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: SCRIPT
 //  removeDeskRecord  { key, token, pin, confirm_pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed; confirm_pin typed again
 //  restoreDeskRecord { key, token, pin, client:'desk', kind, room_no|row|item_id } → office only; clears the removed mark
 //  addSerials   { key, token, pin, client:'desk', type:CO|MO|CR|MR|OR, count } → office only; new blank ป้าย serials
+//  letterList   { key, token }                            → office and committee: taught letter shapes with date, who and source
+//  editLetters  { key, token, pin, confirm_pin?, client:'desk', changes:[{ch,g,to}] } → office only; to = new letter, '' = delete (confirm_pin then)
 //  backupList   { key, token }                            → office and committee: backups kept, last nightly run, row counts now
 //  backupNow    { key, token, pin, client:'desk' }        → office only; copies the register now (photos and code nightly)
 //  backupRestore { key, token, pin, confirm_pin, client:'desk', id } → office only; backs up the register as it is, then restores id; confirm_pin typed again
@@ -190,6 +192,8 @@ function doPost(e) {
     if (b.action === 'deskLog') return (s.role === 'office' || s.role === 'committee') ? out(deskLog(b, s)) : deny();
     // Backups (v6): the committee sees the list, only the office backs up or restores (desktop page, PIN again).
     if (b.action === 'backupList') return (s.role === 'office' || s.role === 'committee') ? out(backupList()) : deny();
+    // Taught letters on the office page (17 Dec 2026): the committee sees them, only the office changes or deletes.
+    if (b.action === 'letterList') return (s.role === 'office' || s.role === 'committee') ? out(letterList()) : deny();
     // Violations are reported from a phone by guards or the office, with at least 1 photo (2 preferred).
     if (b.action === 'addViolation') {
       if (s.role !== 'office' && s.role !== 'guard') return deny();
@@ -199,11 +203,14 @@ function doPost(e) {
       return out(r);
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
-    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials', 'backupNow', 'backupRestore'];
+    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials', 'backupNow', 'backupRestore', 'editLetters'];
     if (DESK.indexOf(b.action) >= 0) {
       if (s.role !== 'office') return deny();
       if (b.client !== 'desk') { logAccess(s, 'denied', b.serial || b.room_no || '', b.action + ' from phone'); return out({ ok: false, error: 'desk only' }); }
       if (!pinOk()) return out({ ok: false, error: 'pin' });
+      if (b.action === 'editLetters' && (Array.isArray(b.changes) ? b.changes : []).some(x => x && !x.to)) {
+        const bad = confirmPin(b, s, 'letter removal'); if (bad) return out(bad);
+      }
       if (b.action === 'removeDeskRecord' || b.action === 'backupRestore') {
         const what = b.action === 'backupRestore' ? 'backupRestore' : String(b.room_no || b.item_id || '').trim() + ' ' + b.kind + ' removal';
         const bad = confirmPin(b, s, what); if (bad) return out(bad);
@@ -215,6 +222,7 @@ function doPost(e) {
       if (b.action === 'removeDeskRecord') return out(removeDeskRecord(b, s));
       if (b.action === 'restoreDeskRecord') return out(restoreDeskRecord(b, s));
       if (b.action === 'addSerials') return out(addSerials(b, s));
+      if (b.action === 'editLetters') return out(editLetters(b, s));
       if (b.action === 'backupNow') { const r = runBackup('manual', s.name, { dataOnly: true, haveLock: true }); if (r.data) logAccess(s, 'backup', '', r.data.name); return out(r.data ? { ok: true, backup: r.data } : { ok: false, error: r.errors.join(' · ') }); }
       if (b.action === 'backupRestore') return out(restoreBackup(b.id, s));
     }
@@ -638,7 +646,14 @@ function getDeskData(s) {
   logAccess(s, 'load_desk', '', tags.length + ' tags');
   return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items: readRows('OpenItems', 'item_id'),
     lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
-    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS };
+    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
+}
+// The newest scan of every ป้าย, for the office page (P, 17 Dec 2026: "should show last scanned date and time").
+// Scans are added in time order, so the last row for a serial is its newest scan. scan_id lets the page show its photos.
+function lastScans() {
+  const out = {};
+  rowsOf('Scans').forEach(x => { if (x.serial) out[x.serial] = { scan_id: x.scan_id, datetime: x.datetime, by: x.scanned_by, result: x.result }; });
+  return out;
 }
 function writeFields(sh, row, fields, who, allowed) {
   const col = headerMap(sh), changes = [];
@@ -1126,6 +1141,42 @@ function importLetters(b, s) {
   logAccess(s, 'letters_imported', '', fresh.length + ' new of ' + list.length);
   return { ok: true, added: fresh.length, skipped: list.length - fresh.length, letters: letterSamples() };
 }
+// Taught letters on the office page (P, 17 Dec 2026: "move the trained alphabet view and edits to the office page").
+// letterList gives every shape kept, with when, by whom and how it came in (ตรวจป้าย, สอน or นำเข้า). editLetters
+// changes the letter a shape is kept as ({ ch, g, to }) or deletes the shape ({ ch, g, to: '' }, PIN typed again like
+// every removal). A shape is named by its letter and its 320-character shape, since one letter never keeps the same
+// shape twice. A shape moved to a letter that already has it is deleted instead, and the newest LETTER_KEEP of each
+// letter are kept afterwards. Only letters and shapes are in this tab, never a photo or a plate.
+function letterList() {
+  const sh = SpreadsheetApp.getActive().getSheetByName('LetterSamples');
+  if (!sh || sh.getLastRow() < 3) return { ok: true, keep: LETTER_KEEP, letters: [] };
+  const vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues(), k = vals[0], ix = n => k.indexOf(n);
+  const li = ix('letter'), si = ix('shape');
+  return { ok: true, keep: LETTER_KEEP, letters: vals.slice(2).filter(r => r[si].length === LETTER_HEX && /^[0-9a-f]+$/.test(r[si]) && r[li])
+    .map(r => ({ ch: r[li], g: r[si], ar: +r[ix('ratio')] || 1, at: r[ix('datetime')] || '', by: r[ix('checked_by')] || '', source: r[ix('source')] || '' })) };
+}
+function editLetters(b, s) {
+  const list = Array.isArray(b.changes) ? b.changes.slice(0, 300) : [];
+  const okCh = c => /^[0-9ก-ฮ]$/.test(String(c));
+  if (!list.length) return { ok: false, error: 'ไม่มีการแก้ไข' };
+  if (!list.every(x => x && okCh(x.ch) && new RegExp('^[0-9a-f]{' + LETTER_HEX + '}$').test(String(x.g)) && (!x.to || okCh(x.to)))) return { ok: false, error: 'ใส่ได้ช่องละ 1 ตัว (ก-ฮ หรือ 0-9)' };
+  const sh = letterTab(), col = headerMap(sh), vals = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
+  const li = vals[0].indexOf('letter'), si = vals[0].indexOf('shape'), used = {}, drop = [], moved = [], gone = [];
+  const have = {}; vals.slice(2).forEach(r => { have[r[li] + '|' + r[si]] = 1; });
+  let missing = 0;
+  list.forEach(x => {
+    const r = vals.findIndex((v, i) => i >= 2 && !used[i] && v[li] === x.ch && v[si] === x.g);
+    if (r < 0) { missing++; return; }
+    used[r] = 1;
+    if (!x.to || have[x.to + '|' + x.g]) { drop.push(r + 1); gone.push(x.ch); return; }
+    if (x.to === x.ch) return;
+    sh.getRange(r + 1, col.letter).setValue(x.to); have[x.to + '|' + x.g] = 1; delete have[x.ch + '|' + x.g]; moved.push(x.ch + '>' + x.to);
+  });
+  drop.sort((a, z) => z - a).forEach(r => sh.deleteRow(r)); // highest row first, so earlier deletes do not move later ones
+  if (moved.length) storeLetters([], s, ''); // keeps the newest LETTER_KEEP of each letter
+  logAccess(s, 'letters_edited', '', 'changed ' + moved.length + (moved.length ? ' ' + moved.join(' ') : '') + ' | deleted ' + gone.length + (gone.length ? ' ' + gone.join('') : '') + (missing ? ' | not found ' + missing : ''));
+  return { ok: true, changed: moved.length, deleted: gone.length, missing, ...letterList() };
+}
 function storeLetters(list, s, source) {
   const sh = letterTab(), col = headerMap(sh), now = thaiNow();
   list.forEach(x => { const row = new Array(sh.getLastColumn()).fill(''); const f = { datetime: now, letter: x.ch, shape: x.g, ratio: Math.round(+x.ar * 100) / 100, checked_by: s.name, source };
@@ -1211,7 +1262,13 @@ function listScans(s) {
   const checks = rowsOf('PlateChecks'), vios = rowsOf('Violations');
   const scans = rowsOf('Scans').reverse().slice(0, 500).map(x => {
     const c = checks.filter(k => k.scan_id === x.scan_id).pop();
-    return { ...x, plate_result: c ? c.result : '', offenses: vios.filter(v => v.scan_id === x.scan_id).length };
+    const v = vios.filter(k => k.scan_id === x.scan_id);
+    // The office page's scan table and reports also show the plate check and the offenses (17 Dec 2026). No photos
+    // here: the page asks for those one scan at a time (scanReport).
+    return { ...x, plate_result: c ? c.result : '', offenses: v.length, seen_plate: c ? c.seen_plate || '' : '', read_plate: c ? c.read_plate || '' : '', read_method: c ? c.read_method || '' : '',
+      skip_reason: c ? c.skip_reason || '' : '', violation_ids: v.map(k => k.violation_id).join(', '), violation_types: v.map(k => k.type).join(', '),
+      violation_notes: v.map(k => k.notes).filter(Boolean).join(' | '), resolved: v.map(k => k.resolved).join(', '),
+      photo_count: v.reduce((n, k) => n + String(k.photos || '').split('\n').filter(Boolean).length, c && c.result === 'ตรง' ? String(c.photos || '').split('\n').filter(Boolean).length : 0) };
   });
   return { ok: true, scans };
 }
@@ -1561,7 +1618,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 7; // 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9)
+const SCRIPT_V = 8; // 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026)
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
