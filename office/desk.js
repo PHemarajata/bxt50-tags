@@ -18,7 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import CONFIG from '../config.js';
 import { castFor } from '../app/cast.js';
-import { RecordTable, details } from './report.js';
+import { RecordTable, details, forget, buildSectionsWorkbook, reportStamp, reportFileStamp } from './report.js';
 import { glyphPath, glyphBox, THAI_LETTERS, DIGITS } from '../app/plate-core.js';
 import { makePhotoLib } from './photos.js';
 
@@ -1076,6 +1076,258 @@ function ViosTab({ data, ro, reload, openUnit, unitOf, scriptV }) {
       ${tagRoom[v.serial] && html`<div class="small" style="margin:-4px 0 8px"><a href="#" onClick=${e => { e.preventDefault(); openUnit(tagRoom[v.serial]); }}>เปิด ${unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial])}</a></div>`}</div>`) : html`<p class="small">ไม่มี</p>`}
   </div>`;
 }
+// ── Daily review (P, 17 Dec 2026: "what we observed/did/update today ... so staff can review what they have done that
+// day and have a chance to correct, reclassify, attach or change photos, etc before they leave for the day. then
+// generate a daily report for the building manager and staff on duty the next day"). One day on one page:
+// violations found or changed, follow-ups opened or worked on, registry changes, scans and photos sent to the
+// library, with a filter for who did it. Violations and follow-ups are fixed right here (type, details, photos,
+// answer, close). Registry changes and scans open their unit, library photos open the photo viewer. The daily report
+// is printed or downloaded from here, with a handover note that is not saved anywhere.
+// No script change: the page reads deskData, deskLog, scans and the photo library, so it sees the newest 1,500
+// changes and 500 scans. That covers recent days in full, and the page says when an older day may be cut short.
+const ymd = d => d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+const REG_ACTIONS = ['edit', 'edit_unit', 'edit_plate', 'edit_scan', 'remove', 'remove_record', 'restore_record', 'add_serials', 'backup', 'restore_backup', 'pin_wrong'];
+const logHead = e => String(e.detail || '').split(' | ')[0].trim();
+const nameOf = v => String(v || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+// The change, as one line of plain text (for the report): field labels as on this page, old → new.
+const logText = e => String(e.detail || '').split(' | ').filter(Boolean).map((p, i) => {
+  const m = p.match(/^(?:(\S+) )?(\w+): "([\s\S]*)" → "([\s\S]*)"$/);
+  if (m) return SKIP_FIELDS.indexOf(m[2]) >= 0 ? '' : (m[1] ? m[1] + ' ' : '') + (FIELD_TH[m[2]] || m[2]) + ': ' + (m[3] || '(ว่าง)') + ' → ' + (m[4] || '(ว่าง)');
+  return i === 0 && ['edit_unit', 'edit_plate'].indexOf(e.action) >= 0 && /^\d+$/.test(p.trim()) ? '' : p;
+}).filter(Boolean).join(' · ');
+const scanIssue = r => r.result !== 'ผ่าน' || r.plate_result === 'ไม่ตรง' || +r.offenses > 0;
+const scanPhotos = async r => { const j = await call({ action: 'scanReport', scan_id: r.scan_id }); if (!j.ok) throw new Error(j.error); return { photos: j.photos || [], fields: {} }; };
+// Everything of one day (k = 20261217), and who took part in each record.
+function dayView(k, data, log, scans, photos) {
+  const on = v => dayKey(v) === k;
+  const add = (m, id, n) => { n = nameOf(n); (m[id] = m[id] || new Set()); if (n) m[id].add(n); };
+  const L = log.filter(e => on(e.at)), vT = {}, iT = {};
+  L.forEach(e => { if (e.action === 'edit_violation' || e.action === 'close_violation') add(vT, logHead(e), e.name); if (e.action === 'edit_item') add(iT, logHead(e), e.name); });
+  (data.vios || []).forEach(v => { if (on(v.datetime)) add(vT, v.violation_id, v.reported_by); if (on(v.closed_at)) add(vT, v.violation_id, v.closed_by); });
+  data.items.forEach(i => { if (on(i.opened_on)) add(iT, i.item_id, ''); if (on(i.closed_on)) add(iT, i.item_id, i.closed_by); });
+  return {
+    vios: (data.vios || []).filter(v => vT[v.violation_id]).map(v => ({ v, who: [...vT[v.violation_id]], isNew: on(v.datetime) })).reverse(),
+    items: data.items.filter(i => iT[i.item_id]).map(i => ({ i, who: [...iT[i.item_id]], isNew: on(i.opened_on) })),
+    reg: L.filter(e => REG_ACTIONS.indexOf(e.action) >= 0),
+    scans: scans.filter(r => on(r.datetime)),
+    photos: photos.filter(p => on(p.taken_at)),
+  };
+}
+// Type and details of a violation, and its photos: see them, take some out, add from this computer or the library.
+function VioFix({ v, reload }) {
+  const [f, setF] = useState({ type: v.type || '', notes: v.notes || '' });
+  useEffect(() => setF({ type: v.type || '', notes: v.notes || '' }), [v.type, v.notes]);
+  const s = useSaver(reload);
+  const [ph, setPh] = useState(null), [picking, setPicking] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null);
+  const changed = f.type !== (v.type || '') || f.notes !== (v.notes || '');
+  useDirty('vio:fix:' + v.violation_id, changed || !!(ph && ph.changed));
+  const types = VIO_TYPES.indexOf(v.type) < 0 && v.type ? [v.type].concat(VIO_TYPES) : VIO_TYPES;
+  const saveText = () => s.save({ action: 'updateViolation', violation_id: v.violation_id, serial: v.serial, fields: { type: f.type, notes: f.notes.trim() } }, 'แก้ไขความผิด ' + v.violation_id + ' แล้ว');
+  const openPhotos = async () => {
+    setBusy(true); setMsg(null);
+    const j = await call({ action: 'vioReport', violation_id: v.violation_id }).catch(() => ({ ok: false }));
+    setBusy(false);
+    if (!j.ok) return setMsg({ ok: false, text: errText(j.error) });
+    setPh({ list: (j.photos || []).map((src, n) => ({ src, name: 'รูปเดิม ' + (n + 1) })), changed: false });
+  };
+  const addFiles = async files => {
+    const room = VIO_MAX_PHOTOS - ph.list.length, out = [];
+    for (const x of [...files].filter(x => /^image\//.test(x.type)).slice(0, room)) { try { out.push({ src: await shrinkFile(x), name: x.name }); } catch (e) { setMsg({ ok: false, text: 'เปิดรูป ' + x.name + ' ไม่ได้' }); } }
+    setPh({ list: ph.list.concat(out), changed: true });
+  };
+  const fromLib = async sel => {
+    setPicking(false); setBusy(true);
+    const out = [];
+    for (const x of sel) { const src = await PL.libFull(x.photo_id); if (src) out.push({ src, name: 'คลังรูป ' + x.photo_id }); }
+    setBusy(false);
+    setPh({ list: ph.list.concat(out).slice(0, VIO_MAX_PHOTOS), changed: true });
+  };
+  const savePhotos = async () => {
+    setBusy(true); setMsg(null);
+    const j = await call({ action: 'replaceVioPhotos', violation_id: v.violation_id, photos_b64: ph.list.map(p => p.src.split(',').pop()) }).catch(() => ({ ok: false }));
+    setBusy(false);
+    if (!j.ok) return setMsg({ ok: false, text: errText(j.error, j) });
+    forget('vios'); forget('dayvios'); setPh(null); setMsg({ ok: true, text: 'บันทึกรูป ' + j.count + ' รูปแล้ว รูปเดิมยังเก็บไว้ใน Drive' }); toast('บันทึกรูปของ ' + v.violation_id + ' แล้ว');
+    await reload();
+  };
+  return html`<details style="margin:-4px 0 10px" data-vio-fix=${v.violation_id}><summary style="cursor:pointer" class="small">แก้ประเภท รายละเอียด หรือรูปของ ${v.violation_id}</summary>
+    <div class="grid" style="margin-top:6px">
+      <label class="f w2">ประเภทความผิด<select value=${f.type} onChange=${e => setF({ ...f, type: e.target.value })} data-vio-fix-type>${types.map(t => html`<option value=${t}>${t}</option>`)}</select></label>
+      <label class="f w4">รายละเอียด<input value=${f.notes} onChange=${e => setF({ ...f, notes: e.target.value })} data-vio-fix-notes /></label></div>
+    <div class="actions"><button disabled=${s.busy || !changed} onClick=${saveText}>บันทึกประเภทและรายละเอียด</button></div>
+    <${Msg} m=${s.msg} />
+    ${!ph ? html`<div class="actions"><button disabled=${busy} onClick=${openPhotos} data-vio-fix-photos>${busy ? 'กำลังโหลดรูป…' : 'ดูและเปลี่ยนรูป (' + (v.photo_count || 0) + ' รูป)'}</button></div>`
+    : html`<div style="margin-top:6px" data-vio-fix-box>
+      ${+v.photo_count > 4 && html`<div class="msg warn">เรื่องนี้มี ${v.photo_count} รูป แสดงได้ 4 รูป ถ้าบันทึก รูปที่ไม่ได้แสดงจะไม่อยู่ในเรื่องนี้แล้ว (ไฟล์ยังอยู่ใน Drive)</div>`}
+      <div style="display:flex;flex-wrap:wrap;gap:10px">${ph.list.map((p, n) => html`<div key=${n} style="width:128px" data-vio-fix-photo>
+        <img src=${p.src} alt=${p.name} style="height:96px;width:128px;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.18)" />
+        <div class="small">${p.name}</div><button style="padding:2px 8px" onClick=${() => setPh({ list: ph.list.filter((_, x) => x !== n), changed: true })}>เอาออก</button></div>`)}</div>
+      <div class="actions" style="margin-top:6px">
+        ${ph.list.length < VIO_MAX_PHOTOS && html`<label class="file-btn"><input type="file" accept="image/*" multiple hidden onChange=${e => { addFiles(e.target.files); e.target.value = ''; }} data-vio-fix-upload />อัปโหลดรูปจากเครื่อง</label>
+          <button disabled=${busy} onClick=${() => setPicking(true)}>เลือกจากคลังรูป</button>`}
+        <span class="sp"></span><button onClick=${() => setPh(null)}>ยกเลิก</button>
+        <button class="primary" disabled=${busy || !ph.changed || ph.list.length < VIO_MIN_PHOTOS} onClick=${savePhotos} data-vio-fix-save>${busy ? 'กำลังบันทึก…' : 'บันทึกรูปชุดนี้'}</button></div>
+      <div class="small">ต้องมีอย่างน้อย ${VIO_MIN_PHOTOS} รูป ไม่เกิน ${VIO_MAX_PHOTOS} รูป รูปชุดนี้จะแทนรูปเดิมของเรื่องนี้</div>
+      ${picking && html`<${PL.PickMany} hint=${{ serial: v.serial }} unitOf=${{}} max=${VIO_MAX_PHOTOS - ph.list.length} chosen=${[]} onDone=${fromLib} close=${() => setPicking(false)} />`}
+    </div>`}
+    <${Msg} m=${msg} />
+  </details>`;
+}
+// Move a follow-up to another issue (reclassify). The rest (answer, photos, close) is in ItemRow.
+function ItemFix({ item, lists, reload }) {
+  const [t, setT] = useState(item.issue_type || '');
+  useEffect(() => setT(item.issue_type || ''), [item.issue_type]);
+  const s = useSaver(reload);
+  return html`<div class="actions" style="margin:-4px 0 10px" data-item-fix=${item.item_id}><span class="small">เปลี่ยนเรื่องของ ${item.item_id}</span>
+    <select value=${t} onChange=${e => setT(e.target.value)} style="max-width:280px">${lists.priorities.map(p => html`<option value=${p}>${p}</option>`)}</select>
+    <button disabled=${s.busy || !t || t === (item.issue_type || '')} onClick=${() => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, issue_type: t } }, 'เปลี่ยนเรื่องเป็น ' + t + ' แล้ว')}>บันทึกเรื่อง</button>
+    <${Msg} m=${s.msg} /></div>`;
+}
+const vioRoom = (v, tagRoom) => tagRoom[v.serial] || '';
+function daySections(dv, unitOf, tagRoom) {
+  const U = r => r ? unitLabel(unitOf[r], r) : '';
+  const vState = v => yes(v.resolved) ? 'ปิดแล้ว' + (v.close_note ? ': ' + v.close_note : '') : 'ยังไม่ปิด';
+  const openV = dv.vios.filter(x => !yes(x.v.resolved)), openI = dv.items.filter(x => x.i.item_state !== 'ปิด');
+  return [
+    { k: 'hand', title: 'ส่งต่อเวรถัดไป: เรื่องของวันนี้ที่ยังไม่ปิด', cols: [{ label: 'เรื่อง', w: 12 }, { label: 'เลขที่', w: 10 }, { label: 'ห้อง', w: 16 }, { label: 'รายละเอียด', w: 60 }],
+      rows: openV.map(({ v }) => ['ความผิด', v.violation_id, U(vioRoom(v, tagRoom)), v.type + (v.serial ? ' · ป้าย ' + v.serial : '') + (v.notes ? ' · ' + v.notes : '')])
+        .concat(openI.map(({ i }) => ['งานติดตาม', i.item_id, U(i.room_no), i.issue_type + ': ' + i.question + (i.answer ? ' · คำตอบ: ' + i.answer : '')])) },
+    { k: 'vios', title: 'ความผิด', cols: [{ label: 'วัน-เวลา', w: 16 }, { label: 'เลขที่', w: 10 }, { label: 'ประเภท', w: 26 }, { label: 'ป้าย', w: 9 }, { label: 'ห้อง', w: 16 }, { label: 'รายละเอียด', w: 40 }, { label: 'ผู้รายงาน', w: 14 }, { label: 'สถานะ', w: 24 }],
+      rows: dv.vios.map(({ v }) => [v.datetime, v.violation_id, v.type, v.serial || 'ไม่มีป้าย', U(vioRoom(v, tagRoom)), v.notes || '', v.reported_by || '', vState(v)]) },
+    { k: 'items', title: 'งานติดตาม', cols: [{ label: 'เลขที่', w: 9 }, { label: 'ห้อง', w: 16 }, { label: 'เรื่อง', w: 22 }, { label: 'ประเด็น', w: 34 }, { label: 'คำตอบ', w: 34 }, { label: 'สถานะ', w: 8 }, { label: 'ผู้ทำ', w: 18 }],
+      rows: dv.items.map(({ i, who }) => [i.item_id, U(i.room_no), i.issue_type, i.question, i.answer || '', i.item_state, who.join(', ')]) },
+    { k: 'reg', title: 'การแก้ไขทะเบียน', cols: [{ label: 'เวลา', w: 16 }, { label: 'ผู้แก้ไข', w: 14 }, { label: 'เรื่อง', w: 16 }, { label: 'ห้อง', w: 16 }, { label: 'ป้าย', w: 9 }, { label: 'รายละเอียด', w: 60 }],
+      rows: dv.reg.map(e => [e.at, e.name, ACTION_TH[e.action] || e.action, e.rooms.map(U).join(', '), e.serial, logText(e)]) },
+    { k: 'scans', title: 'การสแกนที่มีเรื่อง', cols: [{ label: 'วัน-เวลา', w: 16 }, { label: 'ป้าย', w: 9 }, { label: 'ห้อง', w: 16 }, { label: 'ผล', w: 18 }, { label: 'ตรวจทะเบียน', w: 10 }, { label: 'ความผิด', w: 24 }, { label: 'ผู้สแกน', w: 14 }],
+      rows: dv.scans.filter(scanIssue).map(r => [r.datetime, r.serial, U(r.room_no), SCAN_RESULT(r), r.plate_result || '', r.violation_types || '', r.scanned_by || '']) },
+    { k: 'photos', title: 'รูปในคลังที่ยังไม่ได้ใช้', cols: [{ label: 'เลขที่รูป', w: 10 }, { label: 'เวลา', w: 16 }, { label: 'ชนิด', w: 14 }, { label: 'ทะเบียน', w: 13 }, { label: 'ห้อง', w: 16 }, { label: 'ผู้ส่ง', w: 14 }],
+      rows: dv.photos.filter(p => !(p.used || []).length).map(p => [p.photo_id, p.taken_at, p.kind, p.plate || '', U(p.room_no), PL.who(p)]) },
+  ];
+}
+function daySummary(dv) {
+  const n = (a, f) => a.filter(f).length;
+  return [
+    ['ความผิด', dv.vios.length + ' เรื่อง (พบวันนี้ ' + n(dv.vios, x => x.isNew) + ' · ยังไม่ปิด ' + n(dv.vios, x => !yes(x.v.resolved)) + ')'],
+    ['งานติดตาม', dv.items.length + ' งาน (เปิดใหม่ ' + n(dv.items, x => x.isNew) + ' · ปิดแล้ว ' + n(dv.items, x => x.i.item_state === 'ปิด') + ' · ยังเปิด ' + n(dv.items, x => x.i.item_state !== 'ปิด') + ')'],
+    ['การแก้ไขทะเบียน', dv.reg.length + ' ครั้ง'],
+    ['การสแกน', dv.scans.length + ' ครั้ง (ผ่าน ไม่มีเรื่อง ' + n(dv.scans, r => !scanIssue(r)) + ' · มีเรื่อง ' + n(dv.scans, scanIssue) + ')'],
+    ['รูปเข้าคลัง', dv.photos.length + ' รูป (ยังไม่ได้ใช้ ' + n(dv.photos, p => !(p.used || []).length) + ')'],
+  ];
+}
+function DayReport({ day, who, dv, unitOf, tagRoom, close }) {
+  const secs = daySections(dv, unitOf, tagRoom), summary = daySummary(dv);
+  const [name, setName] = useState('รายงานประจำวัน ' + thaiDay(day) + (who ? ' · ' + who : ''));
+  const [note, setNote] = useState(''), [on, setOn] = useState(() => new Set(secs.map(s => s.k))), [photos, setPhotos] = useState(false);
+  const [busy, setBusy] = useState(''), [msg, setMsg] = useState(''), [pr, setPr] = useState(null);
+  const by = session.user && session.user.name;
+  const chosen = secs.filter(s => on.has(s.k));
+  const doPrint = async () => {
+    setMsg(''); const pics = {};
+    if (photos && on.has('vios')) for (let n = 0; n < dv.vios.length; n++) {
+      const v = dv.vios[n].v; setBusy('กำลังโหลดรูป ' + (n + 1) + ' จาก ' + dv.vios.length);
+      const d = await details('dayvios', v.violation_id, () => vioPhotos(v)); pics[v.violation_id] = (d.photos || []).slice(0, 2);
+    }
+    setBusy(''); setPr({ pics }); setTimeout(() => { window.print(); setPr(null); }, 400);
+  };
+  const doExcel = async () => {
+    setMsg(''); setBusy('กำลังสร้างไฟล์ Excel');
+    try {
+      const blob = await buildSectionsWorkbook(chosen, name, by, note.trim(), summary);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name.replace(/[\\/:*?"<>|]/g, ' ') + ' ' + reportFileStamp() + '.xlsx';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      setMsg('ดาวน์โหลดไฟล์แล้ว');
+    } catch (e) { setMsg('สร้างไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง'); }
+    setBusy('');
+  };
+  const tog = k => { const s = new Set(on); s.has(k) ? s.delete(k) : s.add(k); setOn(s); };
+  return html`<div class="modal-bg"><div class="modal wide" data-day-report>
+    <h2>รายงานประจำวัน</h2>
+    <div class="modal-body">
+      <label class="f">ชื่อรายงาน<input value=${name} onInput=${e => setName(e.target.value)} onChange=${e => setName(e.target.value)} /></label>
+      <label class="f">บันทึกส่งเวร (ถ้ามี ใส่ในรายงานนี้เท่านั้น ไม่ได้บันทึกในระบบ)<textarea rows="3" value=${note} onInput=${e => setNote(e.target.value)} onChange=${e => setNote(e.target.value)} data-day-note></textarea></label>
+      <div class="small"><b>สรุป</b> ${summary.map(([k, v]) => k + ' ' + v).join(' · ')}</div>
+      <div class="colgrid" style="margin-top:8px">${secs.map(s => html`<label key=${s.k}><input type="checkbox" checked=${on.has(s.k)} onChange=${() => tog(s.k)} data-day-sec=${s.k} />${s.title} (${s.rows.length})</label>`)}</div>
+      <label class="inline" style="margin-top:6px"><input type="checkbox" checked=${photos} onChange=${e => setPhotos(e.target.checked)} />ใส่รูปความผิด เรื่องละไม่เกิน 2 รูป (เฉพาะตอนพิมพ์)</label>
+      ${busy && html`<p class="small"><b>${busy}…</b></p>`}${msg && html`<div class="msg ok">${msg}</div>`}
+    </div>
+    <div class="actions"><button class="primary" disabled=${!!busy || !chosen.length} onClick=${doPrint}>พิมพ์ / บันทึก PDF</button><button class="accent" disabled=${!!busy || !chosen.length} onClick=${doExcel}>ดาวน์โหลด Excel</button>
+      <span class="sp"></span><button disabled=${!!busy} onClick=${close}>ปิด</button></div>
+    <p class="small">สำหรับผู้จัดการอาคารและเจ้าหน้าที่เวรวันถัดไป พิมพ์: เลือกเครื่องพิมพ์ หรือเลือก "บันทึกเป็น PDF" ในกล่องพิมพ์ของเบราว์เซอร์</p>
+  </div>
+  ${pr && ReactDOM.createPortal(html`<div class="print-report" data-day-print>
+    <div class="pr-head"><div><div class="eyebrow">BRIXTON PHAHOL 50 · ทะเบียนป้ายจอดรถ</div><h1>${name}</h1></div><div class="small">สร้างเมื่อ ${reportStamp()}${by ? ' · โดย ' + by : ''}</div></div>
+    ${note.trim() && html`<div class="pr-note"><b>บันทึกส่งเวร</b><div style="white-space:pre-wrap">${note.trim()}</div></div>`}
+    <table class="pr-sum">${summary.map(([k, v]) => html`<tr><th>${k}</th><td>${v}</td></tr>`)}</table>
+    ${chosen.map(s => html`<h2>${s.title} (${s.rows.length})</h2>${s.rows.length ? html`<table><tr><th>#</th>${s.cols.map(c => html`<th>${c.label}</th>`)}</tr>
+      ${s.rows.map((r, n) => { const pics = s.k === 'vios' ? pr.pics[r[1]] || [] : []; return html`<tr class=${pics.length ? 'has-photo' : ''}><td>${n + 1}</td>${r.map(c => html`<td>${c}</td>`)}</tr>
+        ${pics.length ? html`<tr class="pr-photos"><td></td><td colspan=${s.cols.length}>${pics.map(src => html`<img src=${src} alt="" />`)}</td></tr>` : ''}`; })}</table>` : html`<p>ไม่มี</p>`}`)}
+  </div>`, document.body)}
+  </div>`;
+}
+function DayTab({ data, ro, portal, reload, openUnit, unitOf, scriptV }) {
+  const [day, setDay] = useState(() => ymd(new Date())), [who, setWho] = useState(''), [log, setLog] = useState(null), [logMore, setLogMore] = useState(false);
+  const [scans, setScans] = useState(null), [err, setErr] = useState(''), [report, setReport] = useState(false), [view, setView] = useState(null);
+  const lib = PL.useLib();
+  const load = async () => {
+    setErr('');
+    const [a, b] = await Promise.all([+scriptV >= PORTAL_SCRIPT_V ? call({ action: 'deskLog' }) : Promise.resolve({ ok: true, log: [] }), call({ action: 'scans' })]);
+    if (!a.ok) setErr(errText(a.error)); else { setLog(a.log || []); setLogMore(!!a.more || (a.log || []).length >= 1500); }
+    if (!b.ok) setErr(errText(b.error)); else setScans(b.scans || []);
+  };
+  useEffect(() => { load(); }, []);
+  const again = async () => { await reload(); await load(); PL.loadLib(true); };
+  const tagRoom = useMemo(() => Object.fromEntries(data.tags.map(t => [t.serial, t.room_no])), [data.tags]);
+  if (!log || !scans) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดรายการของวัน…'}</div>`;
+  const k = boxKey(day);
+  const all = dayView(k, data, log, scans, lib && lib.ok ? lib.photos : []);
+  const names = [...new Set([].concat(...all.vios.map(x => x.who), ...all.items.map(x => x.who), all.reg.map(e => e.name), all.scans.map(r => nameOf(r.scanned_by)), all.photos.map(PL.who)).filter(Boolean))].sort();
+  const mine = n => !who || nameOf(n) === who;
+  const dv = who ? { vios: all.vios.filter(x => x.who.indexOf(who) >= 0), items: all.items.filter(x => x.who.indexOf(who) >= 0), reg: all.reg.filter(e => mine(e.name)),
+    scans: all.scans.filter(r => mine(r.scanned_by)), photos: all.photos.filter(p => mine(PL.who(p))) } : all;
+  // An older day may be cut short: the change log and the scan list hold the newest entries only.
+  const oldest = (list, f) => list.length ? dayKey(f(list[list.length - 1])) : 0;
+  const cut = [logMore && oldest(log, e => e.at) >= k && 'การแก้ไข', scans.length >= 500 && oldest(scans, r => r.datetime) >= k && 'การสแกน'].filter(Boolean);
+  const unused = dv.photos.filter(p => !(p.used || []).length).length;
+  const H = (t, n, extra) => html`<h3 style="margin:14px 0 6px">${t} (${n})${extra || ''}</h3>`;
+  return html`<div data-day-tab>
+    <div class="card">
+      <div class="filters"><label class="small">วันที่</label><input type="date" value=${day} onChange=${e => setDay(e.target.value || ymd(new Date()))} data-day-date style="width:auto" />
+        <button onClick=${() => setDay(ymd(new Date()))}>วันนี้</button>
+        <select value=${who} onChange=${e => setWho(e.target.value)} data-day-who><option value="">ทุกคน</option>${names.map(n => html`<option value=${n}>${n}</option>`)}</select>
+        <span class="sp"></span><button onClick=${again}>โหลดใหม่</button>
+        <button class="primary" onClick=${() => setReport(true)} data-day-report-btn>สร้างรายงานประจำวัน</button></div>
+      <p class="small">ทุกอย่างที่เกิดขึ้นใน${thaiDay(day) ? 'วันที่ ' + thaiDay(day) : 'วันนี้'}${who ? ' ที่ ' + who + ' ทำ' : ''} ตรวจก่อนออกเวร แก้ประเภท รายละเอียด คำตอบ หรือรูปได้ในหน้านี้ คลิกห้องเพื่อแก้ข้อมูลทะเบียน แล้วสร้างรายงานประจำวันให้ผู้จัดการอาคารและเวรวันถัดไป</p>
+      <div class="small" data-day-summary>${daySummary(dv).map(([a, b]) => html`<div><b>${a}</b> ${b}</div>`)}</div>
+      ${cut.length ? html`<div class="msg warn">วันที่เลือกเก่ากว่ารายการที่โหลดมา ${cut.join(' และ')}ของวันนั้นอาจไม่ครบ ดูรายการเต็มได้ในแท็บ Access ของชีต</div>` : ''}
+      ${err && html`<div class="msg bad">${err}</div>`}
+    </div>
+    <div class="card" data-day-vios>${H('ความผิด', dv.vios.length)}
+      ${dv.vios.length ? dv.vios.map(({ v, isNew }) => html`<div key=${v.violation_id}>
+        <${VioRow} v=${v} ro=${ro} reload=${again} unit=${unitOf[tagRoom[v.serial]]} />
+        <div class="small" style="margin:-4px 0 6px">${isNew ? 'พบวันนี้' : 'แก้หรือปิดเรื่องวันนี้'}${tagRoom[v.serial] ? html` · <a href="#" onClick=${e => { e.preventDefault(); openUnit(tagRoom[v.serial]); }}>เปิด ${unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial])}</a>` : ''}</div>
+        ${!ro && html`<${VioFix} v=${v} reload=${again} />`}</div>`) : html`<p class="small">ไม่มี</p>`}</div>
+    <div class="card" data-day-items>${H('งานติดตาม', dv.items.length)}
+      ${dv.items.length ? dv.items.map(({ i, isNew, who: w }) => html`<div key=${i.item_id}>
+        <${ItemRow} item=${i} ro=${ro} portal=${portal} reasons=${data.remove_reasons} reload=${again} unit=${unitOf[i.room_no]} />
+        <div class="small" style="margin:-4px 0 6px">${isNew ? 'เปิดวันนี้' : 'ทำวันนี้'}${w.length ? ' · ' + w.join(', ') : ''}${i.room_no ? html` · <a href="#" onClick=${e => { e.preventDefault(); openUnit(i.room_no); }}>เปิด ${unitLabel(unitOf[i.room_no], i.room_no)}</a>` : ''}</div>
+        ${!ro && html`<${ItemFix} item=${i} lists=${data.lists} reload=${again} />`}</div>`) : html`<p class="small">ไม่มี</p>`}</div>
+    <div class="card" data-day-reg>${H('การแก้ไขทะเบียน', dv.reg.length)}
+      <p class="small">ห้อง ป้าย ทะเบียน การลบและกู้คืน คลิกห้องเพื่อเปิดและแก้ไข</p>
+      <div class="list"><${LogTable} log=${dv.reg} unitOf=${unitOf} openUnit=${openUnit} showUnit=${true} /></div></div>
+    <div class="card" data-day-scans>${H('การสแกน', dv.scans.length)}
+      <${RecordTable} id="dayscans" rows=${dv.scans} cols=${scanCols(unitOf)} keyOf=${r => r.scan_id} enrich=${scanPhotos} photoLabel="รูป" title=${'รายงานการสแกน ' + thaiDay(day)}
+        by=${session.user && session.user.name} onOpen=${r => r.room_no && openUnit(r.room_no)} note="คลิกแถวเพื่อเปิดห้อง แก้หรือลบการสแกนได้ในแท็บ ประวัติการสแกน" /></div>
+    <div class="card" data-day-photos>${H('รูปที่ส่งเข้าคลัง', dv.photos.length, unused ? ' · ยังไม่ได้ใช้ ' + unused + ' รูป' : '')}
+      ${!lib ? html`<p class="small">กำลังโหลดคลังรูป…</p>` : !lib.ok ? html`<p class="small">${errText(lib.error)}</p>` : dv.photos.length ? html`<div style="display:flex;flex-wrap:wrap;gap:10px">${dv.photos.map(p => html`<div key=${p.photo_id} style="width:128px" data-day-photo=${p.photo_id}>
+        <${PL.Thumb} id=${p.photo_id} onClick=${() => setView(p)} />
+        <div class="small"><b>${p.kind}</b> <span class="mono">${p.photo_id}</span></div>
+        <div class="small">${PL.who(p)}</div>
+        ${(p.used || []).length ? html`<div class="small" style="color:#1B6B3A">ใช้ที่ ${PL.usedText(p)}</div>` : html`<div class="small" style="color:#9A5B00" data-day-unused>ยังไม่ได้ใช้</div>`}</div>`)}</div>
+        <p class="small">คลิกรูปเพื่อดูรูปใหญ่${ro ? '' : ' และใส่ที่ป้าย'}</p>` : html`<p class="small">ไม่มี</p>`}
+      ${view && html`<${PL.Viewer} p=${(lib.photos || []).find(x => x.photo_id === view.photo_id) || view} ro=${ro} tags=${data.tags} unitOf=${unitOf} close=${() => setView(null)} after=${again} />`}</div>
+    ${report && html`<${DayReport} day=${day} who=${who} dv=${dv} unitOf=${unitOf} tagRoom=${tagRoom} close=${() => setReport(false)} />`}
+  </div>`;
+}
 function RemovedTab({ data, ro, reload, openUnit }) {
   const s = useSaver(reload);
   const r = data.removed || { units: [], plates: [], items: [] };
@@ -1292,7 +1544,7 @@ function Desk({ user, onOut, scriptV }) {
   const openItems = data.items.filter(i => i.item_state !== 'ปิด').length;
   const NAV = [
     ['ทะเบียน', [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนรถในประวัติ']]],
-    ['ติดตามงาน', [['items', 'งานติดตาม', openItems], ['vios', 'ความผิด', openVios]]],
+    ['ติดตามงาน', [['day', 'สรุปประจำวัน'], ['items', 'งานติดตาม', openItems], ['vios', 'ความผิด', openVios]]],
     ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['photos', 'คลังรูป'], ['letters', 'ตัวอักษรที่สอน']]],
     ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
@@ -1331,6 +1583,7 @@ function Desk({ user, onOut, scriptV }) {
     ${tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} issueOr=${ro ? null : () => setOr(true)} />`
     : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'day' ? html`<${DayTab} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
     : tab === 'vios' ? html`<${ViosTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
     : tab === 'scans' ? html`<${ScansTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`

@@ -190,3 +190,33 @@ export async function buildWorkbook(list, cols, name, by, withPhotos) {
   const buf = await wb.xlsx.writeBuffer();
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
+
+// A report made of several tables, one sheet each, after a first sheet with the summary and a note (the daily
+// report, P, 17 Dec 2026). sections: [{ title, cols: [{ label, w }], rows: [[text...]] }], summary: [[label, value]].
+export const reportStamp = stamp;
+export const reportFileStamp = fileStamp;
+export async function buildSectionsWorkbook(sections, name, by, note, summary) {
+  await loadLib();
+  const wb = new window.ExcelJS.Workbook(); wb.creator = 'ทะเบียนป้ายจอดรถ'; wb.created = new Date();
+  const head = r => { r.font = { bold: true, color: { argb: 'FFFFFFFF' } }; r.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0C2340' } }; r.alignment = { vertical: 'middle', wrapText: true }; };
+  const top = wb.addWorksheet('สรุป');
+  top.getColumn(1).width = 30; top.getColumn(2).width = 70;
+  top.addRow([name]).font = { bold: true, size: 14 };
+  top.addRow(['สร้างเมื่อ', stamp()]); top.addRow(['สร้างโดย', by || '']);
+  if (note) { const r = top.addRow(['บันทึกส่งเวร', note]); r.alignment = { vertical: 'top', wrapText: true }; }
+  top.addRow([]);
+  (summary || []).forEach(([k, v]) => top.addRow([k, v]));
+  const used = new Set(['สรุป']);
+  sections.forEach(s => {
+    let nm = s.title.replace(/[\\/:*?"<>|\[\]]/g, ' ').slice(0, 28).trim() || 'ตาราง', k = 2;
+    while (used.has(nm)) nm = nm.slice(0, 26) + ' ' + k++;
+    used.add(nm);
+    const ws = wb.addWorksheet(nm, { views: [{ state: 'frozen', ySplit: 1 }] });
+    ws.columns = [{ header: '#', width: 5 }].concat(s.cols.map(c => ({ header: c.label, width: c.w || 14 })));
+    head(ws.getRow(1)); ws.getRow(1).height = 28;
+    if (!s.rows.length) ws.addRow(['', 'ไม่มี']);
+    s.rows.forEach((r, i) => { const row = ws.addRow([i + 1].concat(r)); row.alignment = { vertical: 'top', wrapText: true }; });
+  });
+  const buf = await wb.xlsx.writeBuffer();
+  return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
