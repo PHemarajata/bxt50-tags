@@ -9,7 +9,7 @@
 //
 // Sign-in: the same personal PINs as the phone app. Data: the same Apps Script (config.js), actions deskData, deskLog,
 // updateUnit, updateTag, savePlate, saveOpenItem, removeDeskRecord, restoreDeskRecord, addSerials (sent with
-// client: 'desk'), updateViolation, and backupList, backupNow, backupRestore (script v6, tab สำรองข้อมูล). The script checks the committee's rules (one side per unit, one vehicle per
+// client: 'desk'), updateViolation, addViolation (test build 56, at least 1 photo), and backupList, backupNow, backupRestore (script v6, tab สำรองข้อมูล). The script checks the committee's rules (one side per unit, one vehicle per
 // unit, orange tag only next to CO or MO, no new tag for a unit in arrears) and refuses a save that breaks them.
 //
 // Nothing is deleted. A removal marks the row removed (who, when, why), it drops out of every list, and the office
@@ -276,7 +276,7 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
 
     <div class="card"><h2>ความผิดที่บันทึกไว้ (ป้ายของห้องนี้)</h2>
       ${vios.length ? vios.map(v => html`<${VioRow} key=${v.violation_id} v=${v} ro=${ro} reload=${reload} />`) : html`<p class="small">ไม่มี</p>`}
-      <p class="small">รายงานความผิดใหม่ทำจากแอปบนมือถือ เพราะต้องมีรูปถ่ายอย่างน้อย 1 รูป</p>
+      ${!ro && serials.length ? html`<${VioForm} data=${data} serials=${serials} reload=${reload} unitOf=${unitMap(data)} />` : ''}
     </div>
 
     ${portal && html`<${UnitLog} unit=${unit} data=${data} />`}
@@ -473,7 +473,7 @@ function AddItem({ room, serials, lists, reload }) {
       ${F('ประเด็น', 'question', { w: 'w4', area: true })} ${F('สิ่งที่ต้องทำ', 'requested_action', { w: 'w4' })}</div>
     <div class="actions"><button disabled=${s.busy || !f.issue_type || !f.question.trim()} onClick=${async () => { if (await s.save({ action: 'saveOpenItem', fields: f }, 'เพิ่มงานติดตามแล้ว')) setF(blank); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
 }
-// One violation: close it with a note, or open it again. New reports come only from a phone (photos required).
+// One violation: close it with a note, or open it again. New ones come from a phone, or from VioForm below.
 function VioRow({ v, ro, reload, unit }) {
   const [note, setNote] = useState('');
   const s = useSaver(reload);
@@ -490,6 +490,109 @@ function VioRow({ v, ro, reload, unit }) {
         <button class="primary" disabled=${s.busy || !note.trim()} onClick=${() => set({ resolved: 'ใช่', close_note: note.trim() }, 'ปิดเรื่องแล้ว')}>ปิดเรื่อง</button>`}</div>`}
     <${Msg} m=${s.msg} />
   </div>`;
+}
+
+// A violation the office records itself (P, 17 Dec 2026: "the ability to add violations and add details and photos
+// from upload or from the photo library"). Same fields and rules as a report from the phone: a type from the list,
+// the plate seen, details only for "อื่น ๆ" or when needed, at least 1 photo (2 preferred, 6 at most). Photos come from
+// this computer or from the คลังรูป. The script stores each one again with the violation (as for a phone report), so a
+// library photo stays in the library too. Like the phone, the plate on file and the plate seen go first in the details.
+// No script change: addViolation already takes the office, with the PIN checked again.
+// Keep in step with LISTS.violation_type in app/logic.js and OFFENSES in app/offense.js (the phone's list).
+const VIO_TYPES = ['จอดในที่คนพิการเกินเวลาที่กำหนด', 'จอดในที่คนพิการโดยไม่ได้รับอนุญาต', 'ขับยานพาหนะย้อนศร', 'จอดรถในที่ห้ามจอด', 'จอดรถกีดขวางผู้อื่น',
+  'จอดรถในช่องจอด EV โดยไม่ได้ชาร์จ', 'จอดรถในช่อง EV ค้างไว้เกิน 15 นาทีหลังชาร์จหยุด', 'ทะเบียนรถไม่ตรงกับที่ลงทะเบียน', 'อื่น ๆ (โปรดระบุ)'];
+const VIO_MIN_PHOTOS = 1, VIO_GOOD_PHOTOS = 2, VIO_MAX_PHOTOS = 6;
+const TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+// "2026-12-17T14:05" from the date box, written the way the script writes times: 17 ธ.ค. 69 14:05:00
+const thaiWhen = v => { const m = String(v || '').match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/); return m ? +m[3] + ' ' + TH_MON[+m[2] - 1] + ' ' + String(+m[1] + 543).slice(2) + ' ' + m[4] + ':' + m[5] + ':00' : ''; };
+const plateKey = v => String(v || '').replace(/[\s\-·]/g, '');
+const tagPlate = t => t ? [t.plate_letters, t.plate_number].filter(Boolean).join(' ') || t.plate || '' : '';
+// A photo from this computer, made smaller the way the phone does (1280 px, JPEG).
+const shrinkFile = file => new Promise((res, rej) => {
+  const r = new FileReader();
+  r.onerror = () => rej(new Error('read'));
+  r.onload = () => { const im = new Image(); im.onerror = () => rej(new Error('image'));
+    im.onload = () => { const s = Math.min(1, 1280 / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * s) || 1; c.height = Math.round(im.height * s) || 1;
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.72)); };
+    im.src = r.result; };
+  r.readAsDataURL(file);
+});
+function VioForm({ data, serials, reload, unitOf, open: open0 }) {
+  const blank = { serial: serials && serials.length === 1 ? serials[0] : '', type: '', seen: '', notes: '', when: '' };
+  const [f, setF] = useState(blank), [photos, setPhotos] = useState([]), [picking, setPicking] = useState(false), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
+  useDirty('vio:new:' + (serials || []).join(','), !!(f.type || f.seen.trim() || f.notes.trim() || photos.length));
+  const tagOf = useMemo(() => Object.fromEntries(data.tags.map(t => [t.serial, t])), [data.tags]);
+  const choices = serials || data.tags.filter(held).map(t => t.serial).sort();
+  const tag = tagOf[f.serial], onFile = tagPlate(tag);
+  const seenK = plateKey(f.seen), other = !f.serial && seenK ? data.tags.find(t => held(t) && plateKey(tagPlate(t)) === seenK) : null;
+  const other_ = /^อื่น/.test(f.type);
+  const lib = photos.filter(p => p.lib).map(p => p.lib);
+  const room = s => tagOf[s] ? unitLabel(unitOf[tagOf[s].room_no], tagOf[s].room_no) : '';
+  const addFiles = async list => {
+    setMsg(null);
+    const room_ = VIO_MAX_PHOTOS - photos.length, files = [...list].filter(x => /^image\//.test(x.type)).slice(0, room_);
+    const out = [];
+    for (const x of files) { try { out.push({ src: await shrinkFile(x), name: x.name }); } catch (e) { setMsg({ ok: false, text: 'เปิดรูป ' + x.name + ' ไม่ได้' }); } }
+    setPhotos(ps => ps.concat(out).slice(0, VIO_MAX_PHOTOS));
+    if (list.length > room_) setMsg({ ok: false, text: 'แนบรูปได้ไม่เกิน ' + VIO_MAX_PHOTOS + ' รูป' });
+  };
+  const fromLib = async sel => {
+    setPicking(false); setMsg(null);
+    const keep = photos.filter(p => !p.lib || sel.some(x => x.photo_id === p.lib.photo_id));
+    const add = sel.filter(x => !keep.some(p => p.lib && p.lib.photo_id === x.photo_id));
+    setPhotos(keep.concat(add.map(x => ({ lib: x, src: '' }))).slice(0, VIO_MAX_PHOTOS));
+  };
+  const save = async () => {
+    setMsg(null);
+    if (photos.length < VIO_GOOD_PHOTOS) { const a = await ask({ title: 'มีรูปเพียง ' + photos.length + ' รูป', ok: 'บันทึกเลย', body: html`<p class="small">ควรมีอย่างน้อย ${VIO_GOOD_PHOTOS} รูป เช่น รถทั้งคันพร้อมป้ายจอดรถ และจุดที่จอด</p>` }); if (!a.ok) return; }
+    setBusy(true);
+    try {
+      const b64 = [];
+      for (const p of photos) {
+        const src = p.src || await PL.libFull(p.lib.photo_id);
+        if (!src) throw new Error('เปิดรูป ' + p.lib.photo_id + ' จากคลังรูปไม่ได้ เอารูปนี้ออกแล้วลองอีกครั้ง');
+        b64.push(src.split(',').pop());
+      }
+      const seenText = f.seen.trim() || 'ดูในรูป';
+      const head = !f.serial ? 'รถไม่มีป้าย · ทะเบียนที่พบ ' + seenText + (other ? ' · ทะเบียนนี้ลงไว้กับ ' + other.serial + ' ' + room(other.serial) : '')
+        : 'ทะเบียนที่ลงไว้ ' + (onFile || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + seenText + (seenK && onFile ? (seenK === plateKey(onFile) ? ' (ตรง)' : ' (ไม่ตรง)') : '');
+      const libNote = lib.length ? 'รูปจากคลังรูป ' + lib.map(x => x.photo_id).join(', ') : '';
+      const fields = { serial: f.serial, type: f.type, notes: [head, f.notes.trim(), libNote].filter(Boolean).join(' · '), datetime: thaiWhen(f.when), resolved: 'ไม่' };
+      const j = await call({ action: 'addViolation', fields, photos_b64: b64 });
+      if (!j.ok) throw new Error(errText(j.error, j));
+      setF(blank); setPhotos([]); setMsg({ ok: true, text: 'บันทึกความผิด ' + j.violation_id + ' แล้ว' }); toast('บันทึกความผิด ' + j.violation_id + ' แล้ว');
+      await reload();
+    } catch (e) { setMsg({ ok: false, text: e.message || 'บันทึกไม่สำเร็จ' }); }
+    finally { setBusy(false); }
+  };
+  const can = !busy && f.type && (!serials || f.serial) && (!other_ || f.notes.trim()) && photos.length >= VIO_MIN_PHOTOS;
+  const set = k => e => setF({ ...f, [k]: e.target.value });
+  return html`<details open=${!!open0} style="margin-top:8px" data-vio-form><summary style="cursor:pointer"><b>+ บันทึกความผิด</b></summary>
+    <div class="grid" style="margin-top:8px">
+      <label class="f w2">ป้ายที่เห็น<select value=${f.serial} onChange=${set('serial')}><option value="">${serials ? '— เลือกป้าย —' : 'ไม่มีป้าย / มองไม่เห็นป้าย'}</option>${choices.map(s => html`<option value=${s}>${s}${room(s) ? ' · ' + room(s) : ''}</option>`)}</select></label>
+      <label class="f w2">ประเภทความผิด<select value=${f.type} onChange=${set('type')}><option value="">— เลือก —</option>${VIO_TYPES.map(t => html`<option value=${t}>${t}</option>`)}</select></label>
+      <label class="f">ทะเบียนที่พบ<input class="mono" value=${f.seen} onChange=${set('seen')} placeholder="1กข 1234" /></label>
+      <label class="f">วัน-เวลาที่พบ<input type="datetime-local" value=${f.when} onChange=${set('when')} /></label>
+      <label class="f w4">รายละเอียด${other_ ? ' (ต้องมี)' : ' (ถ้ามี)'}<input value=${f.notes} onChange=${set('notes')} placeholder=${other_ ? 'ระบุว่าเป็นความผิดอะไร' : ''} /></label>
+    </div>
+    <div class="small">${f.serial ? html`ทะเบียนที่ลงไว้กับ ${f.serial}: <b class="mono">${onFile || 'ไม่มีในระบบ'}</b>${seenK && onFile && seenK !== plateKey(onFile) ? html` <span class="pill bad">ไม่ตรงกับทะเบียนที่พบ</span>` : ''}`
+      : other ? html`ทะเบียนนี้ลงไว้กับ <b class="mono">${other.serial}</b> ${room(other.serial)} <button style="padding:2px 8px" onClick=${() => setF({ ...f, serial: other.serial })}>ใช้ป้ายนี้</button>` : ''}
+      ${!f.when ? html`${f.serial || other ? ' · ' : ''}ไม่ใส่วัน-เวลา ระบบใช้เวลาที่บันทึก` : ''}</div>
+    <div style="margin-top:8px"><div class="small"><b>รูปถ่าย</b> (ต้องมีอย่างน้อย ${VIO_MIN_PHOTOS} รูป ควรมี ${VIO_GOOD_PHOTOS} รูป ไม่เกิน ${VIO_MAX_PHOTOS} รูป)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px">${photos.map((p, i) => html`<div key=${p.lib ? p.lib.photo_id : p.src.slice(-24) + i} style="width:128px" data-vio-photo>
+        ${p.lib ? html`<${PL.Thumb} id=${p.lib.photo_id} />` : html`<img src=${p.src} alt=${p.name} style="height:96px;width:128px;object-fit:cover;border-radius:4px;border:1px solid rgba(12,35,64,.18)" />`}
+        <div class="small">${p.lib ? html`คลังรูป <span class="mono">${p.lib.photo_id}</span>` : 'จากเครื่องนี้'}</div>
+        <button style="padding:2px 8px" onClick=${() => setPhotos(photos.filter((_, k) => k !== i))}>เอาออก</button></div>`)}</div>
+      ${photos.length < VIO_MAX_PHOTOS && html`<div class="actions" style="margin-top:6px">
+        <label class="file-btn"><input type="file" accept="image/*" multiple hidden onChange=${e => { addFiles(e.target.files); e.target.value = ''; }} data-vio-upload />อัปโหลดรูปจากเครื่อง</label>
+        <button onClick=${() => setPicking(true)} data-vio-lib>เลือกจากคลังรูป</button></div>`}
+    </div>
+    <div class="actions"><button class="primary" disabled=${!can} onClick=${save}>${busy ? 'กำลังบันทึก…' : 'บันทึกความผิด'}</button>
+      ${!can && !busy && html`<span class="small">${serials && !f.serial ? 'เลือกป้าย' : !f.type ? 'เลือกประเภทความผิด' : other_ && !f.notes.trim() ? 'ใส่รายละเอียดสำหรับ "อื่น ๆ"' : 'ใส่รูปอย่างน้อย ' + VIO_MIN_PHOTOS + ' รูป'}</span>`}</div>
+    <${Msg} m=${msg} />
+    ${picking && html`<${PL.PickMany} hint=${{ plate_number: (f.seen.match(/\d+/g) || []).pop() || (tag && tag.plate_number) || '', room_no: tag && tag.room_no, serial: f.serial }} unitOf=${unitOf}
+      max=${VIO_MAX_PHOTOS - photos.filter(p => !p.lib).length} chosen=${lib} onDone=${fromLib} close=${() => setPicking(false)} />`}
+  </details>`;
 }
 
 // ── Change log: the Access tab, read back. Field keys are shown with the labels used on this page. ──
@@ -559,6 +662,7 @@ function Items({ data, ro, portal, reload, openUnit, unitOf }) {
     <div class="filters"><select value=${state} onChange=${e => setState(e.target.value)}><option value="เปิด">เปิดอยู่</option><option value="ปิด">ปิดแล้ว</option><option value="">ทั้งหมด</option></select>
       <select value=${issue} onChange=${e => setIssue(e.target.value)}><option value="">ทุกเรื่อง</option>${data.lists.priorities.map(p => html`<option value=${p}>${p}</option>`)}</select>
       <span class="small">${list.length} รายการ</span></div>
+    ${!ro && html`<${VioForm} data=${data} reload=${reload} unitOf=${unitOf} />`}
     <div class="list"><table><tr><th>เลขที่</th><th>ห้อง</th><th>เรื่อง</th><th>ประเด็น</th><th>คำตอบ</th><th>สถานะ</th></tr>
       ${list.map(i => html`<tr class="row" onClick=${() => openUnit(i.room_no)}><td class="mono">${i.item_id}</td><td class="nowrap">${unitLabel(unitOf[i.room_no], i.room_no)}</td><td>${i.issue_type}</td><td>${i.question}</td><td>${i.answer}</td><td><span class=${'pill ' + (i.item_state === 'ปิด' ? 'muted' : 'warn')}>${i.item_state}</span></td></tr>`)}
     </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและตอบ ปิดเรื่อง หรือลบ</p></div>`;
@@ -821,6 +925,7 @@ function ViosTab({ data, ro, reload, openUnit, unitOf }) {
   return html`<div class="card">
     <div class="filters"><select value=${state} onChange=${e => setState(e.target.value)}><option value="open">ยังไม่ปิด</option><option value="closed">ปิดเรื่องแล้ว</option><option value="">ทั้งหมด</option></select>
       <span class="small">${list.length} รายการ</span></div>
+    ${!ro && html`<${VioForm} data=${data} reload=${reload} unitOf=${unitOf} />`}
     ${list.length ? list.map(v => html`<div key=${v.violation_id}><${VioRow} v=${v} ro=${ro} reload=${reload} unit=${unitOf[tagRoom[v.serial]]} />
       ${tagRoom[v.serial] && html`<div class="small" style="margin:-4px 0 8px"><a href="#" onClick=${e => { e.preventDefault(); openUnit(tagRoom[v.serial]); }}>เปิด ${unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial])}</a></div>`}</div>`) : html`<p class="small">ไม่มี</p>`}
   </div>`;
