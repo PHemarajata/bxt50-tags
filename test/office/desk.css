@@ -123,6 +123,9 @@ table.log td { font-size: 13px; } s.old { color: #8A94A6; }
   .print-report th, .print-report td { border: 1px solid #C9CFDA; padding: 3px 5px; vertical-align: top; }
   .print-report tr { page-break-inside: avoid; } .print-report tr.has-photo td { border-bottom: none; }
   .print-report tr.pr-photos td { border-top: none; } .print-report .pr-photos img { height: 34mm; width: auto; margin: 0 4px 2px 0; }
+  .print-report h2 { font-size: 12pt; margin: 12px 0 4px; }
+  .print-report .pr-note { border: 1px solid #E8762B; padding: 6px 8px; margin-bottom: 8px; }
+  .print-report table.pr-sum { width: auto; margin-bottom: 6px; } .print-report table.pr-sum th { text-align: left; }
   @page { size: A4 landscape; margin: 10mm; }
 }
 /* Orange ป้าย in one step (17 Dec 2026) */
