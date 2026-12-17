@@ -99,11 +99,17 @@ export function withPlateRead(Base) {
       // A new ป้าย, or back to the scanner, starts a new check. A plate photo taken first (plate-first) belongs to
       // the ป้าย the guard then confirmed, so it stays.
       if (S.plateCam && (prevState.serial !== S.serial || prevState.screen !== S.screen)) this.stopPlateCam();
+      // Plate read on the scan screen: bring the QR step into view (P, 17 Dec 2026: "หลังจากสแกนทะเบียนรถเลื่อนขึ้นสแกนคิวอาร์อัตโนมัติ").
+      if (S.screen === 'scan' && S.pf && S.pf.phase === 'done' && !(prevState.pf && prevState.pf.phase === 'done')) {
+        setTimeout(() => { const el = typeof document !== 'undefined' && document.querySelector('[data-qr-box]'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, 60);
+      }
       if (prevState.serial !== S.serial || (S.screen === 'scan' && prevState.screen !== 'scan')) {
         const keep = S.pr && S.pr.serial === S.serial && S.screen === 'record';
         if ((S.pr && !keep) || S.prDone || S.prBlock || S.prSkip) this.setState({ pr: keep ? S.pr : null, prDone: null, prBlock: false, prSkip: false });
       }
     }
+
+    plateInRegister(read) { const k = P.normPlate(read); return !!k && (this.state.tags || []).some(t => P.normPlate(t.plate) === k); }
 
     plateRec() {
       const S = this.state; if (!S.serial) return null;
@@ -291,9 +297,9 @@ export function withPlateRead(Base) {
     }
 
     // Mismatch: the violation form, like the quick report in offense.js, with the plate photo and the plate seen.
-    reportPlate() {
+    reportPlate(id) {
       const S = this.state, pr = S.pr || {}, rec = this.plateRec() || {};
-      const o = OFFENSES.find(x => x.plate);
+      const o = OFFENSES.find(x => id ? x.id === id : x.plate);
       this.openEdit('vio');
       this.setState(st => ({ form: { ...st.form, type: o.type }, vioPhotos: pr.photo ? [pr.photo] : [], quick: { ...o, registered: regOf(rec) }, seenPlate: pr.read || '', quickMsg: '' }));
     }
@@ -455,8 +461,8 @@ export function withPlateRead(Base) {
       const row = t => { const st = this.status(t); return { serial: t.serial, line: ['ทะเบียน ' + (t.plate || '-'), t.room_no && 'ห้อง ' + t.room_no, t.address_no && 'เลขที่ ' + t.address_no].filter(Boolean).join(' · '), status: st.text, color: st.color, bg: st.bg, open: () => this.go(t.serial),
         report: [...OFFENSES.map(o => ({ label: o.label, pick: () => this.reportFromLookup(t.serial, o) })), { label: 'อื่น ๆ', pick: () => this.reportFromLookup(t.serial, null) }] }; };
       const hits = k.length >= 3 ? tags.filter(t => t.serial && P.normPlate(t.plate) === k) : [];
-      const all = tags.filter(t => t.serial && P.normPlate(t.plate).length >= 3);
-      const near = !hits.length && k.length >= 3 ? P.matchRegistry(k, '', all).closest : [];
+      // No near-match list (P, 17 Dec 2026: "ไม่ต้องเสนอเลขใกล้เคียง"). The plate in the box is looked up as it stands.
+      const near = [];
       view.result = {
         photo: lk.photo || false, read: lk.read, setRead: e => this.setLookupText(e.target.value),
         how: !lk.ocr ? (lk.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : 'อ่านทะเบียนไม่ได้ พิมพ์ทะเบียนที่เห็น หรือสแกนใหม่') : fixed ? 'แก้จากที่ระบบอ่านได้ (' + lk.ocr + ')' : 'ระบบอ่านได้ แก้ได้ถ้าอ่านผิด',
@@ -539,7 +545,9 @@ export function withPlateRead(Base) {
         done: pf && pf.phase === 'done' ? {
           photo: pf.photo || false, read: pf.read, setRead: e => this.setFirstText(e.target.value),
           note: pf.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : !pf.read ? 'อ่านทะเบียนไม่ได้ พิมพ์ทะเบียนที่เห็น หรือถ่ายใหม่' : false,
-          inRegister: !pf.read ? false : (S.tags || []).some(t => P.normPlate(t.plate) && P.normPlate(t.plate) === P.normPlate(pf.read)) ? 'ทะเบียนนี้มีในระบบ' : 'ไม่พบทะเบียนนี้ในระบบ',
+          inRegister: !pf.read ? false : this.plateInRegister(pf.read) ? 'ทะเบียนนี้มีในระบบ' : 'ไม่พบทะเบียนนี้ในระบบ',
+          // Shown in bold green when the plate is in the register (P, 17 Dec 2026).
+          inRegisterOk: !!pf.read && this.plateInRegister(pf.read),
           // Teaching right after the plate scan, before the ป้าย (office only: the script takes letters from the office).
           teach: S.role === 'office' ? { ...this.teachVals(pf, 'pf'), msg: S.pfTeachMsg || false, done: S.pfTeachDone || false } : false,
           serial: S.manual || '', setSerial: e => this.setState({ manual: e.target.value, lookupError: '' }),
@@ -574,7 +582,16 @@ export function withPlateRead(Base) {
             again: () => { this.setState({ teach: null, teachMsg: '' }); this.startPlateCam('teach'); },
           } : false,
           msg: S.teachMsg || false,
-          learned: (P.DIGITS + P.THAI_LETTERS).split('').filter(ch => counts[ch]).map(ch => ({ ch, n: counts[ch] })),
+          learned: (P.DIGITS + P.THAI_LETTERS).split('').filter(ch => counts[ch]).map(ch => ({ ch, n: counts[ch], on: S.teachLook === ch,
+            look: () => this.setState(st => ({ teachLook: st.teachLook === ch ? null : ch })) })),
+          // Review what was taught (P, 17 Dec 2026: "รีวิวตัวอักษรที่สอนไปแล้ว"). Tap a letter to see every shape kept
+          // for it, newest first, and check that each one really is that letter.
+          review: S.teachLook && counts[S.teachLook] ? {
+            ch: S.teachLook,
+            shapes: (this.letters || []).filter(x => x && x.ch === S.teachLook && x.g).reverse().map(x => ({ path: P.glyphPath(x.g), box: '0 0 ' + P.glyphBox(x.g).join(' ') })),
+            note: 'รูปที่ไม่ใช่ตัว ' + S.teachLook + ' จะหลุดออกเองเมื่อสอนตัวนี้ใหม่ครบ 12 รูป (ระบบเก็บ 12 รูปล่าสุดของแต่ละตัว)',
+            close: () => this.setState({ teachLook: null }),
+          } : false,
           exportLetters: (this.letters || []).length ? () => this.exportLetters() : false,
           importLetters: e => this.importLetters(e),
           importing: !!S.teachSaving && !t,
@@ -611,11 +628,8 @@ export function withPlateRead(Base) {
           first: pr.first ? 'ถ่ายทะเบียนก่อน แล้วยืนยันเลขป้าย ' + rec.serial : false,
           how: pr.method === 'สแกนสด' ? 'ระบบอ่านจากกล้อง แก้ได้ถ้าอ่านผิด' : pr.method === 'อ่านจากรูป' ? 'ระบบอ่านจากรูป แก้ได้ถ้าอ่านผิด' : pr.method === 'เลือกจากรายการ' ? 'เลือกจากรายการ' : pr.ocr ? 'แก้จากที่ระบบอ่านได้ (' + pr.ocr + ')' : 'พิมพ์เอง',
           lookText: look.text, lookColor: look.color, lookBg: look.bg,
-          closest: m.result === 'match' ? [] : m.closest.map(x => ({
-            plate: P.prettyPlate(P.normPlate(x.plate)), line: 'ป้าย ' + x.serial + (x.room_no ? ' · ห้อง ' + x.room_no : '') + (x.serial === rec.serial ? ' · ป้ายนี้' : ''),
-            pick: () => this.pickPlate(x.plate),
-          })),
-          hasClosest: m.result !== 'match' && m.closest.length > 0,
+          // No list of near plates (P, 17 Dec 2026). The verdict still says when the read is close to the plate on file.
+          closest: [], hasClosest: false,
           canMatch: m.result === 'match' || m.result === 'near',
           matchLabel: m.result === 'near' ? '✓ ตรง (ดูแล้ว)' : '✓ ยืนยัน ทะเบียนตรง',
           onMatch: () => this.saveCheck('ตรง'),
@@ -628,7 +642,11 @@ export function withPlateRead(Base) {
         toggleSkip: () => this.setState(st => ({ prSkip: !st.prSkip })),
         skips: SKIP_REASONS.map(r => ({ label: r, pick: () => this.saveCheck('ไม่ได้ตรวจ', r) })),
       };
-      return { ...out, plateRead };
+      // The other offense buttons use the plate photo already taken, instead of opening the camera again (P, 17 Dec
+      // 2026: he had to take the photo again after the plate scan).
+      const withPhoto = pr && pr.phase === 'done' && pr.photo && out.quickCheck && Array.isArray(out.quickCheck.others);
+      const quickCheck = withPhoto ? { ...out.quickCheck, othersHead: 'แจ้งเรื่องอื่น (แนบรูปทะเบียนที่ถ่ายไว้แล้ว)', others: out.quickCheck.others.map(o => ({ ...o, tap: () => this.reportPlate(o.id) })) } : out.quickCheck;
+      return { ...out, quickCheck, plateRead };
     }
   };
 }

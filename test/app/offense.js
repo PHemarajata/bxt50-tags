@@ -126,9 +126,11 @@ export function withOffense(Base) {
       if (body && body.action === 'addViolation') {
         const q = this.state.quick, f = body.fields || {}, vp = this.vioPlate();
         const seenText = vp.seen || (vp.none ? 'มองไม่เห็นทะเบียน' : 'ดูในรูป');
-        const head = 'ทะเบียนที่ลงไว้ ' + (vp.registered || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + seenText + (vp.mismatch ? ' (ไม่ตรง)' : vp.same ? ' (ตรง)' : '');
+        // A car with no ป้าย (notag.js) has no plate on file to compare, so no plate check goes with it.
+        const head = vp.noTag ? 'รถไม่มีป้าย · ทะเบียนที่พบ ' + seenText + (vp.onFile ? ' · ทะเบียนนี้ลงไว้กับ' + vp.onFile : '')
+          : 'ทะเบียนที่ลงไว้ ' + (vp.registered || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + seenText + (vp.mismatch ? ' (ไม่ตรง)' : vp.same ? ' (ตรง)' : '');
         body = { ...body, fields: { ...f, notes: [head, String(f.notes || '').trim()].filter(Boolean).join(' · ') } };
-        if ((q && q.plate) || vp.mismatch) body.plate_check = { seen: vp.seen };
+        if (!vp.noTag && ((q && q.plate) || vp.mismatch)) body.plate_check = { seen: vp.seen };
       }
       return super.post(body);
     }
@@ -150,7 +152,8 @@ export function withOffense(Base) {
         onOk: () => this.saveMatch(rec.serial),
         saving: S.plateOk === 'saving:' + rec.serial,
         onMismatch: pick(plateOffense),
-        others: OFFENSES.filter(o => !o.plate).map(o => ({ label: o.label, icon: o.icon, pick: pick(o) })),
+        others: OFFENSES.filter(o => !o.plate).map(o => ({ id: o.id, label: o.label, icon: o.icon, pick: pick(o) })),
+        othersHead: 'แจ้งเรื่องอื่น (เปิดกล้องทันที)',
         msg: S.quickMsg || false,
       } : false;
       const q = S.quick && v.isVioNew ? S.quick : null;
