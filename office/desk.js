@@ -295,6 +295,11 @@ function AddUnit({ data, reload, done }) {
   </div>`;
 }
 
+// The old plate of a ป้าย goes to the Plates history, so ทะเบียนรถในประวัติ keeps it (17 Dec 2026).
+async function keepOldPlate(old, s, reload) {
+  try { const j = await call({ action: 'savePlate', fields: old }); if (!j.ok) throw new Error(errText(j.error, j)); await reload(); }
+  catch (e) { s.setMsg({ ok: false, text: 'บันทึกป้ายแล้ว แต่เก็บทะเบียนเดิม ' + plateText(old) + ' ไว้ในประวัติไม่สำเร็จ (' + e.message + ') เพิ่มเองได้ที่ทะเบียนรถที่มีในประวัติของห้องนี้' }); }
+}
 const TAG_KEYS = ['tag_status', 'plate_letters', 'plate_number', 'plate_province', 'plate_temporary', 'make', 'model', 'colour', 'fuel', 'issue_date', 'expiry_date', 'previous_serial', 'parking_rent_baht', 'parking_rent_start', 'second_vehicle_fee_paid_through', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
 const pickTag = t => Object.fromEntries(TAG_KEYS.map(k => [k, t[k] || '']));
 function TagForm({ tag, data, ro, reload }) {
@@ -311,7 +316,10 @@ function TagForm({ tag, data, ro, reload }) {
         body: html`<p>ป้ายนี้จะไม่ใช้งานอีก รปภ. สแกนแล้วจะเห็นว่าป้ายใช้ไม่ได้ และห้อง ${unitLabel({ room_no: tag.room_no, address_no: tag.address_no })} ออกป้ายใหม่ได้</p>` });
       if (!a.ok) return;
     }
-    s.save({ action: 'updateTag', serial: tag.serial, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกป้าย ' + tag.serial + ' แล้ว');
+    const old = ['plate_letters', 'plate_number', 'plate_province'].some(k => changed.indexOf(k) >= 0) && String(tag.plate_number || '').trim() ? { room_no: tag.room_no, plate_letters: tag.plate_letters || '', plate_number: tag.plate_number || '', plate_province: tag.plate_province || '',
+      vehicle_class: car ? 'รถยนต์' : 'จักรยานยนต์', plate_state: 'ถอดออกแล้ว', source: 'ทะเบียนเดิมของป้าย ' + tag.serial, removed_on: today() } : null;
+    const j = await s.save({ action: 'updateTag', serial: tag.serial, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกป้าย ' + tag.serial + ' แล้ว' + (old ? ' เก็บทะเบียนเดิม ' + plateText(old) + ' ไว้ในประวัติ' : ''));
+    if (j && old) keepOldPlate(old, s, reload);
   };
   return html`<div class=${'tag' + (isOR ? ' or' : '') + (held(tag) ? '' : ' off')}>
     <div class="head"><b class="mono" style="font-size:15px">${tag.serial}</b><span class="small">${TYPE_TH[ty] || ty}</span>
@@ -878,19 +886,41 @@ function AddSerials({ data, reload }) {
     <div class="actions"><button class="accent" disabled=${s.busy || !ty || !(+n >= 1 && +n <= 20)} onClick=${go}>เพิ่มเลขป้าย</button></div>
     <${Msg} m=${s.msg} /></div>`;
 }
+// Every plate the office knows (17 Dec 2026, P: the list was not up to date as records changed).
+// Plates on ป้าย come straight from Tags, so an edit shows at once. History rows say when the plate is now on a ป้าย.
+const rowPlateKey = p => (String(p.plate_letters || '') + String(p.plate_number || '')).replace(/[\s\-·.]/g, '') || String(p.plate || '').replace(/[\s\-·.]/g, '');
+const ON_TAG = 'อยู่บนป้าย';
+function plateRows(data) {
+  const onTag = {};
+  const tagRows = data.tags.filter(t => String(t.plate_number || t.plate || '').trim()).map(t => {
+    const r = { kind: 'tag', t, room_no: t.room_no, plate_letters: t.plate_letters, plate_number: t.plate_number, plate: t.plate, plate_province: t.plate_province,
+      vehicle_class: t.vehicle_class || (type(t)[0] === 'C' || type(t) === 'OR' ? 'รถยนต์' : 'จักรยานยนต์'), plate_state: ON_TAG, date: t.updated_at || t.issue_date || '' };
+    if (held(t)) onTag[rowPlateKey(r)] = t;
+    return r;
+  });
+  const hist = data.plates.map(p => ({ kind: 'hist', p, room_no: p.room_no, plate_letters: p.plate_letters, plate_number: p.plate_number, plate_province: p.plate_province,
+    vehicle_class: p.vehicle_class, plate_state: p.plate_state, source: p.source, date: p.removed_on || p.recorded_at || '', now: onTag[rowPlateKey(p)] || null }));
+  return tagRows.concat(hist);
+}
 function PlatesTab({ data, openUnit, unitOf }) {
   const [q, setQ] = useState(''), [st, setSt] = useState('');
+  const all = useMemo(() => plateRows(data), [data]);
   const ql = q.trim().toLowerCase().replace(/\s+/g, '');
-  const list = data.plates.filter(p => (!st || p.plate_state === st) && (!ql || [plateText(p), unitLabel(unitOf[p.room_no], p.room_no), p.source].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
-    .sort((a, b) => houseNo((unitOf[a.room_no] || {}).address_no) - houseNo((unitOf[b.room_no] || {}).address_no));
-  return html`<div class="card">
-    <div class="filters"><input placeholder="ค้นหา ทะเบียน ห้อง บ้านเลขที่" value=${q} onChange=${e => setQ(e.target.value)} />
-      <select value=${st} onChange=${e => setSt(e.target.value)}><option value="">ทุกสถานะ</option>${data.lists.plate_states.map(x => html`<option value=${x}>${x}</option>`)}</select>
+  const list = all.filter(r => (!st || r.plate_state === st || (st === 'now' && r.now)) && (!ql || [plateText(r), unitLabel(unitOf[r.room_no], r.room_no), r.source || '', r.t ? r.t.serial : ''].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
+    .sort((a, b) => houseNo((unitOf[a.room_no] || {}).address_no) - houseNo((unitOf[b.room_no] || {}).address_no) || (a.kind === b.kind ? 0 : a.kind === 'tag' ? -1 : 1));
+  const nNow = all.filter(r => r.now).length;
+  const stateCell = r => r.kind === 'tag'
+    ? html`<span class=${'pill ' + (held(r.t) ? 'ok' : 'muted')}>${ON_TAG} ${r.t.serial}</span><span class="small">${r.t.tag_status || 'ยังไม่ออก'}</span>`
+    : html`<span class=${'pill ' + (r.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${r.plate_state}</span>${r.now && html`<div class="small warn-text" data-plate-now>ตอนนี้อยู่บนป้าย ${r.now.serial} ${r.now.room_no !== r.room_no ? unitLabel(unitOf[r.now.room_no], r.now.room_no) : ''}</div>`}`;
+  return html`<div class="card" data-plates>
+    <div class="filters"><input placeholder="ค้นหา ทะเบียน ป้าย ห้อง บ้านเลขที่" value=${q} onChange=${e => setQ(e.target.value)} />
+      <select value=${st} onChange=${e => setSt(e.target.value)} data-plates-state><option value="">ทุกสถานะ</option><option value=${ON_TAG}>${ON_TAG}</option>${data.lists.plate_states.map(x => html`<option value=${x}>${x}</option>`)}
+        ${nNow ? html`<option value="now">ในประวัติแต่ตอนนี้อยู่บนป้าย (${nNow})</option>` : ''}</select>
       <span class="small">${list.length} ทะเบียน</span></div>
-    <div class="list"><table><tr><th>ทะเบียน</th><th>ห้อง</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่ถอดออก</th></tr>
-      ${list.map(p => html`<tr class="row" onClick=${() => openUnit(p.room_no)}><td class="mono">${plateText(p)}</td><td class="nowrap">${unitLabel(unitOf[p.room_no], p.room_no)}</td><td>${p.vehicle_class}</td>
-        <td><span class=${'pill ' + (p.plate_state === 'สติ๊กเกอร์เก่า' ? 'warn' : 'muted')}>${p.plate_state}</span></td><td class="small">${p.source}</td><td>${p.removed_on}</td></tr>`)}
-    </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและแก้ไขหรือลบทะเบียน</p></div>`;
+    <div class="list"><table><tr><th>ทะเบียน</th><th>ห้อง</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่</th></tr>
+      ${list.map((r, i) => html`<tr class="row" key=${(r.t ? r.t.serial : 'p' + r.p._row) + i} data-plate-row=${r.kind} onClick=${() => openUnit(r.room_no)}><td class="mono">${plateText(r)}</td><td class="nowrap">${unitLabel(unitOf[r.room_no], r.room_no)}</td><td>${r.vehicle_class || ''}</td>
+        <td>${stateCell(r)}</td><td class="small">${r.kind === 'tag' ? 'ข้อมูลป้าย' : r.source}</td><td class="small">${r.kind === 'tag' ? (r.date ? 'แก้ไขล่าสุด ' + r.date : '') : r.p.removed_on ? 'ถอดออก ' + r.p.removed_on : r.date}</td></tr>`)}
+    </table></div><p class="small">ทะเบียนบนป้ายมาจากข้อมูลป้ายโดยตรง แก้ที่ป้ายแล้วรายการนี้เปลี่ยนตาม เมื่อเปลี่ยนทะเบียนบนป้าย ทะเบียนเดิมจะเก็บไว้ในประวัติให้เอง คลิกแถวเพื่อเปิดห้องนั้น</p></div>`;
 }
 function ViosTab({ data, ro, reload, openUnit, unitOf, scriptV }) {
   const [state, setState] = useState('open'), [kind, setKind] = useState(''), [q, setQ] = useState('');
