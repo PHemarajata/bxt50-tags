@@ -235,6 +235,11 @@ ${when(v.isScan, () => html`
       <label data-no-tag-photo style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:6px;padding:8px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;text-align:center">
         ${v.plateFirst.noTagBusy || 'รถไม่มีป้าย แจ้งเลย (ถ่ายรูปทะเบียน)'}
         <input type="file" accept="image/*" capture="environment" onChange=${v.plateFirst.noTagPhoto} style="display:none" />
+      </label>`)}
+    ${when(v.plateFirst.noPlatePhoto, () => html`
+      <label data-no-plate-photo style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:6px;padding:8px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;text-align:center;margin-top:-6px">
+        ไม่มีทะเบียน ไม่มีป้าย แจ้งเลย (ถ่ายรูปรถ)
+        <input type="file" accept="image/*" capture="environment" onChange=${v.plateFirst.noPlatePhoto} style="display:none" />
       </label>`)}`)}
   ${when(v.plateFirst && v.plateFirst.active, () => html`
     <div style="background:#fff;border:2px solid #E8762B;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
@@ -899,8 +904,18 @@ ${when(v.isEdit, () => html`
         ${when(v.quickForm.verdict, () => html`<div data-plate-verdict style="font-size:14px;font-weight:800;color:${v.quickForm.verdictColor}">${v.quickForm.verdict}</div>`)}
         <button onClick=${v.quickForm.toggleNone} role="checkbox" aria-checked=${v.quickForm.seenNone ? 'true' : 'false'} data-seen-none style="display:flex;align-items:center;gap:8px;background:transparent;border:0;padding:4px 0;cursor:pointer;color:#0C2340;font-size:14px;text-align:left">
           <span style="width:22px;height:22px;border:2px solid #0C2340;border-radius:4px;display:flex;align-items:center;justify-content:center;background:${v.quickForm.seenNone ? '#0C2340' : '#fff'};color:#fff;font-weight:800">${v.quickForm.seenNone ? '✓' : ''}</span>
-          มองไม่เห็นทะเบียน (ถูกบังหรือไม่มีแผ่นทะเบียน)
+          ${v.quickForm.noneLabel || 'มองไม่เห็นทะเบียน (ถูกบังหรือไม่มีแผ่นทะเบียน)'}
         </button>
+        ${when(v.quickForm.vehicle, () => html`
+          <div data-vehicle-pick style="display:flex;flex-direction:column;gap:8px">
+            <div style="font-size:12px;color:#5B6B85">ประเภทรถ</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">${each(v.quickForm.vehicle.kinds, k => html`
+              <button onClick=${k.pick} data-kind=${k.label} aria-pressed=${k.on ? 'true' : 'false'} style="background:${k.on ? '#0C2340' : '#fff'};color:${k.on ? '#fff' : '#0C2340'};border:1px solid #0C2340;border-radius:99px;padding:8px 14px;font-size:15px;font-weight:700;cursor:pointer;min-height:44px">${k.label}</button>`)}</div>
+            <div style="font-size:12px;color:#5B6B85">สีรถ</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">${each(v.quickForm.vehicle.colors, c => html`
+              <button onClick=${c.pick} data-color=${c.label} aria-pressed=${c.on ? 'true' : 'false'} style="background:${c.on ? '#0C2340' : '#fff'};color:${c.on ? '#fff' : '#0C2340'};border:1px solid #0C2340;border-radius:99px;padding:6px 12px;font-size:14px;font-weight:700;cursor:pointer;min-height:40px">${c.label}</button>`)}</div>
+            <div style="font-size:12px;color:#5B6B85">${v.quickForm.vehicle.note}</div>
+          </div>`)}
         ${when(v.quickForm.need, () => html`<div style="font-size:13px;font-weight:700;color:#B3261E">${v.quickForm.need}</div>`)}`)}
     </div>`)}
   ${each(v.sections, sec => html`
