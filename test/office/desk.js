@@ -468,7 +468,7 @@ function ItemPhotos({ item, ro, reload, unitOf }) {
   const s = useSaver(reload);
   const [picking, setPicking] = useState(false), [big, setBig] = useState(''), [busy, setBusy] = useState(false);
   const room = ITEM_MAX_PHOTOS - ids.length;
-  const saveIds = (next, text) => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, photo_ids: next.join(', ') } }, text);
+  const saveIds = async (next, text) => { const j = await s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, photo_ids: next.join(', ') } }, text); PL.loadLib(true); return j; };
   const upload = async list => {
     const files = [...list].filter(x => /^image\//.test(x.type));
     if (!files.length) return;
