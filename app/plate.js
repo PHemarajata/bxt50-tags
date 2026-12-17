@@ -126,7 +126,7 @@ export function withPlateRead(Base) {
       try {
         const r = await readPlateFromFile(f, isMoto(serial), this.letters);
         if (this.state.serial !== serial) return;
-        this.setState({ pr: { serial, phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
+        this.setState({ pr: { serial, phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, reads: r.reads, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
       } catch (err) {
         // The photo still counts: the guard can type the plate.
         let photo = '';
@@ -239,22 +239,29 @@ export function withPlateRead(Base) {
         // The ป้าย is not known yet, so look for a car's single row and a motorcycle's two rows together.
         let r = await readPlateFromFile(f, 'auto', this.letters);
         if (!r.norm) { const m = await readPlateFromFile(f, true, this.letters); if (m.norm) r = m; }
-        this.setState({ pf: { phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
+        this.setState({ pf: { phase: 'done', photo: r.photo, read: r.norm ? r.plate : '', ocr: r.norm ? r.plate : '', found: r.found, glyphs: r.glyphs, reads: r.reads, method: r.norm ? 'อ่านจากรูป' : 'พิมพ์เอง' } });
       } catch (err) {
         let photo = '';
         try { photo = (await photoAndPixels(f)).photo; } catch (e2) {}
         this.setState({ pf: { phase: 'done', photo, read: '', ocr: '', method: 'พิมพ์เอง', failed: true } });
       }
     }
+    // A violation opened on a ป้าย whose plate was just read starts with that plate in the seen-plate box.
+    openEdit(kind, ...rest) {
+      const r = super.openEdit(kind, ...rest);
+      const S = this.state, pr = S.pr;
+      if (kind === 'vio' && pr && pr.serial === S.serial && pr.read) this.setState({ seenPlate: pr.read });
+      return r;
+    }
     setFirstText(val) {
-      this.setState(st => ({ pf: st.pf && { ...st.pf, read: val, method: st.pf.ocr && P.normPlate(val) === P.normPlate(st.pf.ocr) ? (st.pf.method === 'สแกนสด' ? 'สแกนสด' : 'อ่านจากรูป') : 'พิมพ์เอง' }, lookupError: '' }));
+      this.setState(st => ({ pf: st.pf && { ...st.pf, taught: false, read: val, method: st.pf.ocr && P.normPlate(val) === P.normPlate(st.pf.ocr) ? (st.pf.method === 'สแกนสด' ? 'สแกนสด' : 'อ่านจากรูป') : 'พิมพ์เอง' }, lookupError: '' }));
     }
     go(serial, ...rest) {
       const pf = this.state.pf;
       if (pf && pf.phase !== 'done') return false;
       if (pf && P.normPlate(pf.read).length < 2) { this.setState({ lookupError: 'พิมพ์ทะเบียนรถที่เห็นก่อน แล้วจึงสแกนหรือพิมพ์เลขป้าย' }); return false; }
       const r = super.go(serial, ...rest);
-      if (r !== false && pf) this.setState(st => ({ pr: { ...pf, serial: st.serial, first: true }, pf: null }));
+      if (r !== false && pf) this.setState(st => ({ pr: { ...pf, serial: st.serial, first: true }, pf: null, pfTeachMsg: '', pfTeachDone: '' }));
       return r;
     }
 
@@ -342,7 +349,7 @@ export function withPlateRead(Base) {
     // never taught as right.
     openLookup() {
       if (this.stopCam) this.stopCam();
-      this.setState({ screen: 'lookup', serial: null, lk: null, lkMsg: '', lkDone: '' }, () => this.startPlateCam('lk'));
+      this.setState({ screen: 'lookup', serial: null, lk: null, lkMsg: '', lkDone: '', lkSerial: '', pf: null }, () => this.startPlateCam('lk'));
     }
     async onLookupPhoto(e) {
       const f = e.target.files && e.target.files[0]; e.target.value = '';
@@ -359,19 +366,40 @@ export function withPlateRead(Base) {
       }
     }
     setLookupText(val) { this.setState(st => ({ lk: st.lk && { ...st.lk, read: val, taught: false }, lkMsg: '', lkDone: '' })); }
-    async saveLookupTeach() {
-      const S = this.state, lk = S.lk;
-      if (!lk || S.teachSaving) return;
-      const letters = P.fixSamples(lk.glyphs, lk.read);
+    // Teach the reader from a plate just read, before anything else is done with it (P, 17 Dec 2026: "send feedback to
+    // train misread plates immediately after scanning before checking QR Or recording violations"). key is 'lk' (the
+    // lookup) or 'pf' (plate first). Only the letter shapes are sent, labelled from the plate in the box.
+    async teachFrom(key) {
+      const S = this.state, rd = S[key], msg = key === 'lk' ? 'lkMsg' : 'pfTeachMsg', done = key === 'lk' ? 'lkDone' : 'pfTeachDone';
+      if (!rd || S.teachSaving) return;
+      const letters = P.fixSamples(rd.glyphs, rd.read);
       if (!letters.length) return;
-      this.setState({ teachSaving: true, lkMsg: '' });
+      this.setState({ teachSaving: true, [msg]: '' });
       try {
         const j = await this.post({ action: 'teachLetters', letters });
         if (j && j.ok) {
           this.letters = [...(this.letters || []), ...letters];
-          this.setState(st => ({ teachSaving: false, lk: st.lk && { ...st.lk, taught: true }, lkDone: 'สอนแล้ว ' + letters.length + ' ตัว: ' + letters.map(x => x.ch).join(' ') }));
-        } else this.setState({ teachSaving: false, lkMsg: (j && j.error) || 'บันทึกไม่สำเร็จ ลองอีกครั้ง' });
-      } catch (e) { this.setState({ teachSaving: false, lkMsg: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
+          this.setState(st => ({ teachSaving: false, [key]: st[key] && { ...st[key], taught: true }, [done]: 'สอนแล้ว ' + letters.length + ' ตัว: ' + letters.map(x => x.ch).join(' ') }));
+        } else this.setState({ teachSaving: false, [msg]: (j && j.error) || 'บันทึกไม่สำเร็จ ลองอีกครั้ง' });
+      } catch (e) { this.setState({ teachSaving: false, [msg]: 'บันทึกไม่สำเร็จ ลองอีกครั้ง' }); }
+    }
+    saveLookupTeach() { return this.teachFrom('lk'); }
+    // What the teach block shows for a plate read rd: the shapes with the letter each would be taught as, a note, and
+    // whether saving is allowed. Saving is allowed only when the plate was fixed by hand or is exactly a registered
+    // plate, so a wrong read is never taught as right.
+    teachVals(rd, key) {
+      const S = this.state, k = P.normPlate(rd.read), fixed = !!k && k !== P.normPlate(rd.ocr);
+      const inReg = k.length >= 3 && (S.tags || []).some(t => P.normPlate(t.plate) === k);
+      const learn = P.fixSamples(rd.glyphs, rd.read), cutN = (rd.glyphs || []).filter(Boolean).length;
+      const canTeach = !rd.taught && learn.length > 0 && (fixed || inReg);
+      return {
+        cuts: rd.taught ? [] : learn.map(x => ({ path: P.glyphPath(x.g), box: '0 0 ' + P.glyphBox(x.g).join(' '), ch: x.ch })),
+        teachNote: !cutN || rd.taught ? false : !learn.length ? 'ตัวอักษรที่ตัดได้ ' + cutN + ' รูป ไม่ตรงกับทะเบียนในช่อง แก้ทีละตัวในหน้าสอนตัวอักษร'
+          : !canTeach ? 'ถ้าระบบอ่านผิด แก้ทะเบียนในช่องให้ถูก แล้วบันทึกเพื่อสอนตัวอ่าน' : fixed ? 'ระบบจะจำรูปตัวอักษรตามทะเบียนที่แก้' : 'ทะเบียนตรงกับในระบบ บันทึกรูปตัวอักษรไว้สอนตัวอ่านได้',
+        canTeach, teach: () => this.teachFrom(key),
+        teachLabel: S.teachSaving ? 'กำลังบันทึก…' : 'บันทึกเพื่อสอนตัวอ่าน',
+        toTeach: cutN && !learn.length ? () => this.toTeachScreen(rd) : false,
+      };
     }
     // Report a violation from the lookup (P, 16 Dec 2026: "I need this function to also be able to report
     // violations"). It goes on the ป้าย found for the plate, with the lookup photo as the first photo, through the same
@@ -384,14 +412,34 @@ export function withPlateRead(Base) {
       const registered = regOf(rec);
       this.setState({ serial }, () => {
         this.openEdit('vio');
-        this.setState(st => ({ form: o ? { ...st.form, type: o.type } : st.form, vioPhotos: lk.photo ? [lk.photo] : [], quick: o ? { ...o, registered } : null, seenPlate: '', quickMsg: '' }));
+        this.setState(st => ({ form: o ? { ...st.form, type: o.type } : st.form, vioPhotos: lk.photo ? [lk.photo] : [], quick: o ? { ...o, registered } : null, seenPlate: lk.read || '', seenNone: false, quickMsg: '' }));
       });
     }
     // The cut-outs don't line up with the fixed plate: open them on the teach screen, one box per cut-out.
-    lookupToTeach() {
-      const lk = this.state.lk; if (!lk) return;
-      const cuts = (lk.glyphs || []).map((gl, i) => ({ gl, ch: (lk.reads || [])[i] || '' })).filter(c => c.gl);
-      this.setState({ screen: 'teach', teach: { phase: 'done', plate: lk.ocr || '', cuts }, teachMsg: '', teachDone: '' });
+    toTeachScreen(rd) {
+      if (!rd) return;
+      this.stopPlateCam(); if (this.stopCam) this.stopCam();
+      const cuts = (rd.glyphs || []).map((gl, i) => ({ gl, ch: (rd.reads || [])[i] || '' })).filter(c => c.gl);
+      this.setState({ screen: 'teach', pf: null, teach: { phase: 'done', plate: rd.ocr || '', cuts }, teachMsg: '', teachDone: '' });
+    }
+    lookupToTeach() { this.toTeachScreen(this.state.lk); }
+    // The ป้าย number typed from the windshield, when its QR can't be scanned (P, 17 Dec 2026: "report the tag number
+    // manually since sometimes the QR is obscured or beneath a very dark windshield. So the same process or workflow as
+    // if we were scanning the QR first"). The plate read becomes the plate-first read, and the ป้าย opens with the plate
+    // card comparing the two, exactly as after a QR scan.
+    checkFromLookup() {
+      const S = this.state, lk = S.lk, serial = String(S.lkSerial || '').trim();
+      if (!lk || lk.phase !== 'done') return;
+      if (!serial) { this.setState({ lkMsg: 'พิมพ์เลขป้ายที่เห็นบนรถก่อน' }); return; }
+      if (P.normPlate(lk.read).length < 2) { this.setState({ lkMsg: 'พิมพ์ทะเบียนรถที่เห็นก่อน แล้วจึงพิมพ์เลขป้าย' }); return; }
+      const pf = { phase: 'done', photo: lk.photo || '', read: lk.read, ocr: lk.ocr || '', found: lk.found, glyphs: lk.glyphs, reads: lk.reads, taught: lk.taught,
+        method: lk.ocr && P.normPlate(lk.read) === P.normPlate(lk.ocr) ? (lk.method || 'อ่านจากรูป') : 'พิมพ์เอง' };
+      this.stopPlateCam();
+      this.setState({ pf, lookupError: '' }, () => {
+        const r = this.go(serial);
+        if (r === false) this.setState(st => ({ pf: null, lkMsg: st.lookupError || 'ไม่พบเลขป้ายนี้ในทะเบียน', lookupError: '' }));
+        else this.setState({ lk: null, lkSerial: '' });
+      });
     }
     lookupVals(S) {
       const lk = S.lk, tags = S.tags || [];
@@ -405,26 +453,21 @@ export function withPlateRead(Base) {
       if (!lk || lk.phase !== 'done') return view;
       const k = P.normPlate(lk.read), fixed = !!k && k !== P.normPlate(lk.ocr);
       const row = t => { const st = this.status(t); return { serial: t.serial, line: ['ทะเบียน ' + (t.plate || '-'), t.room_no && 'ห้อง ' + t.room_no, t.address_no && 'เลขที่ ' + t.address_no].filter(Boolean).join(' · '), status: st.text, color: st.color, bg: st.bg, open: () => this.go(t.serial),
-        report: [...OFFENSES.filter(o => !o.plate).map(o => ({ label: o.label, pick: () => this.reportFromLookup(t.serial, o) })), { label: 'อื่น ๆ', pick: () => this.reportFromLookup(t.serial, null) }] }; };
+        report: [...OFFENSES.map(o => ({ label: o.label, pick: () => this.reportFromLookup(t.serial, o) })), { label: 'อื่น ๆ', pick: () => this.reportFromLookup(t.serial, null) }] }; };
       const hits = k.length >= 3 ? tags.filter(t => t.serial && P.normPlate(t.plate) === k) : [];
       const all = tags.filter(t => t.serial && P.normPlate(t.plate).length >= 3);
       const near = !hits.length && k.length >= 3 ? P.matchRegistry(k, '', all).closest : [];
-      const learn = P.fixSamples(lk.glyphs, lk.read), cutN = (lk.glyphs || []).filter(Boolean).length;
-      const canTeach = !lk.taught && learn.length > 0 && (fixed || hits.length > 0);
       view.result = {
         photo: lk.photo || false, read: lk.read, setRead: e => this.setLookupText(e.target.value),
         how: !lk.ocr ? (lk.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : 'อ่านทะเบียนไม่ได้ พิมพ์ทะเบียนที่เห็น หรือสแกนใหม่') : fixed ? 'แก้จากที่ระบบอ่านได้ (' + lk.ocr + ')' : 'ระบบอ่านได้ แก้ได้ถ้าอ่านผิด',
         hits: hits.map(row), hitHead: hits.length ? 'พบในระบบ ' + hits.length + ' ป้าย' : false,
         none: k.length >= 3 && !hits.length ? 'ไม่พบทะเบียนนี้ในระบบ' : false,
-        noneNote: k.length >= 3 && !hits.length ? 'แจ้งความผิดได้เมื่อรถมีป้ายในระบบ ถ้าอ่านผิด แก้ทะเบียนในช่องก่อน' : false,
+        noneNote: k.length >= 3 && !hits.length ? 'ถ้าอ่านผิด แก้ทะเบียนในช่องก่อน ถ้ารถมีป้าย พิมพ์เลขป้ายที่เห็นด้านล่าง ระบบจะเทียบทะเบียนกับป้ายให้' : false,
         near: near.map(x => ({ plate: P.prettyPlate(P.normPlate(x.plate)), line: 'ป้าย ' + x.serial + (x.room_no ? ' · ห้อง ' + x.room_no : ''), pick: () => this.setLookupText(P.prettyPlate(P.normPlate(x.plate))) })),
-        // The shapes and the letter each one would be taught as, so the office sees what is saved.
-        cuts: learn.map(x => ({ path: P.glyphPath(x.g), box: '0 0 ' + P.glyphBox(x.g).join(' '), ch: x.ch })),
-        teachNote: !cutN ? false : lk.taught ? false : !learn.length ? 'ตัวอักษรที่ตัดได้ ' + cutN + ' รูป ไม่ตรงกับทะเบียนในช่อง แก้ทีละตัวในหน้าสอนตัวอักษร'
-          : !canTeach ? 'ถ้าระบบอ่านผิด แก้ทะเบียนในช่องให้ถูก แล้วบันทึกเพื่อสอนตัวอ่าน' : fixed ? 'ระบบจะจำรูปตัวอักษรตามทะเบียนที่แก้' : 'ทะเบียนตรงกับในระบบ บันทึกรูปตัวอักษรไว้สอนตัวอ่านได้',
-        canTeach, teach: () => this.saveLookupTeach(),
-        teachLabel: S.teachSaving ? 'กำลังบันทึก…' : 'บันทึกเพื่อสอนตัวอ่าน',
-        toTeach: cutN && !learn.length ? () => this.lookupToTeach() : false,
+        // Teaching comes right under the plate, before the ป้าย and the reports.
+        ...this.teachVals(lk, 'lk'),
+        serial: S.lkSerial || '', setSerial: e => this.setState({ lkSerial: e.target.value, lkMsg: '' }),
+        serialKey: e => { if (e.key === 'Enter') this.checkFromLookup(); }, checkSerial: () => this.checkFromLookup(),
         again: () => { this.setState({ lk: null, lkMsg: '', lkDone: '' }); this.startPlateCam('lk'); },
       };
       return view;
@@ -463,10 +506,13 @@ export function withPlateRead(Base) {
 
     async post(body) {
       const S = this.state, pr = S.pr;
-      if (body && body.action === 'addViolation' && S.quick && S.quick.plate && pr && pr.serial === S.serial) body = { ...body, plate_read: { read: pr.ocr || '', method: pr.method || '' } };
+      const isVio = body && body.action === 'addViolation';
+      // A violation on the ป้าย whose plate was just read: say how the plate was read, for the ไม่ตรง check that may go with it.
+      if (isVio && pr && pr.serial === S.serial && pr.ocr) body = { ...body, plate_read: { read: pr.ocr || '', method: pr.method || '' } };
+      const mismatch = isVio && ((S.quick && S.quick.plate) || this.vioPlate().mismatch);
       const j = await super.post(body);
       if (body && body.action === 'data' && j && j.ok && Array.isArray(j.letters)) this.letters = j.letters;
-      if (body && body.action === 'addViolation' && j && j.ok && S.quick && S.quick.plate) this.setState({ prDone: 'ไม่ตรง', prBlock: false });
+      if (mismatch && j && j.ok && pr && pr.serial === S.serial) this.setState({ prDone: 'ไม่ตรง', prBlock: false });
       return j;
     }
 
@@ -487,15 +533,19 @@ export function withPlateRead(Base) {
       out.plateFirst = canFirst ? {
         onPhoto: e => this.onPlateFirst(e),
         live: () => this.startPlateCam('pf'),
-        rescan: () => { this.setState({ pf: null }); this.startPlateCam('pf'); },
+        rescan: () => { this.setState({ pf: null, pfTeachMsg: '', pfTeachDone: '' }); this.startPlateCam('pf'); },
         active: !!pf,
         busy: pf && pf.phase !== 'done' ? (pf.phase === 'loading' ? 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…' : 'กำลังอ่านทะเบียนจากรูป…') : false,
         done: pf && pf.phase === 'done' ? {
           photo: pf.photo || false, read: pf.read, setRead: e => this.setFirstText(e.target.value),
           note: pf.failed ? 'อ่านจากรูปไม่ได้ในเครื่องนี้ พิมพ์ทะเบียนที่เห็น' : !pf.read ? 'อ่านทะเบียนไม่ได้ พิมพ์ทะเบียนที่เห็น หรือถ่ายใหม่' : false,
           inRegister: !pf.read ? false : (S.tags || []).some(t => P.normPlate(t.plate) && P.normPlate(t.plate) === P.normPlate(pf.read)) ? 'ทะเบียนนี้มีในระบบ' : 'ไม่พบทะเบียนนี้ในระบบ',
+          // Teaching right after the plate scan, before the ป้าย (office only: the script takes letters from the office).
+          teach: S.role === 'office' ? { ...this.teachVals(pf, 'pf'), msg: S.pfTeachMsg || false, done: S.pfTeachDone || false } : false,
+          serial: S.manual || '', setSerial: e => this.setState({ manual: e.target.value, lookupError: '' }),
+          serialKey: e => { if (e.key === 'Enter') this.go(S.manual); }, checkSerial: () => this.go(S.manual),
         } : false,
-        cancel: () => this.setState({ pf: null, lookupError: '' }),
+        cancel: () => this.setState({ pf: null, lookupError: '', pfTeachMsg: '', pfTeachDone: '' }),
       } : false;
       // While a plate-first check waits for its ป้าย, the ป้าย has to come from the QR or the number on it,
       // not from a search by plate.

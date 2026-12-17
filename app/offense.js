@@ -13,6 +13,8 @@
 // The rule of at least 2 photos per event (registry.js and the Apps Script) still applies to every type.
 // ─────────────────────────────────────────────────────────────────────────────
 import { LISTS } from './logic.js';
+import { normPlate } from './plate-core.js';
+import { keepPhotos } from './keep.js';
 
 export const OFFENSES = [
   { id: 'plate', label: 'ทะเบียนไม่ตรง', type: 'ทะเบียนรถไม่ตรงกับที่ลงทะเบียน', icon: 'id-card', plate: true,
@@ -41,6 +43,39 @@ async function shrink(file) {
 
 export function withOffense(Base) {
   return class extends Base {
+    // Every new violation starts with an empty seen-plate box. The plate screens fill it from their read after this.
+    openEdit(kind, ...rest) {
+      const r = super.openEdit(kind, ...rest);
+      if (kind === 'vio') this.setState({ seenPlate: '', seenNone: false, vioKept: 0, vioKeptHow: '' });
+      return r;
+    }
+
+    // Every violation carries the plate (P, 17 Dec 2026: "Violations should always include unmatch plate and reporting
+    // what was seen and photos"). The person reporting types the plate seen on the car, or ticks that it could not be
+    // seen. When the plate seen is not the one on file, a ไม่ตรง plate check goes with the violation, whatever the
+    // offense, so the list of plate checks shows it too. Returns { seen, none, registered, mismatch }.
+    vioPlate() {
+      const S = this.state, rec = this.record(S.serial) || {};
+      const seen = String(S.seenPlate || '').trim(), none = !seen && !!S.seenNone;
+      const regPlate = rec.plate || [rec.plate_letters, rec.plate_number].filter(Boolean).join(' ');
+      const k = normPlate(seen), r = normPlate(regPlate);
+      return { seen, none, registered: [regPlate, rec.plate_province].filter(Boolean).join(' '), mismatch: !!k && k !== r, same: !!k && k === r };
+    }
+
+    // The button that keeps a copy of the report photos on the phone (keep.js).
+    async keepVioPhotos() {
+      const photos = this.state.vioPhotos || [];
+      if (!photos.length) return;
+      const r = await keepPhotos(photos, this.state.serial);
+      this.setState({ vioKept: r === 'shared' || r === 'downloaded' ? photos.length : this.state.vioKept || 0, vioKeptHow: r });
+    }
+
+    save(...a) {
+      const S = this.state;
+      if (S.screen === 'edit' && S.editKind === 'vio') { const vp = this.vioPlate(); if (!vp.seen && !vp.none) { this.setState({ saveMsg: { bg: '#FDECEA', fg: '#B3261E', text: 'พิมพ์ทะเบียนที่เห็นบนรถ หรือแตะ มองไม่เห็นทะเบียน' } }); return; } }
+      return super.save(...a);
+    }
+
     // Camera first, then the form with the type set and the photo attached.
     async startOffense(o, e) {
       const f = e.target.files && e.target.files[0]; e.target.value = '';
@@ -80,17 +115,20 @@ export function withOffense(Base) {
     componentDidUpdate(prevProps, prevState) {
       if (super.componentDidUpdate) super.componentDidUpdate(prevProps, prevState);
       const S = this.state;
-      if (S.quick && S.screen !== 'edit') this.setState({ quick: null, seenPlate: '' });
+      if ((S.quick || S.seenPlate || S.seenNone) && S.screen !== 'edit') this.setState({ quick: null, seenPlate: '', seenNone: false });
       if (prevState.serial !== S.serial && S.plateOk) this.setState({ plateOk: null });
     }
 
-    // The plate on file and the plate seen go into the details, so the office can read the case without the photos.
+    // The plate on file and the plate seen go into the details of every violation, so the office can read the case
+    // without the photos. A ไม่ตรง plate check goes with it for the plate offense, and for any other offense when the
+    // plate seen is not the one on file.
     async post(body) {
-      const q = this.state.quick;
-      if (body && body.action === 'addViolation' && q && q.plate) {
-        const f = body.fields || {};
-        const head = 'ทะเบียนที่ลงไว้ ' + (q.registered || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + ((this.state.seenPlate || '').trim() || 'ดูในรูป');
-        body = { ...body, fields: { ...f, notes: [head, String(f.notes || '').trim()].filter(Boolean).join(' · ') }, plate_check: { seen: (this.state.seenPlate || '').trim() } };
+      if (body && body.action === 'addViolation') {
+        const q = this.state.quick, f = body.fields || {}, vp = this.vioPlate();
+        const seenText = vp.seen || (vp.none ? 'มองไม่เห็นทะเบียน' : 'ดูในรูป');
+        const head = 'ทะเบียนที่ลงไว้ ' + (vp.registered || 'ไม่มีในระบบ') + ' · ทะเบียนที่พบ ' + seenText + (vp.mismatch ? ' (ไม่ตรง)' : vp.same ? ' (ตรง)' : '');
+        body = { ...body, fields: { ...f, notes: [head, String(f.notes || '').trim()].filter(Boolean).join(' · ') } };
+        if ((q && q.plate) || vp.mismatch) body.plate_check = { seen: vp.seen };
       }
       return super.post(body);
     }
@@ -117,14 +155,30 @@ export function withOffense(Base) {
       } : false;
       const q = S.quick && v.isVioNew ? S.quick : null;
       const n = (S.vioPhotos || []).length;
-      const quickForm = q ? {
-        label: q.label,
-        photoNote: n >= 2 ? 'มีรูปแล้ว ' + n + ' รูป' : n === 1 ? q.first + ' บันทึกได้เลย · แนะนำ: ' + q.next.replace('ถ่ายเพิ่มอีกอย่างน้อย 1 รูป ', 'ถ่ายอีก 1 รูป ') : 'ต้องมีรูปอย่างน้อย 1 รูป',
+      const vp = v.isVioNew ? this.vioPlate() : null;
+      const needPlate = !!vp && !vp.seen && !vp.none;
+      const quickForm = v.isVioNew ? {
+        label: q ? q.label : false,
+        photoNote: !q ? false : n >= 2 ? 'มีรูปแล้ว ' + n + ' รูป' : n === 1 ? q.first + ' บันทึกได้เลย · แนะนำ: ' + q.next.replace('ถ่ายเพิ่มอีกอย่างน้อย 1 รูป ', 'ถ่ายอีก 1 รูป ') : 'ต้องมีรูปอย่างน้อย 1 รูป',
         photoColor: n >= 2 ? '#1B7F3B' : n === 1 ? '#9A5B00' : '#B3261E',
-        plate: !!q.plate,
-        registered: q.registered || 'ไม่มีทะเบียนในระบบ',
+        plate: true,
+        registered: vp.registered || 'ไม่มีทะเบียนในระบบ',
         seenPlate: S.seenPlate || '',
-        setSeen: e => this.setState({ seenPlate: e.target.value }),
+        setSeen: e => this.setState({ seenPlate: e.target.value, seenNone: false }),
+        seenNone: !!S.seenNone && !vp.seen,
+        toggleNone: () => this.setState(st => ({ seenNone: !st.seenNone, seenPlate: st.seenNone ? st.seenPlate : '' })),
+        verdict: vp.mismatch ? 'ไม่ตรงกับทะเบียนที่ลงไว้ จะบันทึกการตรวจทะเบียนว่าไม่ตรงไปด้วย' : vp.same ? 'ตรงกับทะเบียนที่ลงไว้' : false,
+        verdictColor: vp.mismatch ? '#B3261E' : '#1B7F3B',
+        need: needPlate ? 'พิมพ์ทะเบียนที่เห็นบนรถ หรือแตะ มองไม่เห็นทะเบียน ก่อนบันทึก' : false,
+      } : false;
+      const block = needPlate ? { saveDisabled: true, saveOpacity: 0.5 } : {};
+      const kept = S.vioKept || 0;
+      const keepVio = v.isVioNew && n ? {
+        label: kept && kept === n ? 'เก็บรูปไว้ในเครื่องแล้ว ' + kept + ' รูป (เก็บอีกครั้งได้)' : 'เก็บรูปไว้ในเครื่องด้วย (' + n + ' รูป)',
+        note: kept && kept === n ? (S.vioKeptHow === 'downloaded' ? 'ดาวน์โหลดรูปไว้แล้ว ดูได้ในไฟล์ดาวน์โหลด' : 'ถ้ากด บันทึกรูปภาพ แล้ว รูปจะอยู่ในอัลบั้มรูป แนบใหม่ได้ถ้าส่งไม่สำเร็จ')
+          : kept ? 'เพิ่มรูปหลังเก็บไว้ กดเก็บอีกครั้งเพื่อให้ได้ครบ' : 'เปิดเมนูแชร์ของโทรศัพท์ แล้วกด บันทึกรูปภาพ เพื่อเก็บไว้ในอัลบั้มรูป',
+        done: !!kept && kept === n,
+        go: () => this.keepVioPhotos(),
       } : false;
       const isChecks = !!S.role && S.screen === 'checks';
       const all = S.checks || [], cf = S.checkFilter || 'all';
@@ -152,7 +206,7 @@ export function withOffense(Base) {
           };
         }),
       } : false;
-      return { ...v, quickCheck, quickForm, isChecks, checksView, openChecks: () => this.openChecks() };
+      return { ...v, ...block, keepVio, quickCheck, quickForm, isChecks, checksView, openChecks: () => this.openChecks() };
     }
   };
 }
