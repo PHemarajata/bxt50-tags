@@ -12,7 +12,7 @@ const { useState, useEffect, useMemo } = React;
 
 // The ป้าย fields a library photo can go into, and the kind of photo each one usually takes.
 export const LIB_FIELDS = [['vehicle_photo', 'รูปรถ', 'รถทั้งคัน'], ['plate_photo', 'รูปป้ายทะเบียน', 'ทะเบียนรถ'], ['old_tag_photo', 'รูปป้ายเดิม', 'ป้ายแบบเก่า']];
-const FIELD_TH = Object.fromEntries(LIB_FIELDS.map(([k, l]) => [k, l]));
+const FIELD_TH = Object.assign(Object.fromEntries(LIB_FIELDS.map(([k, l]) => [k, l])), { item: '(งานติดตาม)' });
 const digits = v => String(v || '').replace(/\D/g, '');
 
 export function makePhotoLib({ html, call, ask, toast, errText, unitLabel, Msg }) {
