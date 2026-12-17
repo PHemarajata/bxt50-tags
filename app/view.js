@@ -107,6 +107,7 @@ function RemoveBox({ r }) {
   </div>`;
 }
 
+
 export function view(v) {
   const page = ['isLogin','isScan','isRecord','isHistory','isUsers','isEdit','isChecks','isScans','isReport','isTeach','isLookup','isPhotoLib'].find(k => v[k]) + ':' + (v.rec?.serial || '');
   const cast = castForPage(page);
@@ -221,6 +222,7 @@ ${when(v.isLogin, () => html`
 
 ${when(v.isScan, () => html`
 <div style="padding:18px 20px 28px;display:flex;flex-direction:column;gap:14px;flex:1">
+  ${when(v.savedNote, () => html`<div data-saved-note style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:15px;font-weight:800;color:#145A2B">✓ ${v.savedNote}</div>`)}
   ${when(v.plateFirst && !v.plateFirst.active, () => html`
     <button onClick=${v.plateFirst.live} style="display:flex;align-items:center;justify-content:center;gap:8px;background:#E8762B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">
       ${I('camera', 20, { stroke: 2 })}เริ่มจากสแกนทะเบียนรถ (กลางคืน)
@@ -228,7 +230,12 @@ ${when(v.isScan, () => html`
     <label style="font-size:13px;color:#0C2340;text-decoration:underline;cursor:pointer;align-self:center;margin-top:-6px">
       หรือถ่ายรูปทะเบียนแทน
       <input type="file" accept="image/*" capture="environment" onChange=${v.plateFirst.onPhoto} style="display:none" />
-    </label>`)}
+    </label>
+    ${when(v.plateFirst.noTagPhoto, () => html`
+      <label data-no-tag-photo style="display:flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:6px;padding:8px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px;text-align:center">
+        ${v.plateFirst.noTagBusy || 'รถไม่มีป้าย แจ้งเลย (ถ่ายรูปทะเบียน)'}
+        <input type="file" accept="image/*" capture="environment" onChange=${v.plateFirst.noTagPhoto} style="display:none" />
+      </label>`)}`)}
   ${when(v.plateFirst && v.plateFirst.active, () => html`
     <div style="background:#fff;border:2px solid #E8762B;border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
@@ -240,7 +247,7 @@ ${when(v.isScan, () => html`
         ${when(v.plateFirst.done.photo, () => html`<img src=${v.plateFirst.done.photo} alt="รูปทะเบียน" style="width:100%;max-height:160px;object-fit:contain;background:#0C2340;border-radius:4px" />`)}
         ${when(v.plateFirst.done.note, () => html`<div style="font-size:13px;font-weight:700;color:#9A5B00">${v.plateFirst.done.note}</div>`)}
         <input value=${v.plateFirst.done.read} onChange=${v.plateFirst.done.setRead} placeholder="เช่น 1กข 1234" style="font-size:22px;font-weight:800;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:52px;font-family:'JetBrains Mono',monospace" />
-        ${when(v.plateFirst.done.inRegister, () => html`<div style="font-size:13px;color:#5B6B85">${v.plateFirst.done.inRegister} · แก้ได้ถ้าอ่านผิด</div>`)}
+        ${when(v.plateFirst.done.inRegister, () => html`<div data-in-register style="font-size:13px;color:#5B6B85"><span style=${v.plateFirst.done.inRegisterOk ? 'color:#1B7F3B;font-weight:800;font-size:16px' : ''}>${v.plateFirst.done.inRegister}</span> · แก้ได้ถ้าอ่านผิด</div>`)}
         <button onClick=${v.plateFirst.rescan} style="background:none;border:0;color:#0C2340;font-size:13px;text-decoration:underline;cursor:pointer;align-self:flex-start;padding:2px 0">สแกนทะเบียนใหม่</button>
         ${when(v.plateFirst.done.teach, () => html`
           <div data-pf-teach style="display:flex;flex-direction:column;gap:8px">
@@ -262,9 +269,10 @@ ${when(v.isScan, () => html`
         <div data-pf-serial style="display:flex;gap:8px">
           <input value=${v.plateFirst.done.serial} onInput=${v.plateFirst.done.setSerial} onKeyDown=${v.plateFirst.done.serialKey} placeholder="เลขป้าย เช่น CO001" style="flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-size:16px;padding:10px 12px;border:1px solid rgba(12,35,64,.3);border-radius:4px;background:#fff;color:#0C2340;min-height:48px;text-transform:uppercase" />
           <button onClick=${v.plateFirst.done.checkSerial} style="background:#0C2340;color:#fff;border:0;border-radius:4px;padding:0 14px;font-weight:800;cursor:pointer;min-height:48px">ตรวจป้ายนี้</button>
-        </div>`)}
+        </div>
+        ${when(v.plateFirst.done.noTag, () => html`<button data-no-tag onClick=${v.plateFirst.done.noTag} style="background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:10px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">${v.plateFirst.done.noTagLabel}</button>`)}`)}
     </div>`)}
-  <div style="position:relative;margin-top:${cast.scan.pose === 'peek' ? 34 : 0}px">
+  <div data-qr-box style="position:relative;margin-top:${cast.scan.pose === 'peek' ? 34 : 0}px">
     ${when(cast.scan.pose === 'peek', () => html`<${Pet} p=${cast.scan} height=${52} css="position:absolute;right:18px;bottom:calc(100% - 8px);z-index:2;max-width:none" />`)}
     <div style="position:relative;background:#0C2340;border-radius:4px;aspect-ratio:1/1;overflow:hidden;display:flex;align-items:center;justify-content:center">
       ${v.video}
@@ -434,9 +442,12 @@ ${when(v.isRecord, () => html`
               ${each(v.plateRead.skips, x => html`<button onClick=${x.pick} style="background:#F7F8FB;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-radius:6px;padding:8px;font-weight:700;font-size:14px;cursor:pointer;min-height:48px">${x.label}</button>`)}
             </div>`)}`)}
 `)}
-      <div style="font-size:13px;font-weight:800;color:#0C2340;margin-top:2px">แจ้งเรื่องอื่น (เปิดกล้องทันที)</div>
+      <div style="font-size:13px;font-weight:800;color:#0C2340;margin-top:2px">${v.quickCheck.othersHead}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
-        ${each(v.quickCheck.others, o => html`
+        ${each(v.quickCheck.others, o => o.tap ? html`
+          <button onClick=${o.tap} style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:6px;padding:8px 4px;font-weight:700;font-size:13px;cursor:pointer;min-height:64px;box-sizing:border-box;line-height:1.2">
+            ${I(o.icon, 20, { stroke: 2 })}${o.label}
+          </button>` : html`
           <label style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;background:#fff;color:#0C2340;border:1px solid #0C2340;border-radius:6px;padding:8px 4px;font-weight:700;font-size:13px;cursor:pointer;min-height:64px;box-sizing:border-box;line-height:1.2">
             ${I(o.icon, 20, { stroke: 2 })}${o.label}
             <input type="file" accept="image/*" capture="environment" onChange=${o.pick} style="display:none" />
@@ -525,6 +536,7 @@ ${v.photoLibScreen || null}
 ${when(v.isLookup, () => html`
 <div style="padding:16px 20px 32px;display:flex;flex-direction:column;gap:12px;flex:1">
   <button onClick=${v.lookupView.back} style=${S_BACK}>← กลับ</button>
+  ${when(v.savedNote, () => html`<div data-saved-note style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:15px;font-weight:800;color:#145A2B">✓ ${v.savedNote}</div>`)}
   <div>
     <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.14em;color:#E8762B">PLATE LOOKUP</div>
     <div style="font-size:22px;font-weight:800;color:#0C2340">หา<span style="color:#E8762B">เลขป้าย</span>จากทะเบียนรถ</div>
@@ -580,6 +592,7 @@ ${when(v.isLookup, () => html`
         </div>`)}
       ${when(v.lookupView.result.none, () => html`<div style="background:#FDECEA;border-left:5px solid #B3261E;border-radius:4px;padding:10px 12px;font-size:15px;font-weight:800;color:#B3261E">${v.lookupView.result.none}</div>`)}
       ${when(v.lookupView.result.noneNote, () => html`<div style="font-size:13px;color:#5B6B85">${v.lookupView.result.noneNote}</div>`)}
+      ${when(v.lookupView.result.noTag, () => html`<button data-no-tag onClick=${v.lookupView.result.noTag} style="background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:10px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">รถคันนี้ไม่มีป้าย แจ้งเลย</button>`)}
       ${when(v.lookupView.result.near.length, () => html`
         <div style="display:flex;flex-direction:column;gap:6px">
           <div style="font-size:13px;color:#5B6B85">ทะเบียนใกล้เคียงในระบบ แตะถ้าเป็นคันนี้</div>
@@ -631,10 +644,19 @@ ${when(v.isTeach, () => html`
   ${when(v.teachView.msg, () => html`<div style=${S_ERR}>${v.teachView.msg}</div>`)}
   ${when(v.teachView.learned.length, () => html`
     <div style="display:flex;flex-direction:column;gap:6px">
-      <div style="font-size:13px;font-weight:700;color:#0C2340">ตัวอักษรที่ระบบจำรูปได้แล้ว (จำนวนรูป)</div>
+      <div style="font-size:13px;font-weight:700;color:#0C2340">ตัวอักษรที่ระบบจำรูปได้แล้ว (จำนวนรูป) แตะเพื่อดูรูปที่สอนไว้</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px">
-        ${each(v.teachView.learned, x => html`<span style="background:#fff;border:1px solid rgba(12,35,64,.25);border-radius:99px;padding:4px 10px;font-size:14px;font-weight:700;color:#0C2340">${x.ch} ${x.n}</span>`)}
+        ${each(v.teachView.learned, x => html`<button data-letter=${x.ch} onClick=${x.look} style="background:${x.on ? '#0C2340' : '#fff'};border:1px solid rgba(12,35,64,.25);border-radius:99px;padding:4px 10px;font-size:14px;font-weight:700;color:${x.on ? '#fff' : '#0C2340'};cursor:pointer;min-height:32px">${x.ch} ${x.n}</button>`)}
       </div>
+      ${when(v.teachView.review, () => html`
+        <div data-letter-review style="background:#F7F8FB;border-radius:4px;padding:10px 12px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:15px;color:#0C2340">รูปที่สอนไว้ของตัว ${v.teachView.review.ch} (ใหม่สุดก่อน)</b>
+            <button onClick=${v.teachView.review.close} style="background:none;border:0;color:#5B6B85;font-size:13px;text-decoration:underline;cursor:pointer;padding:4px">ปิด</button></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${each(v.teachView.review.shapes, c => html`<svg viewBox=${c.box} width="40" height="50" style="background:#fff;border:1px solid rgba(12,35,64,.3);border-radius:4px"><path d=${c.path} fill="#0C2340" /></svg>`)}
+          </div>
+          <div style="font-size:12px;color:#5B6B85">${v.teachView.review.note}</div>
+        </div>`)}
     </div>`)}
   <div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid rgba(12,35,64,.12);padding-top:12px">
     <div style="font-size:13px;font-weight:700;color:#0C2340">ย้ายตัวอักษรที่สอนไว้ไปอีกระบบ</div>

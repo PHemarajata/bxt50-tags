@@ -9,6 +9,8 @@ import { withScans } from './scans.js';
 import { withLight } from './light.js';
 import { withPlateRead } from './plate.js';
 import { withPhotoLib } from './photolib.js';
+import { withNoTag } from './notag.js';
+import { withSaveFlow } from './saveflow.js';
 import CONFIG from '../config.js';
 
 // Lowest Apps Script version (v in its doGet reply) that has every action this build uses.
@@ -48,8 +50,10 @@ const withAutoPin = (app, v) => (!v.setPin || app.state.role) ? v : {
 // withPlateRead reads the plate and checks it against the ป้าย's plate. Guards must do it before the next scan
 // (app/plate.js). It sits outside withNav so it can hold the next-scan and back buttons.
 // These four came from the test site (/test/, builds 11 to 29), where P tried them on a phone.
+// withNoTag reports a car with no ป้าย (app/notag.js). withSaveFlow saves a violation report faster, saves on the
+// 4th PIN digit and goes back to scanning after a save (app/saveflow.js). Both tried first as test site build 52.
 // withPhotoLib lets anyone signed in send photos to the office's photo library (app/photolib.js, live build 38, script v9).
-class App extends withPhotoLib(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(AppLogic)))))))) {
+class App extends withPhotoLib(withSaveFlow(withNoTag(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(AppLogic)))))))))) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
