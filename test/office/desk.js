@@ -22,6 +22,7 @@ import { PROVINCES, cleanLetters, cleanNumber, cleanProvince, plateWarnings } fr
 import { SOON_DAYS, endingList } from './ending.js';
 import { castFor } from '../app/cast.js';
 import { RecordTable, details } from './report.js';
+import { glyphPath, glyphBox, THAI_LETTERS, DIGITS } from '../app/plate-core.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -844,6 +845,100 @@ function RemovedTab({ data, ro, reload, openUnit }) {
 // and the change log are never rolled back. The committee sees the list only.
 const BACKUP_SCRIPT_V = 6;
 const BACKUP_COUNTS = [['Units', 'ห้อง'], ['Tags', 'ป้าย'], ['Plates', 'ทะเบียนในประวัติ'], ['OpenItems', 'งานติดตาม'], ['Violations', 'ความผิด'], ['Scans', 'การสแกน']];
+// ── Taught letters (P, 17 Dec 2026: "move the trained alphabet view and edits to the office page") ──
+// Every shape the plate reader keeps (LetterSamples tab), grouped by letter. Click a letter to see its shapes with
+// when, by whom and how each came in. The office can move a shape to the letter it really is, or delete it (PIN typed
+// again, like every removal). Script v10 sends the list (letterList) and takes the edits (editLetters). An older
+// script still shows the shapes, from the phone app's register load, but without dates and without editing.
+// Teaching new letters from the camera stays in the phone app (office sign-in), since it needs the camera.
+const LETTER_SRC = { 'ตรวจป้าย': 'จากการตรวจทะเบียน', 'สอน': 'สอนจากหน้าสอนตัวอักษร', 'นำเข้า': 'นำเข้าจากไฟล์' };
+const letterKey = x => x.ch + '|' + x.g;
+function Glyph({ g, h = 56 }) {
+  const [w, hh] = glyphBox(g);
+  return html`<svg viewBox=${'0 0 ' + w + ' ' + hh} height=${h} width=${Math.round(h * w / hh)} class="glyph" aria-hidden="true"><path d=${glyphPath(g)} /></svg>`;
+}
+function LettersTab({ ro }) {
+  const [list, setList] = useState(null), [keep, setKeep] = useState(12), [canEdit, setCanEdit] = useState(true), [err, setErr] = useState('');
+  const [look, setLook] = useState(''), [edits, setEdits] = useState({}), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
+  const load = async () => {
+    const j = await call({ action: 'letterList' });
+    if (j.ok) { setList(j.letters || []); setKeep(j.keep || 12); setCanEdit(true); setErr(''); return; }
+    if (j.error !== 'unknown action') { setErr(errText(j.error)); return; }
+    // Older script: the shapes come with the phone app's register (office sign-in only).
+    const k = await call({ action: 'data' });
+    if (k.ok && Array.isArray(k.letters)) { setList(k.letters.map(x => ({ ...x, at: '', by: '', source: '' }))); setCanEdit(false); setErr(''); }
+    else setErr(errText(k.error));
+  };
+  useEffect(() => { load(); }, []);
+  if (!list) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดตัวอักษรที่สอนไว้…'}</div>`;
+  const edit = !ro && canEdit;
+  const counts = {}; list.forEach(x => { counts[x.ch] = (counts[x.ch] || 0) + 1; });
+  const chars = (DIGITS + THAI_LETTERS).split('');
+  const shapes = look ? list.map((x, i) => ({ ...x, i })).filter(x => x.ch === look).reverse() : [];
+  const n = Object.keys(edits).length, dels = Object.values(edits).filter(v => v === '').length;
+  const setTo = (x, v) => setEdits(e => { const o = { ...e }; if (v === x.ch) delete o[letterKey(x)]; else o[letterKey(x)] = v; return o; });
+  const save = async () => {
+    const changes = list.filter(x => letterKey(x) in edits).map(x => ({ ch: x.ch, g: x.g, to: edits[letterKey(x)] }));
+    const moves = changes.filter(c => c.to), gone = changes.filter(c => !c.to);
+    let pin = '';
+    if (gone.length) {
+      const a = await ask({ title: 'ลบรูปตัวอักษร ' + gone.length + ' รูป?', danger: true, ok: 'ลบและบันทึก', pin: true,
+        body: html`<p>${gone.length} รูปจะหายไปจากตัวอ่านทะเบียนทุกเครื่อง${moves.length ? ' และย้าย ' + moves.length + ' รูปไปเป็นตัวที่ถูกต้อง' : ''}</p><p class="small">ถ้าลบผิด กู้คืนได้จากข้อมูลสำรองรายวัน หรือบันทึกเป็นไฟล์ไว้ก่อน</p>` });
+      if (!a.ok) return; pin = a.pin;
+    }
+    setBusy(true); setMsg(null);
+    try {
+      const j = await call({ action: 'editLetters', changes, ...(pin ? { confirm_pin: pin } : {}) });
+      if (!j.ok) throw new Error(errText(j.error, j));
+      setList(j.letters || []); setEdits({});
+      setMsg({ ok: true, text: 'บันทึกแล้ว' + (j.changed ? ' · ย้าย ' + j.changed + ' รูป' : '') + (j.deleted ? ' · ลบ ' + j.deleted + ' รูป' : '') + (j.missing ? ' · ' + j.missing + ' รูปไม่พบแล้ว (อาจมีคนแก้ไปก่อน)' : '') });
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+    finally { setBusy(false); }
+  };
+  const exportFile = () => {
+    const d = new Date(), pad = x => ('0' + x).slice(-2);
+    const name = 'bxt50-letters-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+    const blob = new Blob([JSON.stringify({ kind: 'bxt50-letters', v: 1, saved: d.toISOString(), letters: list.map(x => ({ ch: x.ch, g: x.g, ar: x.ar })) })], { type: 'application/json' });
+    const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setMsg({ ok: true, text: 'บันทึกไฟล์ ' + name + ' (' + list.length + ' รูป)' });
+  };
+  const importFile = async e => {
+    const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+    let l = []; try { const j = JSON.parse(await f.text()); l = j && j.kind === 'bxt50-letters' && Array.isArray(j.letters) ? j.letters : []; } catch (x) { l = []; }
+    if (!l.length) { setMsg({ ok: false, text: 'ไฟล์นี้ไม่ใช่ไฟล์ตัวอักษร เลือกไฟล์ที่ได้จากปุ่ม บันทึกเป็นไฟล์' }); return; }
+    setBusy(true); setMsg(null);
+    try { const j = await call({ action: 'importLetters', letters: l }); if (!j.ok) throw new Error(errText(j.error, j)); await load();
+      setMsg({ ok: true, text: 'นำเข้าแล้ว ' + j.added + ' รูป' + (j.skipped ? ' (ข้าม ' + j.skipped + ' รูปที่มีอยู่แล้วหรือใช้ไม่ได้)' : '') }); }
+    catch (x) { setMsg({ ok: false, text: x.message }); }
+    finally { setBusy(false); }
+  };
+  const few = chars.filter(c => !counts[c] && THAI_LETTERS.includes(c)).length;
+  return html`<div class="card" data-letters>
+    <div class="head"><h2 style="margin:0">ตัวอักษรที่สอนไว้ ${list.length} รูป</h2><span class="sp"></span>
+      ${list.length > 0 && html`<button onClick=${exportFile}>บันทึกเป็นไฟล์</button>`}
+      ${!ro && html`<label class="file-btn">นำเข้าจากไฟล์<input type="file" accept=".json,application/json" onChange=${importFile} hidden /></label>`}</div>
+    <p class="small">ตัวอ่านทะเบียนในโทรศัพท์ใช้รูปเหล่านี้เทียบตัวอักษรที่อ่านยาก เก็บรูปล่าสุด ${keep} รูปต่อตัว คลิกที่ตัวอักษรเพื่อดูรูป ถ้ารูปไหนไม่ใช่ตัวนั้น ${edit ? 'เลือกตัวที่ถูกต้องหรือเลือกลบ แล้วกดบันทึก' : 'แจ้งสำนักงานนิติฯ'} การสอนตัวอักษรใหม่ยังทำในแอปบนโทรศัพท์ (เข้าระบบด้วย PIN สำนักงาน หน้าสอนตัวอักษร)</p>
+    ${!canEdit && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชันเก่า ดูรูปได้ แต่แก้หรือลบได้เมื่อ deploy สคริปต์เวอร์ชันใหม่</div>`}
+    <${Msg} m=${msg} />
+    <div class="letter-grid">${chars.map(c => html`<button class=${'lt' + (look === c ? ' on' : '') + (!counts[c] ? ' none' : counts[c] < 3 ? ' low' : '')} data-letter=${c}
+      onClick=${() => setLook(look === c ? '' : c)} title=${counts[c] ? counts[c] + ' รูป' : 'ยังไม่มีรูป'}><b>${c}</b><span>${counts[c] || 0}</span></button>`)}</div>
+    <p class="small">${few ? 'อักษรไทยที่ยังไม่มีรูป ' + few + ' ตัว (สีจาง) · ' : ''}ตัวเลขสีส้มคือมีน้อยกว่า 3 รูป</p>
+    ${look && html`<div class="letter-look" data-letter-look>
+      <h3>ตัว ${look} · ${shapes.length} รูป (ใหม่สุดก่อน)</h3>
+      ${!shapes.length ? html`<p class="small">ยังไม่มีรูปของตัวนี้</p>` : html`<div class="shape-list">${shapes.map(x => { const to = edits[letterKey(x)]; return html`<div class=${'shape' + (to === '' ? ' del' : to ? ' moved' : '')} data-shape>
+        <${Glyph} g=${x.g} />
+        <div class="small">${x.at || ''}${x.by ? html`<br />${x.by}` : ''}${x.source ? html`<br />${LETTER_SRC[x.source] || x.source}` : ''}</div>
+        ${edit && html`<select value=${to === undefined ? x.ch : to} onChange=${e => setTo(x, e.target.value)} aria-label="ตัวอักษรของรูปนี้">
+          <option value=${x.ch}>ตัว ${x.ch} (ถูกต้อง)</option><option value="">ลบรูปนี้</option>
+          ${chars.filter(c => c !== x.ch).map(c => html`<option value=${c}>ย้ายไปตัว ${c}</option>`)}</select>`}
+      </div>`; })}</div>`}
+    </div>`}
+    ${edit && n > 0 && html`<div class="actions" style="margin-top:12px"><button class="primary" disabled=${busy} onClick=${save} data-letters-save>${busy ? 'กำลังบันทึก…' : 'บันทึกการแก้ไข (' + n + ')'}</button>
+      <button onClick=${() => setEdits({})} disabled=${busy}>ยกเลิกการแก้ไข</button><span class="small">${dels ? 'ลบ ' + dels + ' รูป ต้องใส่ PIN ยืนยัน' : ''}</span></div>`}
+  </div>`;
+}
+
 function BackupTab({ ro, scriptV, reload }) {
   const [info, setInfo] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
   const load = async () => { const j = await call({ action: 'backupList' }); if (!j.ok) { setErr(errText(j.error)); return; } setErr(''); setInfo(j); };
@@ -933,23 +1028,46 @@ function Desk({ user, onOut, scriptV }) {
   const openVios = (data.vios || []).filter(v => !yes(v.resolved)).length;
   const endingN = endingList(data).filter(r => r.group !== 'none').length;
   const removedN = data.removed ? data.removed.units.length + data.removed.plates.length + data.removed.items.length : 0;
-  const TABS = [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนในประวัติ'], ['ending', 'ป้ายผู้เช่าใกล้หมด' + (endingN ? ' (' + endingN + ')' : '')], ['items', 'งานติดตาม'], ['vios', 'ความผิด' + (openVios ? ' (' + openVios + ')' : '')], ['scans', 'การสแกน'],
-    ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ' + (removedN ? ' (' + removedN + ')' : '')]] : []), ['backup', 'สำรองข้อมูล']];
+  // The pages, in four groups (P, 17 Dec 2026: "reorganize the functions to categories that are intuitive instead of
+  // show listing buttons"). The menu sits on the left, the open page's group and name over the page.
+  const openItems = data.items.filter(i => i.item_state !== 'ปิด').length;
+  const NAV = [
+    ['ทะเบียน', [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนรถในประวัติ']]],
+    ['ติดตามงาน', [['ending', 'ป้ายผู้เช่าใกล้หมด', endingN], ['items', 'งานติดตาม', openItems], ['vios', 'ความผิด', openVios]]],
+    ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['letters', 'ตัวอักษรที่สอน']]],
+    ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
+  ];
+  const here = NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).find(x => x[1]) || NAV[0];
+  const suspended = heldTags.filter(t => t.parking_suspended === 'ใช่').length, waiting = heldTags.filter(t => t.tag_status === 'รอรับ').length;
+  const orRent = ors.reduce((s, t) => s + rentOf(t), 0);
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   return html`<div class="wrap">
     ${!portal && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} การลบ ประวัติการแก้ไข และการเพิ่มเลขป้ายจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${PORTAL_SCRIPT_V}</div>`}
-    <div class="stats">
-      <div class="stat"><b>${data.units.length}</b>ห้อง</div>
-      <div class="stat"><b>${heldTags.length}</b>ป้ายที่ออกแล้ว</div>
-      <div class="stat"><b>${heldTags.filter(t => t.parking_suspended === 'ใช่').length}</b>ป้ายถูกระงับ (ค้างส่วนกลาง)</div>
-      <div class="stat"><b>${heldTags.filter(t => t.tag_status === 'รอรับ').length}</b>ป้ายรอรับ</div>
-      <div class="stat"><b>${ors.length}</b>ป้ายส้ม · ${ors.reduce((s, t) => s + rentOf(t), 0).toLocaleString()} บาท/เดือน${ors.some(rentOff) ? html`<div class="small warn-text">ค่าเช่าไม่ใช่ ${OR_RENT.toLocaleString()} บาท: ${ors.filter(rentOff).map(t => t.serial).join(', ')}</div>` : ''}</div>
-      <div class="stat" data-ending-stat><b>${endingN}</b>ป้ายผู้เช่าหมดหรือใกล้หมด (${SOON_DAYS} วัน)</div>
-      <div class="stat"><b>${data.items.filter(i => i.item_state !== 'ปิด').length}</b>งานติดตามที่เปิดอยู่</div>
-      <div class="stat"><b>${openVios}</b>ความผิดที่ยังไม่ปิด</div>
-    </div>
-    <div class="tabs">${TABS.map(([k, label]) => html`<button class=${tab === k ? 'on' : ''} onClick=${() => setTab(k)}>${label}</button>`)}
-      <span class="small" style="margin-left:auto;align-self:center">${ro ? 'ดูอย่างเดียว (กรรมการ)' : 'แก้ไขได้ (สำนักงานนิติฯ)'}</span><button onClick=${async () => { if (await leaveOk()) { dirty.clear(); load(); } }}>โหลดใหม่</button></div>
+    <section class="overview" aria-label="ภาพรวมทะเบียน">
+      <div class="ov-group"><div class="ov-h">ทะเบียน</div><dl>
+        <div><dt>ห้อง</dt><dd>${data.units.length}</dd></div>
+        <div><dt>ป้ายที่ออกแล้ว</dt><dd>${heldTags.length}</dd></div>
+        <div><dt>ป้ายรอรับ</dt><dd>${waiting}</dd></div>
+        <div><dt>ป้ายถูกระงับ (ค้างส่วนกลาง)</dt><dd>${suspended}</dd></div></dl></div>
+      <div class="ov-group" data-or-stat><div class="ov-h">ป้ายส้ม (OR)</div><dl>
+        <div><dt>ป้ายส้มที่ใช้อยู่</dt><dd>${ors.length}</dd></div>
+        <div><dt>ค่าเช่ารวมต่อเดือน</dt><dd>${orRent.toLocaleString()} <small>บาท</small></dd><dt class="ov-note">ใบละ ${OR_RENT.toLocaleString()} บาท/เดือน</dt></div></dl>
+        ${ors.some(rentOff) && html`<div class="small warn-text">ค่าเช่าไม่ใช่ ${OR_RENT.toLocaleString()} บาท: ${ors.filter(rentOff).map(t => t.serial).join(', ')}</div>`}</div>
+      <div class="ov-group"><div class="ov-h">ติดตามงาน</div><dl>
+        <div data-ending-stat><dt>ป้ายผู้เช่าหมดหรือใกล้หมด (${SOON_DAYS} วัน)</dt><dd class=${endingN ? 'hot' : ''}>${endingN}</dd></div>
+        <div><dt>งานติดตามที่เปิดอยู่</dt><dd class=${openItems ? 'hot' : ''}>${openItems}</dd></div>
+        <div><dt>ความผิดที่ยังไม่ปิด</dt><dd class=${openVios ? 'hot' : ''}>${openVios}</dd></div></dl></div>
+    </section>
+    <div class="desk">
+    <nav class="side" aria-label="เมนูหน้าสำนักงาน">
+      ${NAV.map(([g, items]) => html`<div class="nav-group"><div class="nav-h">${g}</div>
+        ${items.map(([k, label, count]) => html`<button class=${'nav-item' + (tab === k ? ' on' : '')} data-tab=${k} aria-current=${tab === k ? 'page' : null} onClick=${() => setTab(k)}>
+          <span>${label}</span>${count ? html`<span class="count">${count}</span>` : ''}</button>`)}</div>`)}
+      <div class="nav-foot"><div class="small">${ro ? 'ดูอย่างเดียว (กรรมการ)' : 'แก้ไขได้ (สำนักงานนิติฯ)'}</div>
+        <button onClick=${async () => { if (await leaveOk()) { dirty.clear(); load(); } }}>โหลดข้อมูลใหม่</button></div>
+    </nav>
+    <main class="page">
+    <div class="crumb"><span>${here[0]}</span> › <b>${here[1] ? here[1][1] : ''}</b></div>
     ${err && html`<div class="msg bad">${err}</div>`}
     ${orOpen && html`<${OrIssue} data=${data} unitOf=${unitOf} reload=${load} room=${orOpen === true ? '' : orOpen} close=${() => setOr(false)} openUnit=${openUnit} />`}
     ${tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
@@ -961,6 +1079,7 @@ function Desk({ user, onOut, scriptV }) {
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'removed' ? html`<${RemovedTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} />`
     : tab === 'backup' ? html`<${BackupTab} ro=${ro} scriptV=${scriptV} reload=${load} />`
+    : tab === 'letters' ? html`<${LettersTab} ro=${ro} />`
     : html`<div class="cols">
       <div>
         <div class="filters"><input placeholder="ค้นหา ห้อง บ้านเลขที่ ชื่อ เบอร์ ป้าย ทะเบียน" value=${q} onChange=${e => setQ(e.target.value)} />
@@ -984,6 +1103,7 @@ function Desk({ user, onOut, scriptV }) {
       <div>${sel === 'new' ? html`<${AddUnit} data=${data} reload=${load} done=${room => setSelRaw(room || null)} />`
         : unit ? html`<${UnitPanel} key=${unit.room_no} unit=${unit} data=${data} ro=${ro} reload=${load} portal=${portal} />` : html`<div class="card empty"><${Pet} p=${CAST.users} h=${120} /><div class="small">เลือกห้องจากรายการทางซ้าย</div></div>`}</div>
     </div>`}
+    </main></div>
   </div>`;
 }
 
