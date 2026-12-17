@@ -13,6 +13,7 @@ import { withOutbox } from './outbox.js';
 import { withHelpers } from './helpers.js';
 import { withNoTag } from './notag.js';
 import { withSaveFlow } from './saveflow.js';
+import { withPhotoLib } from './photolib.js';
 import { deviceFields, keepDevicePass, signInError } from './device.js';
 import CONFIG from '../config.js';
 
@@ -56,7 +57,7 @@ const withAutoPin = (app, v) => (!v.setPin || app.state.role) ? v : {
 // withVerdict puts the big จอดได้ / ห้ามจอด block on top of the ป้าย screen (app/verdict.js, test build 41).
 // withNoTag reports a car with no ป้าย (app/notag.js, test build 51). withSaveFlow saves a violation report faster,
 // saves on the 4th PIN digit and goes back to scanning after a save (app/saveflow.js, test build 51).
-class App extends withHelpers(withVerdict(withSaveFlow(withNoTag(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(withOutbox(AppLogic)))))))))))) {
+class App extends withPhotoLib(withHelpers(withVerdict(withSaveFlow(withNoTag(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(withOutbox(AppLogic))))))))))))) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
