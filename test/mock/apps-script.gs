@@ -136,7 +136,8 @@ function doGet() { return out({ ok: true, service: 'bxt-tag-register', v: SCRIPT
 //  deskData     { key, token }                            → office and committee: units, tags, plates, open items
 //  updateUnit   { key, token, pin, client:'desk', room_no, fields } → office only, desktop page only
 //  savePlate    { key, token, pin, client:'desk', fields } → office only, desktop page only (row given = edit, else add)
-//  saveOpenItem { key, token, pin, client:'desk', fields } → office only, desktop page only (item_id given = edit, else add)
+//  saveOpenItem { key, token, pin, client:'desk', fields } → office only, desktop page only (item_id given = edit, else add); fields.photo_ids = library photo ids
+//  vioReport    { key, token, violation_id }               → office and committee: up to 4 photos of one violation
 //  deskLog      { key, token, room_no? }                  → office and committee: who changed what (from Access), newest first
 //  removeDeskRecord  { key, token, pin, confirm_pin, client:'desk', kind:unit|plate|item, room_no|row|item_id, reason } → office only; marks removed; confirm_pin typed again
 //  restoreDeskRecord { key, token, pin, client:'desk', kind, room_no|row|item_id } → office only; clears the removed mark
@@ -217,6 +218,7 @@ function doPost(e) {
     if (b.action === 'scan') return out(queuedAction(b, s));
     if (b.action === 'scans') return out(listScans(s));
     if (b.action === 'scanReport') return out(scanReport(b, s));
+    if (b.action === 'vioReport') return (s.role === 'office' || s.role === 'committee') ? out(vioReport(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'scanExport') return out(scanExport(b, s));
     // Swap the photos of a violation already saved, e.g. for clearer ones from the camera roll. Old files stay in Drive.
     if (b.action === 'replaceVioPhotos') return (s.role === 'office' || s.role === 'guard') ? out(replaceVioPhotos(b, s)) : out({ ok: false, error: 'office only' });
@@ -571,7 +573,7 @@ const MIN_VIOLATION_PHOTOS = 1, MAX_VIOLATION_PHOTOS = 6; // P, 11 Dec 2026: 1 p
 const ARREARS = 'ค้างชำระค่าส่วนกลาง', OWNER = 'เจ้าของร่วม', TENANT = 'ผู้เช่า';
 const TITLES = ['นาย', 'นาง', 'นางสาว', 'Mr.', 'Mrs.', 'Ms.'];
 // Ordered from most to least urgent. A unit shows the most urgent one; every case also has an OpenItems row.
-const PRIORITIES = ['ตรวจสอบป้ายซ้ำ', 'ออกป้ายคันแรก', 'แจ้งเจ้าของเรื่องกติกา', 'ยืนยันผู้ครอบครอง', 'แจ้งมารับป้ายใหม่', 'ยืนยันรถและป้ายส้ม', 'ยืนยันชื่อและเบอร์', 'หาวันเริ่มเช่า', 'ตามคืนป้าย', 'รอป้ายทะเบียนถาวร', 'ตรวจทะเบียนกับใบเซ็นรับ'];
+const PRIORITIES = ['ตรวจสอบป้ายซ้ำ', 'ออกป้ายคันแรก', 'แจ้งเจ้าของเรื่องกติกา', 'ยืนยันผู้ครอบครอง', 'แจ้งมารับป้ายใหม่', 'ยืนยันรถและป้ายส้ม', 'ยืนยันชื่อและเบอร์', 'หาวันเริ่มเช่า', 'ตามคืนป้าย', 'รอป้ายทะเบียนถาวร', 'ตรวจทะเบียนกับใบเซ็นรับ', 'นิติตรวจทานการจดทะเบียน'];
 const PLATE_STATES = ['เกินสิทธิ์', 'ถอดออกแล้ว', 'สติ๊กเกอร์เก่า'];
 const TAB_DEFS = {
   Units: [
@@ -590,7 +592,8 @@ const TAB_DEFS = {
   OpenItems: [
     ['item_id', 'เลขที่ / Item'], ['room_no', 'ยูนิตที่ / Unit'], ['serial', 'เลขป้าย / Tag'], ['issue_type', 'เรื่อง / Issue'],
     ['question', 'ประเด็น / Question'], ['requested_action', 'สิ่งที่ขอให้ดำเนินการ / Action'], ['answer', 'ผลการตรวจสอบ / Answer'],
-    ['item_state', 'สถานะ / State (เปิด·ปิด)'], ['opened_on', 'เปิดเมื่อ / Opened'], ['closed_on', 'ปิดเมื่อ / Closed'], ['closed_by', 'ปิดโดย / Closed by']],
+    ['item_state', 'สถานะ / State (เปิด·ปิด)'], ['opened_on', 'เปิดเมื่อ / Opened'], ['closed_on', 'ปิดเมื่อ / Closed'], ['closed_by', 'ปิดโดย / Closed by'],
+    ['photo_ids', 'รูปจากคลังรูป / Library photos']],
 };
 const TAG_EXTRA = [['plate_letters', 'หมวดอักษร / Plate letters'], ['plate_number', 'เลขทะเบียน / Plate number'], ['plate_temporary', 'ป้ายแดง / Temporary plate (ใช่·ไม่)'],
   ['parking_rent_baht', 'ค่าเช่าจอด/เดือน (บาท) / Parking rent'], ['parking_rent_start', 'วันเริ่มสัญญาเช่าจอด / Rent start']];
@@ -771,6 +774,15 @@ function saveOpenItem(b, s) {
   }
   if (f.item_state === 'ปิด' && (!it.item_state || it.item_state !== 'ปิด')) { f.closed_on = thaiNow(); f.closed_by = s.name + ' (' + s.user_id + ')'; }
   if (f.issue_type && PRIORITIES.indexOf(f.issue_type) < 0) return { ok: false, error: 'เรื่องต้องเลือกจากรายการ' };
+  // Photos on a follow-up item (P, 17 Dec 2026: "งานติดตามควรแนบรูปได้"): ids of photos in the photo library, up to
+  // LIB_MAX. The office uploads new ones to the library first, so every photo has one home.
+  if ('photo_ids' in f) {
+    const ids = String(f.photo_ids || '').split(/[\s,]+/).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+    if (ids.length > LIB_MAX) return { ok: false, error: 'แนบรูปได้ไม่เกิน ' + LIB_MAX + ' รูป' };
+    const live = {}; rowsOf('Photos').forEach(p => { if (p.photo_id && !p.removed_at) live[p.photo_id] = 1; });
+    const bad = ids.filter(x => !live[x]); if (bad.length) return { ok: false, error: 'ไม่พบรูป ' + bad.join(', ') + ' ในคลังรูป' };
+    f.photo_ids = ids.join(', ');
+  }
   const changes = writeFields(sh, it._row, f, '', TAB_DEFS.OpenItems.map(d => d[0]));
   logAccess(s, 'edit_item', f.serial || '', f.item_id + ' | ' + changes.join(' | '));
   return { ok: true, item_id: f.item_id };
@@ -1336,6 +1348,13 @@ function photoData(url) {
   const m = String(url || '').match(/[-\w]{25,}/); if (!m) return '';
   try { const blob = DriveApp.getFileById(m[0]).getBlob(); return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()); } catch (e) { return ''; }
 }
+// The photos of one violation, for the office page's violation report (17 Dec 2026). Up to 4, like scanReport.
+function vioReport(b, s) {
+  const v = rowsOf('Violations').find(x => x.violation_id === String(b.violation_id)); if (!v) return { ok: false, error: 'not found' };
+  const photos = String(v.photos || '').split('\n').filter(Boolean).slice(0, 4).map(photoData).filter(Boolean);
+  logAccess(s, 'view_report', v.serial || '', v.violation_id);
+  return { ok: true, violation_id: v.violation_id, photos };
+}
 function scanReport(b, s) {
   const scan = rowsOf('Scans').find(x => x.scan_id === String(b.scan_id)); if (!scan) return { ok: false, error: 'not found' };
   const check = rowsOf('PlateChecks').filter(k => k.scan_id === scan.scan_id).pop() || null;
@@ -1718,6 +1737,9 @@ function addLibPhotos(b, s) {
 function libUses() {
   const by = {};
   rowsOf('Tags').forEach(t => LIB_TAG_FIELDS.forEach(([k]) => { const id = fileId(t[k]); if (id) (by[id] = by[id] || []).push({ serial: t.serial, field: k }); }));
+  // Follow-up items keep library photo ids (17 Dec 2026).
+  const fileOf = {}; rowsOf('Photos').forEach(p => { if (p.photo_id) fileOf[p.photo_id] = fileId(p.file); });
+  rowsOf('OpenItems').forEach(i => String(i.photo_ids || '').split(/[\s,]+/).filter(Boolean).forEach(x => { const id = fileOf[x]; if (id) (by[id] = by[id] || []).push({ serial: i.item_id, field: 'item' }); }));
   return by;
 }
 function libPhotos(s) {
@@ -1805,7 +1827,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 11; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026). Live is 7.
+const SCRIPT_V = 12; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 10.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
