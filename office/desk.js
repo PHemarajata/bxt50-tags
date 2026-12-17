@@ -424,6 +424,64 @@ function AddPlate({ unit, lists, reload }) {
       ${F('ประเภทรถ', 'vehicle_class', { list: ['รถยนต์', 'จักรยานยนต์'] })} ${F('สถานะ', 'plate_state', { list: lists.plate_states })} ${F('วันที่ถอดออก', 'removed_on')}</div>
     <div class="actions"><button disabled=${s.busy || !f.plate_number} onClick=${async () => { if (await s.save({ action: 'savePlate', fields: f }, 'เพิ่มทะเบียนแล้ว')) setF(blank); }}>เพิ่ม</button></div><${Msg} m=${s.msg} /></details>`;
 }
+// Photos on a follow-up item (P, 17 Dec 2026: "งานติดตามควรแนบรูปได้", test script v12). The item keeps photo library
+// ids, so a photo uploaded here also lands in คลังรูป (kind อื่น ๆ, with the item's room). Up to ITEM_MAX_PHOTOS.
+const ITEM_MAX_PHOTOS = 6;
+const itemPhotoIds = i => String(i.photo_ids || '').split(/[\s,]+/).filter(Boolean);
+const shrinkSrc = (src, px) => new Promise(res => {
+  const im = new Image(); im.onerror = () => res('');
+  im.onload = () => { const k = Math.min(1, px / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * k) || 1; c.height = Math.round(im.height * k) || 1;
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.7)); };
+  im.src = src;
+});
+function BigLib({ id, close }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => { PL.libFull(id).then(setSrc); }, [id]);
+  return html`<div class="modal-bg" style="z-index:57" onClick=${e => e.target === e.currentTarget && close()}><div class="modal wide" role="dialog" aria-modal="true" data-item-photo-big>
+    <h2>รูป <span class="mono">${id}</span></h2>
+    ${src === null ? html`<p class="small">กำลังโหลดรูป…</p>` : src ? html`<img src=${src} alt=${id} style="max-width:100%;max-height:70vh;display:block;margin:auto" />` : html`<p class="small">เปิดรูปนี้ไม่ได้</p>`}
+    <div class="actions" style="justify-content:flex-end"><button onClick=${close}>ปิด</button></div></div></div>`;
+}
+function ItemPhotos({ item, ro, reload, unitOf }) {
+  const ids = itemPhotoIds(item);
+  const s = useSaver(reload);
+  const [picking, setPicking] = useState(false), [big, setBig] = useState(''), [busy, setBusy] = useState(false);
+  const room = ITEM_MAX_PHOTOS - ids.length;
+  const saveIds = async (next, text) => { const j = await s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, photo_ids: next.join(', ') } }, text); PL.loadLib(true); return j; };
+  const upload = async list => {
+    const files = [...list].filter(x => /^image\//.test(x.type));
+    if (!files.length) return;
+    if (files.length > room) { s.setMsg({ ok: false, text: 'แนบรูปได้อีก ' + room + ' รูป (ไม่เกิน ' + ITEM_MAX_PHOTOS + ' รูปต่องาน)' }); return; }
+    setBusy(true); s.setMsg(null);
+    try {
+      const photos = [];
+      for (const x of files) {
+        const src = await shrinkFile(x).catch(() => ''); if (!src) throw new Error('เปิดรูป ' + x.name + ' ไม่ได้');
+        const small = await shrinkSrc(src, 320);
+        photos.push({ b64: src.split(',').pop(), thumb_b64: small ? small.split(',').pop() : '', kind: 'อื่น ๆ' });
+      }
+      const j = await call({ action: 'addLibPhotos', photos, room_no: item.room_no, serial_seen: item.serial || '' });
+      if (!j.ok) throw new Error(errText(j.error, j));
+      await saveIds(ids.concat(j.photo_ids), 'แนบรูป ' + j.photo_ids.length + ' รูปแล้ว (เก็บในคลังรูปด้วย)');
+    } catch (e) { s.setMsg({ ok: false, text: e.message || 'แนบรูปไม่สำเร็จ' }); }
+    finally { setBusy(false); }
+  };
+  const pick = async sel => { setPicking(false); const next = ids.filter(x => sel.some(p => p.photo_id === x)).concat(sel.map(p => p.photo_id).filter(x => ids.indexOf(x) < 0)); await saveIds(next, 'บันทึกรูปแล้ว'); };
+  const drop = async id => { const a = await ask({ title: 'เอารูป ' + id + ' ออกจากงาน ' + item.item_id + '?', ok: 'เอาออก', body: html`<p class="small">รูปยังอยู่ในคลังรูป</p>` }); if (a.ok) await saveIds(ids.filter(x => x !== id), 'เอารูปออกแล้ว'); };
+  if (ro && !ids.length) return null;
+  return html`<div style="margin-top:6px" data-item-photos>
+    <div class="small"><b>รูป</b> ${ids.length ? ids.length + ' รูป' : 'ยังไม่มีรูป'}${!ro ? ' · แนบได้ไม่เกิน ' + ITEM_MAX_PHOTOS + ' รูป' : ''}</div>
+    ${ids.length ? html`<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px">${ids.map(id => html`<div key=${id} style="width:128px" data-item-photo=${id}>
+      <${PL.Thumb} id=${id} onClick=${() => setBig(id)} /><div class="small mono">${id}</div>
+      ${!ro && html`<button style="padding:2px 8px" disabled=${s.busy || busy} onClick=${() => drop(id)}>เอาออก</button>`}</div>`)}</div>` : ''}
+    ${!ro && room > 0 && html`<div class="actions" style="margin-top:6px">
+      <label class="file-btn"><input type="file" accept="image/*" multiple hidden disabled=${s.busy || busy} onChange=${e => { upload(e.target.files); e.target.value = ''; }} data-item-upload />${busy ? 'กำลังส่งรูป…' : 'อัปโหลดรูปจากเครื่อง'}</label>
+      <button disabled=${s.busy || busy} onClick=${() => setPicking(true)} data-item-lib>เลือกจากคลังรูป</button></div>`}
+    <${Msg} m=${s.msg} />
+    ${picking && html`<${PL.PickMany} hint=${{ room_no: item.room_no, serial: item.serial }} unitOf=${unitOf} max=${ITEM_MAX_PHOTOS} chosen=${ids.map(photo_id => ({ photo_id }))} onDone=${pick} close=${() => setPicking(false)} />`}
+    ${big && html`<${BigLib} id=${big} close=${() => setBig('')} />`}
+  </div>`;
+}
 function ItemRow({ item, ro, portal, reasons, reload, unit }) {
   const [ans, setAns] = useState(item.answer || '');
   useEffect(() => setAns(item.answer || ''), [item.answer]);
@@ -440,6 +498,7 @@ function ItemRow({ item, ro, portal, reasons, reload, unit }) {
     <div style="margin:4px 0">${item.question}</div>
     ${item.requested_action && html`<div class="small">ขอให้ดำเนินการ: ${item.requested_action}</div>`}
     <label class="f" style="margin-top:6px">ผลการตรวจสอบ / คำตอบ<textarea rows="2" value=${ans} disabled=${ro} onChange=${e => setAns(e.target.value)}></textarea></label>
+    <${ItemPhotos} item=${item} ro=${ro} reload=${reload} unitOf=${unit ? { [unit.room_no]: unit } : {}} />
     ${!ro && html`<div class="actions">
       <button disabled=${s.busy || ans === (item.answer || '')} onClick=${() => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, answer: ans } }, 'บันทึกคำตอบแล้ว')}>บันทึกคำตอบ</button>
       ${open ? html`<button class="primary" disabled=${s.busy || !ans.trim()} onClick=${() => s.save({ action: 'saveOpenItem', fields: { item_id: item.item_id, answer: ans, item_state: 'ปิด' } }, 'ปิดเรื่องแล้ว')}>ปิดเรื่อง</button>`
@@ -507,6 +566,25 @@ const TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.'
 const thaiWhen = v => { const m = String(v || '').match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/); return m ? +m[3] + ' ' + TH_MON[+m[2] - 1] + ' ' + String(+m[1] + 543).slice(2) + ' ' + m[4] + ':' + m[5] + ':00' : ''; };
 const plateKey = v => String(v || '').replace(/[\s\-·]/g, '');
 const tagPlate = t => t ? [t.plate_letters, t.plate_number].filter(Boolean).join(' ') || t.plate || '' : '';
+// Date filters (P, 17 Dec 2026: reports "พร้อม filter"). Dates in the sheet read like "17 ธ.ค. 69 14:05". dayKey turns
+// one into 20261217 so it can be compared with a date box (2026-12-17). A date box is in the Christian era.
+const dayKey = v => {
+  const m = String(v || '').match(/^(\d{1,2}) (\S+) (\d{2,4})/); if (!m) return 0;
+  const mo = TH_MON.indexOf(m[2]); if (mo < 0) return 0;
+  const y = +m[3] < 100 ? 2500 + +m[3] - 543 : +m[3] > 2400 ? +m[3] - 543 : +m[3];
+  return y * 10000 + (mo + 1) * 100 + +m[1];
+};
+const boxKey = v => +String(v || '').replace(/-/g, '') || 0;
+const inRange = (v, from, to) => { if (!from && !to) return true; const k = dayKey(v); return !!k && (!from || k >= boxKey(from)) && (!to || k <= boxKey(to)); };
+function DateRange({ label, from, to, setFrom, setTo }) {
+  return html`<span class="drange" data-date-range><span class="small">${label}</span>
+    <input type="date" value=${from} onChange=${e => setFrom(e.target.value)} data-date-from /><span class="small">ถึง</span>
+    <input type="date" value=${to} onChange=${e => setTo(e.target.value)} data-date-to />
+    ${(from || to) ? html`<button onClick=${() => { setFrom(''); setTo(''); }}>ล้างวันที่</button>` : ''}</span>`;
+}
+const rangeText = (from, to) => from || to ? ' ' + [from && 'ตั้งแต่ ' + thaiDay(from), to && 'ถึง ' + thaiDay(to)].filter(Boolean).join(' ') : '';
+const thaiDay = v => { const m = String(v || '').match(/^(\d{4})-(\d\d)-(\d\d)/); return m ? +m[3] + ' ' + TH_MON[+m[2] - 1] + ' ' + String(+m[1] + 543).slice(2) : ''; };
+
 // A photo from this computer, made smaller the way the phone does (1280 px, JPEG).
 const shrinkFile = file => new Promise((res, rej) => {
   const r = new FileReader();
@@ -659,16 +737,42 @@ function LogTab({ data, openUnit, unitOf }) {
 }
 
 // ── Lists across units ──
+// Follow-up items (P, 17 Dec 2026: reports "สำหรับการทำผิด การตามงาน วันสแกน etc พร้อม filter"): pick the columns,
+// tick items and make a report, with filters for state, issue, the date opened and a search.
+function itemCols(unitOf) {
+  return [
+    { k: 'item_id', label: 'เลขที่', get: i => i.item_id, on: true, mono: true, w: 9 },
+    { k: 'unit', label: 'ห้อง', get: i => i.room_no ? unitLabel(unitOf[i.room_no], i.room_no) : '', on: true, w: 16 },
+    { k: 'serial', label: 'เลขป้าย', get: i => i.serial || '', mono: true, w: 9 },
+    { k: 'issue_type', label: 'เรื่อง', get: i => i.issue_type || '', on: true, w: 22 },
+    { k: 'question', label: 'ประเด็น', get: i => i.question || '', on: true, w: 34, wrap: true },
+    { k: 'requested_action', label: 'สิ่งที่ต้องทำ', get: i => i.requested_action || '', w: 28, wrap: true },
+    { k: 'answer', label: 'คำตอบ', get: i => i.answer || '', on: true, w: 34, wrap: true },
+    { k: 'item_state', label: 'สถานะ', get: i => i.item_state || '', on: true, w: 8, cell: i => html`<span class=${'pill ' + (i.item_state === 'ปิด' ? 'muted' : 'warn')}>${i.item_state}</span>` },
+    { k: 'opened_on', label: 'เปิดเมื่อ', get: i => i.opened_on || '', on: true, w: 16 },
+    { k: 'closed_on', label: 'ปิดเมื่อ', get: i => i.closed_on || '', w: 16 },
+    { k: 'closed_by', label: 'ปิดโดย', get: i => i.closed_by || '', w: 18 },
+    { k: 'photos', label: 'จำนวนรูป', get: i => itemPhotoIds(i).length ? String(itemPhotoIds(i).length) : '', w: 8 },
+  ];
+}
+const itemLibPhotos = async ids => ({ photos: (await Promise.all(ids.slice(0, 4).map(PL.libFull))).filter(Boolean), fields: {} });
 function Items({ data, ro, portal, reload, openUnit, unitOf }) {
-  const [state, setState] = useState('เปิด'), [issue, setIssue] = useState('');
-  const list = data.items.filter(i => (!state || i.item_state === state) && (!issue || i.issue_type === issue));
-  return html`<div class="card">
-    <div class="filters"><select value=${state} onChange=${e => setState(e.target.value)}><option value="เปิด">เปิดอยู่</option><option value="ปิด">ปิดแล้ว</option><option value="">ทั้งหมด</option></select>
-      <select value=${issue} onChange=${e => setIssue(e.target.value)}><option value="">ทุกเรื่อง</option>${data.lists.priorities.map(p => html`<option value=${p}>${p}</option>`)}</select>
-      <span class="small">${list.length} รายการ</span></div>
-    <div class="list"><table><tr><th>เลขที่</th><th>ห้อง</th><th>เรื่อง</th><th>ประเด็น</th><th>คำตอบ</th><th>สถานะ</th></tr>
-      ${list.map(i => html`<tr class="row" onClick=${() => openUnit(i.room_no)}><td class="mono">${i.item_id}</td><td class="nowrap">${unitLabel(unitOf[i.room_no], i.room_no)}</td><td>${i.issue_type}</td><td>${i.question}</td><td>${i.answer}</td><td><span class=${'pill ' + (i.item_state === 'ปิด' ? 'muted' : 'warn')}>${i.item_state}</span></td></tr>`)}
-    </table></div><p class="small">คลิกแถวเพื่อเปิดห้องนั้นและตอบ ปิดเรื่อง หรือลบ</p></div>`;
+  const [state, setState] = useState('เปิด'), [issue, setIssue] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState(''), [q, setQ] = useState('');
+  const cols = useMemo(() => itemCols(unitOf), [unitOf]);
+  const ql = q.trim().toLowerCase().replace(/\s+/g, '');
+  const list = data.items.filter(i => (!state || i.item_state === state) && (!issue || i.issue_type === issue) && inRange(i.opened_on, from, to) &&
+    (!ql || [i.item_id, i.serial, i.question, i.answer, i.requested_action, unitLabel(unitOf[i.room_no], i.room_no)].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)));
+  return html`<div class="card" data-items-tab>
+    ${!ro && html`<${VioForm} data=${data} reload=${reload} unitOf=${unitOf} />`}
+    <${RecordTable} id="items" rows=${list} cols=${cols} keyOf=${i => i.item_id} enrich=${i => itemLibPhotos(itemPhotoIds(i))} photoLabel="รูป"
+      title=${'รายงานงานติดตาม' + (issue ? ' ' + issue : '') + rangeText(from, to)} by=${session.user && session.user.name} onOpen=${i => openUnit(i.room_no)}
+      note="คลิกแถวเพื่อเปิดห้องนั้นและตอบ แนบรูป ปิดเรื่อง หรือลบ ติ๊กช่องหน้าแถวแล้วกดสร้างรายงาน">
+      <select value=${state} onChange=${e => setState(e.target.value)} data-items-state><option value="เปิด">เปิดอยู่</option><option value="ปิด">ปิดแล้ว</option><option value="">ทุกสถานะ</option></select>
+      <select value=${issue} onChange=${e => setIssue(e.target.value)} data-items-issue><option value="">ทุกเรื่อง</option>${data.lists.priorities.map(p => html`<option value=${p}>${p}</option>`)}</select>
+      <${DateRange} label="เปิดเมื่อ" from=${from} to=${to} setFrom=${setFrom} setTo=${setTo} />
+      <input placeholder="ค้นหา เลขที่ ห้อง ป้าย ประเด็น" value=${q} onInput=${e => setQ(e.target.value)} onChange=${e => setQ(e.target.value)} style="max-width:220px" />
+    <//>
+  </div>`;
 }
 // All ป้าย in one table (P, 17 Dec 2026): the office picks the columns, can show photos (the registry photo, or the
 // photos of the latest scan), ticks records and makes a report of them. Clicking a row opens the unit.
@@ -777,23 +881,24 @@ function scanCols(unitOf) {
 }
 const dayOf = r => String(r.datetime || '').split(' ').slice(0, 3).join(' ');
 function ScansTab({ data, openUnit, unitOf }) {
-  const [scans, setScans] = useState(null), [err, setErr] = useState(''), [day, setDay] = useState(''), [res, setRes] = useState(''), [q, setQ] = useState('');
+  const [scans, setScans] = useState(null), [err, setErr] = useState(''), [day, setDay] = useState(''), [res, setRes] = useState(''), [q, setQ] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState('');
   const load = async () => { setErr(''); const j = await call({ action: 'scans' }); if (!j.ok) { setErr(errText(j.error)); return; } setScans(j.scans || []); };
   useEffect(() => { load(); }, []);
   const cols = useMemo(() => scanCols(unitOf), [unitOf]);
   if (!scans) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดการสแกน…'}</div>`;
   const dayList = [...new Set(scans.map(dayOf))].filter(Boolean);
   const ql = q.trim().toLowerCase().replace(/\s+/g, '');
-  const list = scans.filter(r => (!day || dayOf(r) === day) &&
+  const list = scans.filter(r => (!day || dayOf(r) === day) && inRange(r.datetime, from, to) &&
     (!res || (res === 'fail' ? r.result !== 'ผ่าน' : res === 'issue' ? r.plate_result === 'ไม่ตรง' || +r.offenses > 0 : res === 'vio' ? +r.offenses > 0 : r.result === 'ผ่าน' && r.plate_result !== 'ไม่ตรง' && !(+r.offenses > 0))) &&
     (!ql || [r.serial, r.registered_plate, r.seen_plate, r.scanned_by, unitLabel(unitOf[r.room_no], r.room_no)].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)));
   const enrich = async r => { const j = await call({ action: 'scanReport', scan_id: r.scan_id }); if (!j.ok) throw new Error(j.error); return { photos: j.photos || [], fields: {} }; };
   return html`<div class="card">
     ${err && html`<div class="msg bad">${err}</div>`}
-    <${RecordTable} id="scans" rows=${list} cols=${cols} keyOf=${r => r.scan_id} enrich=${enrich} photoLabel="รูป" title=${'รายงานการสแกน' + (day ? ' ' + day : '')}
+    <${RecordTable} id="scans" rows=${list} cols=${cols} keyOf=${r => r.scan_id} enrich=${enrich} photoLabel="รูป" title=${'รายงานการสแกน' + (day ? ' ' + day : '') + rangeText(from, to)}
       by=${session.user && session.user.name} onOpen=${r => r.room_no && openUnit(r.room_no)} note=${'แสดงการสแกนล่าสุดไม่เกิน 500 ครั้ง ใหม่สุดอยู่บน คลิกแถวเพื่อเปิดห้อง ติ๊กช่องหน้าแถวเพื่อเลือกเข้ารายงาน'}>
       <input placeholder="ค้นหา เลขป้าย ทะเบียน ห้อง ผู้สแกน" value=${q} onChange=${e => setQ(e.target.value)} />
       <select value=${day} onChange=${e => setDay(e.target.value)}><option value="">ทุกวัน</option>${dayList.map(x => html`<option value=${x}>${x}</option>`)}</select>
+      <${DateRange} label="หรือช่วงวันที่" from=${from} to=${to} setFrom=${setFrom} setTo=${setTo} />
       <select value=${res} onChange=${e => setRes(e.target.value)}><option value="">ทุกผล</option><option value="ok">ผ่าน ไม่มีเรื่อง</option><option value="issue">มีเรื่องแจ้ง (ทะเบียนไม่ตรงหรือมีความผิด)</option><option value="vio">มีความผิด</option><option value="fail">ป้ายใช้ไม่ได้</option></select>
       <button onClick=${load}>โหลดใหม่</button>
     <//>
@@ -922,14 +1027,33 @@ function PlatesTab({ data, openUnit, unitOf }) {
         <td>${stateCell(r)}</td><td class="small">${r.kind === 'tag' ? 'ข้อมูลป้าย' : r.source}</td><td class="small">${r.kind === 'tag' ? (r.date ? 'แก้ไขล่าสุด ' + r.date : '') : r.p.removed_on ? 'ถอดออก ' + r.p.removed_on : r.date}</td></tr>`)}
     </table></div><p class="small">ทะเบียนบนป้ายมาจากข้อมูลป้ายโดยตรง แก้ที่ป้ายแล้วรายการนี้เปลี่ยนตาม เมื่อเปลี่ยนทะเบียนบนป้าย ทะเบียนเดิมจะเก็บไว้ในประวัติให้เอง คลิกแถวเพื่อเปิดห้องนั้น</p></div>`;
 }
+// Violations as a report table (17 Dec 2026). Photos come one violation at a time (vioReport, test script v12).
+function vioCols(tagRoom, unitOf) {
+  return [
+    { k: 'violation_id', label: 'เลขที่', get: v => v.violation_id, on: true, mono: true, w: 10 },
+    { k: 'datetime', label: 'วัน-เวลาที่พบ', get: v => v.datetime || '', on: true, w: 16 },
+    { k: 'serial', label: 'เลขป้าย', get: v => v.serial || '', on: true, mono: true, w: 9 },
+    { k: 'unit', label: 'ห้อง', get: v => tagRoom[v.serial] ? unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial]) : '', on: true, w: 16 },
+    { k: 'type', label: 'ประเภทความผิด', get: v => v.type || '', on: true, w: 24 },
+    { k: 'notes', label: 'รายละเอียด', get: v => v.notes || '', on: true, w: 40, wrap: true },
+    { k: 'reported_by', label: 'ผู้รายงาน', get: v => v.reported_by || '', w: 16 },
+    { k: 'resolved', label: 'ปิดเรื่องแล้ว', get: v => yes(v.resolved) ? 'ใช่' : 'ไม่', on: true, w: 9 },
+    { k: 'close_note', label: 'บันทึกการปิดเรื่อง', get: v => v.close_note || '', w: 28, wrap: true },
+    { k: 'closed_at', label: 'ปิดเมื่อ', get: v => v.closed_at || '', w: 16 },
+    { k: 'closed_by', label: 'ปิดโดย', get: v => v.closed_by || '', w: 16 },
+    { k: 'photo_count', label: 'จำนวนรูป', get: v => v.photo_count ? String(v.photo_count) : '', w: 8 },
+  ];
+}
+const vioPhotos = async v => { const j = await call({ action: 'vioReport', violation_id: v.violation_id }); if (!j.ok) throw new Error(j.error); return { photos: j.photos || [], fields: {} }; };
 function ViosTab({ data, ro, reload, openUnit, unitOf, scriptV }) {
-  const [state, setState] = useState('open'), [kind, setKind] = useState(''), [q, setQ] = useState('');
+  const [state, setState] = useState('open'), [kind, setKind] = useState(''), [q, setQ] = useState(''), [from, setFrom] = useState(''), [to, setTo] = useState(''), [view, setView] = useState('cards');
   const tagRoom = Object.fromEntries(data.tags.map(t => [t.serial, t.room_no]));
   const all = data.vios || [];
   const nCases = all.filter(isNoTagCase).length, nNoPlate = all.filter(v => noPlateOf(v)).length;
   const qk = q.trim().toLowerCase(), qp = plateKey(q);
   const list = all.filter(v => !state || (state === 'open') !== yes(v.resolved))
     .filter(v => !kind || (kind === 'np' ? !!noPlateOf(v) : isNoTagCase(v)))
+    .filter(v => inRange(v.datetime, from, to))
     .filter(v => !qk || [v.violation_id, v.serial, v.type, v.notes, v.reported_by, v.datetime].some(x => String(x || '').toLowerCase().includes(qk)) || (qp.length >= 3 && plateKey(v.notes).includes(qp)))
     .slice().reverse();
   // Counts by kind and color for the no-plate cases shown, so the office sees at a glance what keeps turning up.
@@ -939,11 +1063,16 @@ function ViosTab({ data, ro, reload, openUnit, unitOf, scriptV }) {
     <div class="filters"><select value=${state} onChange=${e => setState(e.target.value)}><option value="open">ยังไม่ปิด</option><option value="closed">ปิดเรื่องแล้ว</option><option value="">ทั้งหมด</option></select>
       <select value=${kind} onChange=${e => setKind(e.target.value)} data-vio-kind-filter><option value="">ทุกเรื่อง</option><option value="nt">รถไม่มีป้าย หรือไม่มีทะเบียน (${nCases})</option><option value="np">รถไม่มีทะเบียนและไม่มีป้าย (${nNoPlate})</option></select>
       <input placeholder="ค้นหา เลขที่ ป้าย ทะเบียน หรือรายละเอียด" value=${q} onInput=${e => setQ(e.target.value)} style="max-width:280px" data-vio-search />
-      <span class="small">${list.length} รายการ</span></div>
+      <${DateRange} label="วันที่พบ" from=${from} to=${to} setFrom=${setFrom} setTo=${setTo} />
+      <span class="small">${list.length} รายการ</span><span class="sp"></span>
+      <span class="seg" data-vio-view><button class=${view === 'cards' ? 'on' : ''} onClick=${() => setView('cards')}>ทีละเรื่อง</button><button class=${view === 'table' ? 'on' : ''} onClick=${() => setView('table')}>ตารางและรายงาน</button></span></div>
     ${kind && +scriptV < NO_TAG_LIST_SCRIPT_V ? html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} เรื่องรถไม่มีป้ายบันทึกได้ แต่จะแสดงในรายการนี้เมื่อ deploy สคริปต์เวอร์ชัน ${NO_TAG_LIST_SCRIPT_V}</div>` : ''}
     ${np.length ? html`<div class="small" style="margin:4px 0 8px" data-vio-np-summary>รถไม่มีทะเบียนและไม่มีป้ายในรายการนี้ ${np.length} คัน: ${count('kind')}<br />สี: ${count('color')}</div>` : ''}
     ${!ro && html`<${VioForm} data=${data} reload=${reload} unitOf=${unitOf} />`}
-    ${list.length ? list.map(v => html`<div key=${v.violation_id}><${VioRow} v=${v} ro=${ro} reload=${reload} unit=${unitOf[tagRoom[v.serial]]} />
+    ${view === 'table' ? html`<${RecordTable} id="vios" rows=${list} cols=${vioCols(tagRoom, unitOf)} keyOf=${v => v.violation_id} enrich=${vioPhotos} photoLabel="รูป"
+      title=${'รายงานความผิด' + (state === 'open' ? ' ที่ยังไม่ปิด' : state === 'closed' ? ' ที่ปิดแล้ว' : '') + rangeText(from, to)} by=${session.user && session.user.name}
+      onOpen=${v => tagRoom[v.serial] && openUnit(tagRoom[v.serial])} note="ใหม่สุดอยู่บน คลิกแถวเพื่อเปิดห้องของป้ายนั้น ติ๊กช่องหน้าแถวแล้วกดสร้างรายงาน ปิดเรื่องได้ที่มุมมองทีละเรื่อง" />`
+    : list.length ? list.map(v => html`<div key=${v.violation_id}><${VioRow} v=${v} ro=${ro} reload=${reload} unit=${unitOf[tagRoom[v.serial]]} />
       ${tagRoom[v.serial] && html`<div class="small" style="margin:-4px 0 8px"><a href="#" onClick=${e => { e.preventDefault(); openUnit(tagRoom[v.serial]); }}>เปิด ${unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial])}</a></div>`}</div>`) : html`<p class="small">ไม่มี</p>`}
   </div>`;
 }
