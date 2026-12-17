@@ -18,6 +18,8 @@
 // Placed right above AppLogic in the chain (main.js), so the body is complete (photos, scan_id, plate reading) when
 // it is kept, and a kept one is sent exactly as it would have been.
 
+import { keepPhotos } from './keep.js';
+
 const QUEUED = ['scan', 'plateCheck', 'addViolation'];
 const LABEL = { scan: 'การสแกน', plateCheck: 'การตรวจทะเบียน', addViolation: 'รายงานความผิด' };
 const WAIT_MS = { scan: 6000, plateCheck: 20000, addViolation: 30000 }; // a slow upload is kept, then sent again
@@ -198,6 +200,12 @@ export const withOutbox = Base => class extends Base {
           drop: () => { if (S.outDrop === x.id) this.dropOut(x.id); else { this.setState({ outDrop: x.id }); setTimeout(() => this.state.outDrop === x.id && this.setState({ outDrop: null }), 4000); } },
         })),
         others: others.length ? 'อีก ' + others.length + ' รายการเป็นของ ' + names.join(', ') + ' จะส่งเมื่อคนนั้นเข้าใช้งานในเครื่องนี้' : '',
+        // A report waiting here keeps its photos on the phone (P chose both, 17 Dec 2026): one tap copies them to the
+        // camera roll too, so they can be attached again if the report never goes.
+        keep: mine.filter(x => x.action === 'addViolation' && ((x.body || {}).photos_b64 || []).length).map(x => ({
+          label: 'เก็บรูป ' + x.body.photos_b64.length + ' รูป' + (x.serial ? ' ' + x.serial : '') + ' ไว้ในเครื่อง',
+          go: () => keepPhotos(x.body.photos_b64.map(b => 'data:image/jpeg;base64,' + b), x.serial),
+        })),
       },
     };
   }
