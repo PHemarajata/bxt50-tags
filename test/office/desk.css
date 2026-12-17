@@ -76,3 +76,26 @@ table.log td { font-size: 13px; } s.old { color: #8A94A6; }
 .modal { background: #fff; border-radius: 6px; padding: 18px 20px; width: min(520px, 92vw); box-shadow: 0 10px 40px rgba(0,0,0,.25); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #145A2B; color: #fff; padding: 10px 16px; border-radius: 6px; font-weight: 700; z-index: 60; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
 .modal h2 { font-size: 16px; margin: 0 0 8px; } .modal-body p { margin: 6px 0; }
+/* Tables with columns to pick, photos and reports (17 Dec 2026) */
+.filters .sp, .head .sp { flex: 1; }
+.rt .list { max-height: calc(100vh - 300px); }
+.rtable th.ck, .rtable td.ck { width: 28px; text-align: center; } .rtable input[type=checkbox] { width: auto; }
+.thumbs { display: inline-flex; gap: 4px; align-items: center; } .thumbs img { height: 48px; width: auto; border-radius: 3px; border: 1px solid rgba(12,35,64,.15); cursor: zoom-in; }
+.colpick { margin-bottom: 8px; } .colgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; }
+.colgrid label, label.inline { display: flex; gap: 6px; align-items: center; font-size: 13px; } .colgrid input, label.inline input { width: auto; }
+.photo-big { background: #fff; border-radius: 6px; padding: 12px; max-width: 92vw; max-height: 92vh; display: flex; flex-direction: column; }
+.photo-big img { max-width: 88vw; max-height: 78vh; object-fit: contain; }
+.tags-top { grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); }
+.print-report { display: none; }
+@media print {
+  body > #root { display: none !important; }
+  .print-report { display: block; color: #0C2340; font-size: 10pt; }
+  .print-report .pr-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #E8762B; padding-bottom: 6px; margin-bottom: 8px; }
+  .print-report h1 { font-size: 16pt; margin: 2px 0 0; }
+  .print-report table { width: 100%; border-collapse: collapse; }
+  .print-report th { position: static; background: #0C2340; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 9pt; }
+  .print-report th, .print-report td { border: 1px solid #C9CFDA; padding: 3px 5px; vertical-align: top; }
+  .print-report tr { page-break-inside: avoid; } .print-report tr.has-photo td { border-bottom: none; }
+  .print-report tr.pr-photos td { border-top: none; } .print-report .pr-photos img { height: 34mm; width: auto; margin: 0 4px 2px 0; }
+  @page { size: A4 landscape; margin: 10mm; }
+}
