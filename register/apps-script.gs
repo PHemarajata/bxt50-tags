@@ -708,7 +708,9 @@ function savePlate(b, s) {
   let row = +b.row || 0;
   if (row && !readRows('Plates', 'room_no').some(x => x._row === row)) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
   REMOVE_COLS.forEach(d => { delete f[d[0]]; });
-  if (!row) { sh.appendRow(TAB_DEFS.Plates.map(d => '')); row = sh.getLastRow(); }
+  // The new row carries its room at once: a row of blanks does not count as a row, so getLastRow would point at the
+  // row above and the save would write over it (found 18 Dec 2026, script v13).
+  if (!row) { sh.appendRow(TAB_DEFS.Plates.map(d => d[0] === 'room_no' ? String(f.room_no) : '')); row = sh.getLastRow(); }
   const changes = writeFields(sh, row, f, '', TAB_DEFS.Plates.map(d => d[0]));
   logAccess(s, 'edit_plate', '', f.room_no + ' | ' + changes.join(' | '));
   return { ok: true, row };
@@ -720,7 +722,8 @@ function saveOpenItem(b, s) {
   if (!it) {
     const n = items.reduce((m, x) => Math.max(m, +String(x.item_id).replace(/\D/g, '') || 0), 0) + 1;
     f.item_id = 'OI' + ('000' + n).slice(-4); f.opened_on = thaiNow(); f.item_state = f.item_state || 'เปิด';
-    sh.appendRow(TAB_DEFS.OpenItems.map(d => '')); it = { _row: sh.getLastRow() };
+    // The new row carries its number at once, so getLastRow finds it (a row of blanks would not count, see savePlate).
+    sh.appendRow(TAB_DEFS.OpenItems.map(d => d[0] === 'item_id' ? f.item_id : '')); it = { _row: sh.getLastRow() };
   }
   if (f.item_state === 'ปิด' && (!it.item_state || it.item_state !== 'ปิด')) { f.closed_on = thaiNow(); f.closed_by = s.name + ' (' + s.user_id + ')'; }
   if (f.issue_type && PRIORITIES.indexOf(f.issue_type) < 0) return { ok: false, error: 'เรื่องต้องเลือกจากรายการ' };
@@ -1778,7 +1781,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 12; // 12 = learned plate letters go to committee sign-ins too (18 Dec 2026, tried first as test script v13), 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026), 9 = photo library (17 Dec 2026, tried first as test script v10), 10 = the office list shows violations with no ป้าย number (17 Dec 2026, tried first as test script v11), 11 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026, tried first as test script v12)
+const SCRIPT_V = 13; // 13 = new follow-up and plate-history rows no longer write over the row above (18 Dec 2026), 12 = learned plate letters go to committee sign-ins too (18 Dec 2026, tried first as test script v13), 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026), 9 = photo library (17 Dec 2026, tried first as test script v10), 10 = the office list shows violations with no ป้าย number (17 Dec 2026, tried first as test script v11), 11 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026, tried first as test script v12)
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
