@@ -50,7 +50,7 @@ export const GROUPS = [
     ['wrong', 'pencil', { tab: 'units', blank: 1, office: 1, label: 'แก้รายการที่บันทึกผิด' }], ['serials', 'square-plus', { tab: 'tags', office: 1, label: 'เพิ่มเลขป้าย' }],
     ['tags', 'tags', { tab: 'tags', label: 'ป้ายทั้งหมด' }], ['plates', 'history', { tab: 'plates', label: 'ทะเบียนรถในประวัติ' }]]],
   ['sys', 'ตั้งค่าระบบ', 'settings', [
-    ['backup', 'database-backup', { tab: 'backup', label: 'สำรองข้อมูล' }], ['letters', 'type', { tab: 'letters', label: 'ตัวอักษรที่สอน' }],
+    ['users', 'key-round', { tab: 'users', office: 1, label: 'ผู้ใช้งาน', sub: 'เพิ่ม รีเซ็ต PIN ระงับ' }], ['backup', 'database-backup', { tab: 'backup', label: 'สำรองข้อมูล' }], ['letters', 'type', { tab: 'letters', label: 'ตัวอักษรที่สอน' }],
     ['photos', 'images', { tab: 'photos', label: 'คลังรูป' }], ['scans', 'scan-line', { tab: 'scans', label: 'ประวัติการสแกน' }],
     ['log', 'file-clock', { tab: 'log', label: 'ประวัติการแก้ไข', portal: 1 }], ['removed', 'trash-2', { tab: 'removed', label: 'รายการที่ลบ', portal: 1 }]]]];
 export const GROUP_TITLES = Object.fromEntries(GROUPS.map(([g, title]) => [g, title]));

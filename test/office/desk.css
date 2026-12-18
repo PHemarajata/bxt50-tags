@@ -251,3 +251,8 @@ label.f.ask-label { font-size: 20px; font-weight: 700; color: #0C2340; margin: 1
 .plate-check { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid rgba(12,35,64,.18); border-radius: 6px; margin-bottom: 10px; width: max-content; }
 .plate-check b { font-size: 26px; font-family: var(--font-mono, 'JetBrains Mono'), monospace; }
 label.tick { font-size: 16px; margin: 10px 0; } label.tick input { width: 20px; height: 20px; }
+/* ผู้ใช้งาน: the invite card (test build 68) */
+.invite { border-left: 4px solid #1B7F3B; }
+.invite-row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.invite-qr { width: 180px; height: 180px; image-rendering: pixelated; border: 1px solid rgba(12,35,64,.12); border-radius: 4px; }
+.invite textarea { width: 100%; min-width: 320px; font-size: 13px; }

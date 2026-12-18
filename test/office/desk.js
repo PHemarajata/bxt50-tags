@@ -1730,6 +1730,101 @@ function BackupTab({ ro, scriptV, reload }) {
   </div>`;
 }
 
+// ── ผู้ใช้งาน (test build 68, P, 18 Dec 2026: "make user management functional in the office page") ──
+// The same steps as the phone's user screen and the same script actions (listUsers, addUser, reinvite, setActive,
+// cancelInvite), office only. Each change asks for the office person's own PIN again, as the phone does. A new user
+// and a PIN reset get an invite code: the person opens the link (or scans the QR) on their phone and sets their own
+// PIN, so nobody else ever knows it.
+const ROLE_TH = { guard: 'รปภ.', office: 'สำนักงานนิติฯ', committee: 'กรรมการ' };
+Object.assign(ERR, { 'name required': 'กรุณากรอกชื่อ', role: 'กรุณาเลือกหน้าที่', 'user_id exists': 'มีรหัสผู้ใช้นี้แล้ว', 'cannot deactivate yourself': 'ระงับตัวเองไม่ได้',
+  'only pending invites can be cancelled': 'ยกเลิกได้เฉพาะคำเชิญที่ยังไม่ได้ตั้ง PIN', 'PIN must be 4 digits': 'PIN ต้องเป็นตัวเลข 4 หลัก', 'PIN already in use': 'PIN นี้มีผู้ใช้แล้ว' });
+function inviteOf(j, reset) {
+  const link = new URL('../', location.href).href.replace(/[?#].*$/, '') + '?invite=' + j.code;
+  let qr = '';
+  try { const q = window.qrcode(0, 'M'); q.addData(link); q.make(); qr = q.createDataURL(5, 2); } catch (e) {}
+  const roleTh = ROLE_TH[j.role] || j.role;
+  const text = 'คำเชิญใช้งานแอปป้ายจอดรถ Brixton Phahol 50\nสำหรับ: ' + j.name + ' (' + roleTh + ')\nเปิดลิงก์แล้วตั้ง PIN 4 หลักด้วยตนเอง:\n' + link +
+    '\nรหัสเชิญ: ' + j.code + ' · ใช้ได้ถึง ' + j.expires + '\nโปรดอย่าส่งต่อให้ผู้อื่น';
+  return { name: j.name, roleTh, code: j.code, expires: j.expires, link, qr, text, reset };
+}
+function UsersTab({ ro }) {
+  const [list, setList] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ name: '', role: 'guard' }), [inv, setInv] = useState(null), [copied, setCopied] = useState(false), [showOff, setShowOff] = useState(false);
+  const load = async () => { const j = await call({ action: 'listUsers' }); if (!j.ok) { setErr(errText(j.error)); return; } setErr(''); setList(j.users || []); };
+  useEffect(() => { if (!ro) load(); }, [ro]);
+  if (ro) return html`<div class="card"><div class="msg warn">การจัดการผู้ใช้งานทำได้เฉพาะสำนักงานนิติฯ</div></div>`;
+  if (!list) return html`<div class="card">${err ? html`<div class="msg bad">${err}</div>` : 'กำลังโหลดรายชื่อผู้ใช้งาน…'}</div>`;
+  const me = session.user && session.user.user_id;
+  // Every change: confirm with the person's own PIN, send it, then read the list again.
+  const run = async (o, body, okText) => {
+    const a = await ask({ ...o, pin: true }); if (!a.ok) return;
+    setBusy(true); setMsg(null); setInv(null); setCopied(false);
+    try {
+      const j = await call({ ...body, pin: a.pin });
+      if (!j.ok) throw new Error(j.error);
+      if (j.code) setInv(inviteOf(j, body.action === 'reinvite')); else setMsg({ ok: true, text: okText });
+      if (body.action === 'addUser') setF({ name: '', role: f.role });
+      await load();
+    } catch (e) { setMsg({ ok: false, text: 'ไม่สำเร็จ: ' + errText(e.message) }); }
+    finally { setBusy(false); }
+  };
+  const add = () => {
+    const name = f.name.trim(); if (!name) { setMsg({ ok: false, text: 'กรุณากรอกชื่อ' }); return; }
+    run({ title: 'สร้างคำเชิญให้ ' + name + ' (' + ROLE_TH[f.role] + ')?', ok: 'สร้างคำเชิญ',
+      body: html`<p class="small">ระบบออกรหัสเชิญใช้ได้ 48 ชั่วโมง ผู้ใช้เปิดลิงก์หรือสแกน QR บนโทรศัพท์ของตนเอง แล้วตั้ง PIN 4 หลักเอง</p>` },
+      { action: 'addUser', name, role: f.role }, '');
+  };
+  const reset = u => run({ title: (u.pending ? 'ส่งคำเชิญใหม่ให้ ' : 'รีเซ็ต PIN ของ ') + u.name + '?', ok: u.pending ? 'ส่งคำเชิญใหม่' : 'รีเซ็ต PIN',
+    body: html`<p class="small">${u.pending ? 'รหัสเชิญเดิมใช้ไม่ได้อีก' : 'PIN เดิมใช้ไม่ได้ทันที ผู้ใช้ต้องเปิดคำเชิญใหม่แล้วตั้ง PIN เอง'}</p>` },
+    { action: 'reinvite', user_id: u.user_id }, '');
+  const toggle = u => /^INV-/.test(u.user_id)
+    ? run({ title: 'ยกเลิกคำเชิญของ ' + u.name + '?', ok: 'ยกเลิกคำเชิญ', danger: true, body: html`<p class="small">ชื่อนี้จะหายจากรายชื่อ ถ้าต้องการภายหลังให้สร้างคำเชิญใหม่</p>` },
+      { action: 'cancelInvite', user_id: u.user_id }, 'ยกเลิกคำเชิญของ ' + u.name + ' แล้ว')
+    : u.active
+      ? run({ title: 'ระงับ ' + u.name + '?', ok: 'ระงับผู้ใช้', danger: true, body: html`<p class="small">${u.name} จะเข้าระบบไม่ได้จนกว่าจะเปิดใช้อีกครั้ง ประวัติที่บันทึกไว้ยังอยู่ครบ</p>` },
+        { action: 'setActive', user_id: u.user_id, active: false }, 'ระงับ ' + u.name + ' แล้ว')
+      : run({ title: 'เปิดใช้ ' + u.name + ' อีกครั้ง?', ok: 'เปิดใช้' }, { action: 'setActive', user_id: u.user_id, active: true }, 'เปิดใช้ ' + u.name + ' แล้ว');
+  const order = { office: 0, committee: 1, guard: 2 };
+  const shown = list.filter(u => showOff || u.active).slice().sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || String(a.name).localeCompare(String(b.name), 'th'));
+  const offN = list.filter(u => !u.active).length;
+  const state = u => !u.active ? html`<span class="pill muted">ระงับ</span>`
+    : u.pending ? (u.expired ? html`<span class="pill bad">คำเชิญหมดอายุ</span>` : html`<span class="pill warn">รอตั้ง PIN ถึง ${u.invite_exp}</span>`)
+    : html`<span class="pill ok">ใช้งาน</span>`;
+  const copy = async () => { try { await navigator.clipboard.writeText(inv.text); setCopied(true); } catch (e) { setMsg({ ok: false, text: 'คัดลอกไม่ได้ เลือกข้อความแล้วคัดลอกเอง' }); } };
+  return html`<div data-users>
+    ${inv && html`<div class="card invite" data-invite>
+      <h2>${inv.reset ? 'คำเชิญตั้ง PIN ใหม่' : 'คำเชิญผู้ใช้ใหม่'}: ${inv.name} (${inv.roleTh})</h2>
+      <div class="invite-row">${inv.qr && html`<img class="invite-qr" src=${inv.qr} alt="QR คำเชิญ" />`}
+        <div><p>ให้ ${inv.name} สแกน QR ด้วยโทรศัพท์ของตนเอง หรือส่งข้อความด้านล่างให้ทาง LINE ส่วนตัว แล้วตั้ง PIN 4 หลักเอง</p>
+          <p>รหัสเชิญ <b class="mono" data-invite-code>${inv.code}</b> · ใช้ได้ถึง ${inv.expires}</p>
+          <textarea rows="5" readonly value=${inv.text} onFocus=${e => e.target.select()} data-invite-text></textarea>
+          <div class="actions"><button class="primary" onClick=${copy}>${copied ? 'คัดลอกแล้ว' : 'คัดลอกข้อความ'}</button><button onClick=${() => setInv(null)}>ปิด</button></div>
+          <p class="small">รหัสนี้แสดงครั้งเดียว ถ้าปิดไปแล้วต้องการอีก ให้กด ส่งคำเชิญใหม่ ในรายชื่อ</p></div></div>
+    </div>`}
+    <div class="card"><h2>เพิ่มผู้ใช้งาน</h2>
+      <div class="filters">
+        <label class="f">ชื่อ-นามสกุล<input value=${f.name} data-user-name placeholder="เช่น สมชาย ใจดี" onInput=${e => setF({ ...f, name: e.target.value })} onKeyDown=${e => e.key === 'Enter' && !busy && add()} /></label>
+        <label class="f">หน้าที่<select value=${f.role} data-user-role onChange=${e => setF({ ...f, role: e.target.value })}>
+          ${['guard', 'office', 'committee'].map(r => html`<option value=${r}>${ROLE_TH[r]}</option>`)}</select></label>
+        <div class="actions" style="align-self:flex-end"><button class="primary" disabled=${busy} data-user-add onClick=${add}>สร้างคำเชิญ</button></div>
+      </div>
+      <p class="small">รปภ. ใช้แอปบนโทรศัพท์ สำนักงานนิติฯ แก้ไขทะเบียนได้ กรรมการดูได้อย่างเดียว</p>
+    </div>
+    <${Msg} m=${msg} />
+    <div class="card"><h2>รายชื่อผู้ใช้งาน (${list.length - offN} คนที่ใช้งานอยู่)</h2>
+      ${offN ? html`<label class="small"><input type="checkbox" checked=${showOff} data-show-off onChange=${e => setShowOff(e.target.checked)} /> แสดงผู้ใช้ที่ระงับแล้ว (${offN})</label>` : ''}
+      <table data-user-list><tr><th>ชื่อ</th><th>หน้าที่</th><th>รหัสผู้ใช้</th><th>สถานะ</th><th>เข้าระบบล่าสุด</th><th></th></tr>
+        ${shown.map(u => { const inviteRow = /^INV-/.test(u.user_id), self = u.user_id === me;
+          return html`<tr data-user=${u.user_id} style=${u.active ? '' : 'opacity:.6'}>
+          <td>${u.name}${self ? html` <span class="small">(คุณ)</span>` : ''}</td><td>${ROLE_TH[u.role] || u.role}</td>
+          <td class="mono small">${inviteRow ? 'ออกเมื่อตั้ง PIN' : u.user_id}</td><td>${state(u)}</td><td class="small nowrap">${u.last_login || '-'}</td>
+          <td class="nowrap">${u.active && html`<button disabled=${busy} data-user-reset onClick=${() => reset(u)}>${u.pending ? 'ส่งคำเชิญใหม่' : 'รีเซ็ต PIN'}</button>`}
+            ${!self && html` <button disabled=${busy} data-user-toggle onClick=${() => toggle(u)}>${inviteRow ? 'ยกเลิกคำเชิญ' : u.active ? 'ระงับ' : 'เปิดใช้'}</button>`}</td></tr>`; })}
+      </table>
+      <p class="small">ระงับแทนการลบ ประวัติการสแกนและการแก้ไขของผู้ใช้ยังอยู่ ทุกการเปลี่ยนต้องใส่ PIN ของคุณเพื่อยืนยัน และบันทึกในประวัติการเข้าระบบ</p>
+    </div></div>`;
+}
+
 // ── Page ──
 // Home page with the search, the figures and the group tiles (office/home.js, test build 66, P, 18 Dec 2026).
 const HOME = makeHome({ Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
@@ -1879,7 +1974,7 @@ function Desk({ user, onOut, scriptV }) {
     ['ทะเบียน', [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนรถในประวัติ'], ['fix', 'ข้อมูลที่ต้องแก้', fixRows.length]]],
     ['ติดตามงาน', [['day', 'สรุปประจำวัน'], ['ending', 'ป้ายผู้เช่าใกล้หมด', endingN], ['items', 'งานติดตาม', openItems], ['vios', 'ความผิด', openVios]]],
     ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['photos', 'คลังรูป'], ['letters', 'ตัวอักษรที่สอน']]],
-    ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
+    ['ระบบ', [...(ro ? [] : [['users', 'ผู้ใช้งาน']]), ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
   // Where the page is: หน้าแรก › group › page, หน้าแรก › group of tiles, or หน้าแรก › group › job. หน้าแรก is a button,
   // and so is the group over a step form.
@@ -1948,6 +2043,7 @@ function Desk({ user, onOut, scriptV }) {
     : tab === 'scans' ? html`<${ScansTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'removed' ? html`<${RemovedTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} />`
+    : tab === 'users' ? html`<${UsersTab} ro=${ro} />`
     : tab === 'backup' ? html`<${BackupTab} ro=${ro} scriptV=${scriptV} reload=${load} />`
     : tab === 'letters' ? html`<${LettersTab} ro=${ro} />`
     : tab === 'photos' ? html`<${PL.LibraryTab} data=${data} ro=${ro} unitOf=${unitOf} reload=${load} />`
