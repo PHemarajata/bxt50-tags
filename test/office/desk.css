@@ -256,3 +256,8 @@ label.tick { font-size: 16px; margin: 10px 0; } label.tick input { width: 20px; 
 .invite-row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .invite-qr { width: 180px; height: 180px; image-rendering: pixelated; border: 1px solid rgba(12,35,64,.12); border-radius: 4px; }
 .invite textarea { width: 100%; min-width: 320px; font-size: 13px; }
+
+/* Field clean-up step 1: values the office does not type, and links that open a rarely used box. */
+.f .fixed { padding: 7px 0 2px; font-weight: 600; color: #13233B; }
+button.linkish { align-self: end; background: transparent; border-color: transparent; color: #13233B; font-weight: 600; padding: 6px 0; text-align: left; }
+button.linkish:hover { text-decoration: underline; }

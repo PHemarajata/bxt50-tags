@@ -122,7 +122,7 @@ const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: '�
   confirm_pin: 'PIN ที่ใส่เพื่อยืนยันไม่ถูกต้อง ไม่ได้ลบ', pin_signout: 'ใส่ PIN ยืนยันการลบผิด 3 ครั้ง ระบบออกจากระบบให้แล้ว กรุณาเข้าสู่ระบบอีกครั้ง' };
 // English errors that can come back from the script or the browser, in plain Thai (review A11, P, 18 Dec 2026).
 // Anything not in the table is shown as it came, most script errors are Thai already.
-Object.assign(ERR, { 'serial not found': 'ไม่พบเลขป้ายนี้ในทะเบียน อาจถูกแก้ไปแล้ว กรุณาโหลดข้อมูลใหม่', 'item not found': 'ไม่พบงานติดตามนี้ อาจถูกลบไปแล้ว กรุณาโหลดข้อมูลใหม่',
+Object.assign(ERR, { 'issue required': 'เลือกเรื่องของงานติดตามก่อน', 'serial not found': 'ไม่พบเลขป้ายนี้ในทะเบียน อาจถูกแก้ไปแล้ว กรุณาโหลดข้อมูลใหม่', 'item not found': 'ไม่พบงานติดตามนี้ อาจถูกลบไปแล้ว กรุณาโหลดข้อมูลใหม่',
   'violation not found': 'ไม่พบเรื่องความผิดนี้ อาจถูกลบไปแล้ว กรุณาโหลดข้อมูลใหม่', 'check not found': 'ไม่พบผลตรวจทะเบียนนี้ กรุณาโหลดข้อมูลใหม่', 'user not found': 'ไม่พบผู้ใช้นี้',
   kind: 'ประเภทรายการไม่ถูกต้อง กรุณาโหลดข้อมูลใหม่', reason: 'กรุณาเลือกเหตุผล', serial: 'ไม่มีเลขป้าย', scan_id: 'ไม่มีเลขการสแกน', check_id: 'ไม่มีเลขผลตรวจทะเบียน',
   type: 'กรุณาเลือกประเภทความผิด', close_note: 'ต้องมีบันทึกการปิดเรื่องก่อนปิดเรื่อง', resolved: 'สถานะการปิดเรื่องไม่ถูกต้อง', result: 'ผลตรวจทะเบียนไม่ถูกต้อง',
@@ -195,6 +195,9 @@ function Field({ label, k, form, set, list, ro, w, ph, area, mono }) {
     : html`<input value=${v} onChange=${on} disabled=${ro} placeholder=${ph || ''} class=${mono ? 'mono' : ''} />`;
   return html`<label class=${'f ' + (w || '')}>${label}${input}</label>`;
 }
+// A value the office does not type, shown in the place of a box (field clean-up step 1).
+const Fixed = ({ label, k, w, children, note }) => html`<div class=${'f ' + (w || '')} data-fixed=${k}>${label}<div class="fixed">${children}</div>${note ? html`<div class="small">${note}</div>` : ''}</div>`;
+const sameDay = (a, b) => { const x = phoneDate(a), y = phoneDate(b); return !!(x && y && +x === +y); };
 const Msg = ({ m }) => m ? html`<div class=${'msg ' + (m.ok ? 'ok' : 'bad')}>${m.text}</div>` : null;
 // Photo library (office/photos.js, test script v10): the คลังรูป page and the photo boxes on ป้าย forms.
 const PL = makePhotoLib({ html, call, ask, toast, errText, unitLabel, Msg });
@@ -256,29 +259,44 @@ function Login({ onIn }) {
 }
 
 // ── One unit: details, tags, plates on file, follow-ups, violations, change log ──
-const UNIT_KEYS = ['address_no', 'resident_type', 'common_fee_status', 'developer_owned', 'juristic_priority', 'owner_title', 'owner_first_name', 'owner_last_name', 'owner_company', 'owner_phone', 'owner_phone_2',
+// juristic_priority is left out: the script works it out from the open follow-ups (field clean-up step 2).
+const UNIT_KEYS = ['address_no', 'resident_type', 'common_fee_status', 'developer_owned', 'owner_title', 'owner_first_name', 'owner_last_name', 'owner_company', 'owner_phone', 'owner_phone_2',
   'tenant_title', 'tenant_first_name', 'tenant_last_name', 'tenant_phone', 'tenant_phone_2', 'lease_end', 'notes'];
 const pickUnit = u => Object.fromEntries(UNIT_KEYS.map(k => [k, u[k] || '']));
-function UnitForm({ form, setForm, lists, ro, isNew }) {
+// Boxes few units use (owner company, second phones) stay closed behind a link until one is needed or already
+// filled (field clean-up step 1). Nothing is dropped: a filled box always shows.
+function MoreBox({ show, label, k, children }) {
+  const [open, setOpen] = useState(false);
+  return show || open ? children : html`<button type="button" class="linkish" data-add-box=${k} onClick=${() => setOpen(true)}>+ ${label}</button>`;
+}
+function UnitForm({ form, setForm, lists, ro, isNew, unit }) {
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
   const rented = form.resident_type === TENANT;
+  const has = k => String(form[k] || '').trim() !== '';
+  const pri = unit && unit.juristic_priority;
   return html`<div>
     <div class="grid">
       ${isNew && html`${F('เลขห้อง', 'room_no', { mono: true, ph: '303' })} ${F('บ้านเลขที่', 'address_no', { mono: true, ph: '3/34' })}`}
       ${F('ผู้อยู่อาศัย', 'resident_type', { list: [OWNER, TENANT] })}
       ${F('ค่าส่วนกลาง', 'common_fee_status', { list: ['ชำระปกติ', ARREARS] })}
       ${F('ห้องโครงการ', 'developer_owned', { list: ['ใช่', 'ไม่'] })}
-      ${F('งานด่วนนิติฯ', 'juristic_priority', { list: lists.priorities })}
+      ${!isNew && html`<${Fixed} label="งานด่วนนิติฯ" k="juristic_priority" note="ตามงานติดตามที่เปิดอยู่">${pri ? html`<span class="pill warn">${pri}</span>` : '—'}<//>`}
     </div>
     <h3>เจ้าของร่วม (ต้องมีเสมอ)</h3>
     <div class="grid">
       ${F('คำนำหน้า', 'owner_title', { list: lists.titles })} ${F('ชื่อ', 'owner_first_name')} ${F('นามสกุล', 'owner_last_name', { w: 'w2' })}
-      ${F('หรือชื่อนิติบุคคล (บริษัท)', 'owner_company', { w: 'w2' })} ${F('โทรศัพท์เจ้าของ', 'owner_phone', { mono: true, ph: '081-234-5678' })} ${F('โทรศัพท์เจ้าของ 2', 'owner_phone_2', { mono: true })}
+      ${F('โทรศัพท์เจ้าของ', 'owner_phone', { mono: true, ph: '081-234-5678' })}
+      ${!ro && html`<${MoreBox} show=${has('owner_phone_2')} label="เพิ่มเบอร์ที่ 2" k="owner_phone_2">${F('โทรศัพท์เจ้าของ 2', 'owner_phone_2', { mono: true })}<//>`}
+      ${ro && has('owner_phone_2') && F('โทรศัพท์เจ้าของ 2', 'owner_phone_2', { mono: true })}
+      ${!ro && html`<${MoreBox} show=${has('owner_company')} label="เจ้าของเป็นนิติบุคคล (บริษัท)" k="owner_company">${F('หรือชื่อนิติบุคคล (บริษัท)', 'owner_company', { w: 'w2' })}<//>`}
+      ${ro && has('owner_company') && F('ชื่อนิติบุคคล (บริษัท)', 'owner_company', { w: 'w2' })}
     </div>
     ${rented && html`<h3>ผู้เช่า (ต้องมีเมื่อผู้เช่ามีรถ)</h3>
     <div class="grid">
       ${F('คำนำหน้า', 'tenant_title', { list: lists.titles })} ${F('ชื่อ', 'tenant_first_name')} ${F('นามสกุล', 'tenant_last_name', { w: 'w2' })}
-      ${F('โทรศัพท์ผู้เช่า', 'tenant_phone', { mono: true })} ${F('โทรศัพท์ผู้เช่า 2', 'tenant_phone_2', { mono: true })} ${F('สิ้นสุดสัญญาเช่า', 'lease_end', { ph: '31 ธ.ค. 70', w: 'w2' })}
+      ${F('โทรศัพท์ผู้เช่า', 'tenant_phone', { mono: true })} ${F('สิ้นสุดสัญญาเช่า', 'lease_end', { ph: '31 ธ.ค. 70', w: 'w2' })}
+      ${!ro && html`<${MoreBox} show=${has('tenant_phone_2')} label="เพิ่มเบอร์ผู้เช่าที่ 2" k="tenant_phone_2">${F('โทรศัพท์ผู้เช่า 2', 'tenant_phone_2', { mono: true })}<//>`}
+      ${ro && has('tenant_phone_2') && F('โทรศัพท์ผู้เช่า 2', 'tenant_phone_2', { mono: true })}
     </div>`}
     <div class="grid" style="margin-top:8px">${F('หมายเหตุ (ใช้เมื่อไม่มีช่องที่ตรง)', 'notes', { w: 'w4', area: true })}</div>
   </div>`;
@@ -308,18 +326,9 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
       if (!a.ok) { setForm({ ...form, common_fee_status: unit.common_fee_status || '' }); return; }
     }
     const j = await s.save({ action: 'updateUnit', room_no: unit.room_no, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกข้อมูลห้องแล้ว');
-    // A new lease end: offer to move the tenant ป้าย expiry with it, since guard phones read only the ป้าย (review A8).
-    const lease = phoneDate(form.lease_end);
-    if (!j || changed.indexOf('lease_end') < 0 || !lease) return;
-    const ends = thaiShort(lease), behind = heldNow.filter(t => /^(CR|MR)/.test(t.serial) && !(phoneDate(t.expiry_date) && +phoneDate(t.expiry_date) === +lease));
-    if (!behind.length) return;
-    const b = await ask({ title: 'ปรับวันหมดอายุป้ายผู้เช่าเป็น ' + ends + ' ด้วยไหม?', ok: 'ปรับวันหมดอายุป้าย',
-      body: html`<p data-lease-ask>สัญญาเช่าของ ${unitLabel(unit)} สิ้นสุด ${ends} โทรศัพท์ รปภ. ดูเฉพาะวันหมดอายุป้าย</p>${behind.map(t => html`<p class="small">${t.serial}: ${t.expiry_date || 'ยังไม่มีวันหมดอายุ'} → ${ends}</p>`)}` });
-    if (!b.ok) return;
-    const bad = [];
-    for (const t of behind) { try { const r = await call({ action: 'updateTag', serial: t.serial, fields: { expiry_date: ends } }); if (!r.ok) bad.push(t.serial + ' (' + errText(r.error, r) + ')'); } catch (e) { bad.push(t.serial + ' (' + errText(e.message) + ')'); } }
-    await reload();
-    s.setMsg(bad.length ? { ok: false, text: 'บันทึกข้อมูลห้องแล้ว แต่ปรับวันหมดอายุป้ายไม่สำเร็จ: ' + bad.join(', ') } : { ok: true, text: 'บันทึกข้อมูลห้องแล้ว ปรับวันหมดอายุป้าย ' + behind.map(t => t.serial).join(', ') + ' เป็น ' + ends + ' แล้ว' });
+    // A new lease end moves the tenant ป้าย expiry with it in the script, since guard phones read only the ป้าย
+    // (review A8, field clean-up step 2). The page says which ป้าย moved.
+    if (j && (j.expiry_moved || []).length) s.setMsg({ ok: true, text: 'บันทึกข้อมูลห้องแล้ว ปรับวันหมดอายุป้าย ' + j.expiry_moved.join(', ') + ' ตามสัญญาเช่าแล้ว' });
   };
   const removeUnit = async () => {
     const a = await ask({ title: 'ลบ ' + unitLabel(unit) + ' ออกจากทะเบียน?', danger: true, ok: 'ลบห้องนี้', reasons: data.remove_reasons, pin: true,
@@ -332,7 +341,7 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
       <div class="head"><h2>${unitLabel(unit)}</h2>
         ${unit.common_fee_status === ARREARS && html`<span class="pill bad">ค้างชำระค่าส่วนกลาง · ป้ายถูกระงับ</span>`}
         ${missingNow.length ? html`<span class="pill warn">ยังขาด: ${missingNow.join(', ')}</span>` : ''}</div>
-      <${UnitForm} form=${form} setForm=${setForm} lists=${lists} ro=${ro} />
+      <${UnitForm} form=${form} setForm=${setForm} lists=${lists} ro=${ro} unit=${unit} />
       ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${saveUnit}>บันทึกข้อมูลห้อง</button>
         ${changed.length ? html`<button disabled=${s.busy} onClick=${() => setForm(pickUnit(unit))}>ยกเลิกการแก้ไข</button>` : ''}
         <span class="small">${changed.length ? 'แก้ไข ' + changed.length + ' ช่อง ยังไม่ได้บันทึก' : 'ยังไม่มีการแก้ไข'} · แก้ไขล่าสุด ${unit.updated_at || '—'} ${unit.updated_by || ''}</span></div>`}
@@ -395,12 +404,15 @@ async function keepOldPlate(old, s, reload) {
   try { const j = await call({ action: 'savePlate', fields: old }); if (!j.ok) throw new Error(errText(j.error, j)); await reload(); }
   catch (e) { s.setMsg({ ok: false, text: 'บันทึกป้ายแล้ว แต่เก็บทะเบียนเดิม ' + plateText(old) + ' ไว้ในประวัติไม่สำเร็จ (' + e.message + ') เพิ่มเองได้ที่ทะเบียนรถที่มีในประวัติของห้องนี้' }); }
 }
-const TAG_KEYS = ['tag_status', 'plate_letters', 'plate_number', 'plate_province', 'plate_temporary', 'make', 'model', 'colour', 'fuel', 'issue_date', 'expiry_date', 'previous_serial', 'parking_rent_baht', 'parking_rent_start', 'second_vehicle_fee_paid_through', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
+// Field clean-up step 1 (18 Dec 2026): previous_serial is shown, never typed (the replace flow fills it), and the
+// OR paid-through box is gone (P: OR payment is tracked elsewhere). or_tag_no is the number on the orange ป้าย in use now.
+const TAG_KEYS = ['tag_status', 'plate_letters', 'plate_number', 'plate_province', 'plate_temporary', 'make', 'model', 'colour', 'fuel', 'issue_date', 'expiry_date', 'parking_rent_baht', 'parking_rent_start', 'or_tag_no', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
 const pickTag = t => Object.fromEntries(TAG_KEYS.map(k => [k, t[k] || '']));
 // Boxes filled on 2% of ป้าย or fewer (review section 3) fold under รายละเอียดเพิ่มเติม (review A5). สี stays out,
 // guards use it. Nothing is dropped, the toggle shows them all.
 // จังหวัด folds too: the office does not have it (P, 18 Dec 2026), and no check needs it.
-const TAG_MORE = ['plate_province', 'make', 'model', 'fuel', 'issue_date', 'previous_serial', 'second_vehicle_fee_paid_through', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
+// ยี่ห้อ รุ่น จังหวัด stay folded: guards use them only when nothing else tells the vehicle apart (P, 18 Dec 2026).
+const TAG_MORE = ['plate_province', 'make', 'model', 'fuel', 'issue_date', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
 // Status choices (review A12): no ยังไม่ออก for a ป้าย that has a room (it would hold the room and count as neither
 // in use nor free), and no หมดอายุ (guard phones do not read it, dates decide expiry). A row that already has one keeps it.
 const statusChoices = (tag, list) => { const cur = (tag.tag_status || '').trim(); return list.filter(x => x === cur || !(x === 'หมดอายุ' || (x === 'ยังไม่ออก' && tag.room_no))); };
@@ -411,6 +423,10 @@ function TagForm({ tag, data, ro, reload }) {
   const ty = type(tag), isOR = ty === 'OR', car = ty[0] === 'C';
   const changed = TAG_KEYS.filter(k => (form[k] ?? '') !== (tag[k] || ''));
   useDirty('tag:' + tag.serial, changed.length > 0);
+  // A tenant ป้าย (CR, MR) expires with the lease. The script moves the date when the lease end changes, so the box
+  // shows the date only, while the unit has a lease end (field clean-up step 2).
+  const lease = tag.room_no && /^(CR|MR)$/.test(ty) ? String((unitMap(data)[tag.room_no] || {}).lease_end || '').trim() : '';
+  const orTwin = isOR && String(form.or_tag_no || '').trim() ? data.tags.filter(t => t.serial !== tag.serial && type(t) === 'OR' && held(t) && String(t.or_tag_no || '').trim() === String(form.or_tag_no).trim()) : [];
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
   const st = suspendedTag(tag) ? html`<span class="pill bad">ระงับสิทธิ์จอด</span>` : '';
   const plateChanged = ['plate_letters', 'plate_number', 'plate_province'].some(k => changed.indexOf(k) >= 0);
@@ -433,19 +449,23 @@ function TagForm({ tag, data, ro, reload }) {
       <span class="sp"></span><${LastScan} x=${lastScan(data, tag.serial)} /></div>
     <div class="grid">
       ${F('สถานะป้าย', 'tag_status', { list: statusChoices(tag, data.lists.tag_status) })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })}
-      ${F('ป้ายแดง (ชั่วคราว)', 'plate_temporary', { list: ['ใช่', 'ไม่'] })} ${F('สี', 'colour')} ${F('วันหมดอายุป้าย', 'expiry_date', { w: 'w2' })}
-      ${isOR && html`${F('ค่าเช่าจอด/เดือน (บาท)', 'parking_rent_baht', { mono: true })} ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start')}`}
+      ${F('ป้ายแดง (ชั่วคราว)', 'plate_temporary', { list: ['ใช่', 'ไม่'] })} ${F('สี', 'colour')}
+      ${lease && sameDay(tag.expiry_date, lease) ? html`<${Fixed} label="วันหมดอายุป้าย" k="expiry_date" w="w2" note="ตามวันสิ้นสุดสัญญาเช่าของห้อง">${tag.expiry_date}<//>` : F('วันหมดอายุป้าย', 'expiry_date', { w: 'w2' })}
+      ${isOR && html`${F('เลขบนป้ายส้ม (2 หลัก)', 'or_tag_no', { mono: true, ph: '07' })}
+        ${rentOff(tag) || rentOff(form) ? F('ค่าเช่าจอด/เดือน (บาท)', 'parking_rent_baht', { mono: true }) : html`<${Fixed} label="ค่าเช่าจอด/เดือน" k="parking_rent_baht">${OR_RENT.toLocaleString()} บาท<//>`}
+        ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start')}`}
     </div>
+    ${orTwin.length ? html`<div class="small warn-text" data-or-twin>เลขบนป้ายส้ม ${form.or_tag_no} ซ้ำกับ ${orTwin.map(t => t.serial + ' ' + unitLabel(unitMap(data)[t.room_no], t.room_no)).join(', ')}</div>` : ''}
     ${(tag.tag_status || '').trim() === 'หมดอายุ' ? html`<div class="small warn-text" data-status-old>สถานะ "หมดอายุ" เลือกใหม่ไม่ได้แล้ว โทรศัพท์ รปภ. ไม่อ่านสถานะนี้ ใช้วันหมดอายุป้ายแทน แล้วเปลี่ยนสถานะให้ตรงกับป้ายจริง</div>` : ''}
     <button type="button" class="more-toggle" data-tag-more aria-expanded=${more ? 'true' : 'false'} onClick=${() => setMore(!more)}>${more ? '▾' : '▸'} รายละเอียดเพิ่มเติม
       ${(() => { const n = TAG_MORE.filter(k => String(form[k] || '').trim()).length; return n ? html` <span class="small">(มีข้อมูล ${n} ช่อง)</span>` : ''; })()}</button>
     ${more && html`<div class="grid" data-tag-more-box>
-      ${F('จังหวัด', 'plate_province')} ${F('ยี่ห้อ', 'make')} ${F('รุ่น', 'model')} ${F('ระบบขับเคลื่อน', 'fuel', { list: ['น้ำมัน', 'ไฮบริด', 'ไฟฟ้า'] })} ${F('วันที่ออกป้าย', 'issue_date')} ${F('เลขป้ายเดิม', 'previous_serial', { mono: true })}
-      ${isOR && F('ชำระค่าเช่าจอดถึง', 'second_vehicle_fee_paid_through', { w: 'w2' })}
+      ${F('จังหวัด', 'plate_province')} ${F('ยี่ห้อ', 'make')} ${F('รุ่น', 'model')} ${F('ระบบขับเคลื่อน', 'fuel', { list: ['น้ำมัน', 'ไฮบริด', 'ไฟฟ้า'] })} ${F('วันที่ออกป้าย', 'issue_date')}
+      ${tag.previous_serial ? html`<${Fixed} label="แทนป้ายเดิม" k="previous_serial"><span class="mono">${tag.previous_serial}</span><//>` : ''}
       ${car ? F('อนุญาตช่องผู้พิการ', 'disabled_parking_ok', { list: ['ใช่', 'ไม่'] }) : F('อนุญาตช่องบิ๊กไบค์', 'big_bike_ok', { list: ['ใช่', 'ไม่'] })}
       ${F('หมายเหตุ', 'notes', { w: 'w4' })}
     </div>`}
-    ${isOR && form.parking_rent_baht && rentOff(form) ? html`<div class="small warn-text">ค่าเช่าจอดป้ายส้มคือ ${OR_RENT.toLocaleString()} บาท/เดือน ป้ายนี้ลงไว้ ${form.parking_rent_baht} บาท</div>` : ''}
+    ${isOR && form.parking_rent_baht && rentOff(form) ? html`<div class="small warn-text" data-rent-off>ค่าเช่าจอดป้ายส้มคือ ${OR_RENT.toLocaleString()} บาท/เดือน ป้ายนี้ลงไว้ ${form.parking_rent_baht} บาท</div>` : ''}
     <${PL.PhotoSlots} tag=${tag} ro=${ro} unitOf=${unitMap(data)} reload=${reload} />
     ${!ro && html`<${PlateWarn} w=${warn} />`}
     ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${save}>บันทึกป้าย</button>
@@ -828,7 +848,7 @@ const FIELD_TH = { address_no: 'บ้านเลขที่', room_no: 'ห�
   owner_title: 'คำนำหน้าเจ้าของ', owner_first_name: 'ชื่อเจ้าของ', owner_last_name: 'นามสกุลเจ้าของ', owner_company: 'นิติบุคคลเจ้าของ', owner_phone: 'โทรศัพท์เจ้าของ', owner_phone_2: 'โทรศัพท์เจ้าของ 2',
   tenant_title: 'คำนำหน้าผู้เช่า', tenant_first_name: 'ชื่อผู้เช่า', tenant_last_name: 'นามสกุลผู้เช่า', tenant_phone: 'โทรศัพท์ผู้เช่า', tenant_phone_2: 'โทรศัพท์ผู้เช่า 2', lease_end: 'สิ้นสุดสัญญาเช่า', notes: 'หมายเหตุ',
   tag_status: 'สถานะป้าย', plate: 'ทะเบียน', plate_letters: 'หมวดอักษร', plate_number: 'เลขทะเบียน', plate_province: 'จังหวัด', plate_temporary: 'ป้ายแดง', make: 'ยี่ห้อ', model: 'รุ่น', colour: 'สี', fuel: 'ระบบขับเคลื่อน',
-  issue_date: 'วันที่ออกป้าย', expiry_date: 'วันหมดอายุป้าย', previous_serial: 'เลขป้ายเดิม', vehicle_no: 'คันที่', parking_rent_baht: 'ค่าเช่าจอด', parking_rent_start: 'วันเริ่มเช่าจอด', second_vehicle_fee_paid_through: 'ชำระค่าเช่าจอดถึง',
+  issue_date: 'วันที่ออกป้าย', expiry_date: 'วันหมดอายุป้าย', previous_serial: 'เลขป้ายเดิม', or_tag_no: 'เลขบนป้ายส้ม', vehicle_no: 'คันที่', parking_rent_baht: 'ค่าเช่าจอด', parking_rent_start: 'วันเริ่มเช่าจอด', second_vehicle_fee_paid_through: 'ชำระค่าเช่าจอดถึง',
   disabled_parking_ok: 'ช่องผู้พิการ', big_bike_ok: 'ช่องบิ๊กไบค์', vehicle_class: 'ประเภทรถ', plate_state: 'สถานะทะเบียน', source: 'ที่มา', removed_on: 'วันที่ถอดออก', recorded_by: 'บันทึกโดย', recorded_at: 'บันทึกเมื่อ',
   serial: 'เลขป้าย', issue_type: 'เรื่อง', question: 'ประเด็น', requested_action: 'สิ่งที่ต้องทำ', answer: 'คำตอบ', item_state: 'สถานะ', opened_on: 'เปิดเมื่อ', closed_on: 'ปิดเมื่อ', closed_by: 'ปิดโดย',
   item_id: 'เลขที่', type: 'ประเภท', resolved: 'ปิดเรื่อง', close_note: 'บันทึกการปิดเรื่อง', closed_at: 'ปิดเมื่อ', datetime: 'วัน-เวลา', reported_by: 'ผู้รายงาน', result: 'ผลตรวจ', seen_plate: 'ทะเบียนที่พบ' };
@@ -947,7 +967,7 @@ function tagCols(data, unitOf) {
     { k: 'rent', label: 'ค่าเช่าจอด/เดือน', get: t => type(t) === 'OR' ? t.parking_rent_baht || '' : '', w: 10,
       cell: t => type(t) === 'OR' ? html`<span class=${rentOff(t) && held(t) ? 'warn-text' : ''}>${t.parking_rent_baht || '—'}</span>` : '' },
     { k: 'rent_start', label: 'วันเริ่มเช่าจอด', get: t => type(t) === 'OR' ? t.parking_rent_start || '' : '', w: 12 },
-    { k: 'paid', label: 'ชำระค่าเช่าจอดถึง', get: t => type(t) === 'OR' ? t.second_vehicle_fee_paid_through || '' : '', w: 12 },
+    { k: 'or_no', label: 'เลขบนป้ายส้ม', get: t => type(t) === 'OR' ? t.or_tag_no || '' : '', mono: true, w: 8 },
     { k: 'fee', label: 'ค่าส่วนกลาง', get: t => t.room_no ? u(t).common_fee_status || '' : '', w: 16 },
     { k: 'last_scan', label: 'สแกนล่าสุด', get: t => ls(t).datetime || '', on: true, w: 16 },
     { k: 'last_by', label: 'ผู้สแกนล่าสุด', get: t => ls(t).by || '', w: 14 },
@@ -974,7 +994,7 @@ function TagsTab({ data, ro, reload, openUnit, unitOf, issueOr, init }) {
   const list = data.tags.filter(t => (!ty || type(t) === ty) &&
     (!st || (st === 'held' ? t.room_no && held(t) : st === 'free' ? !t.room_no && !held(t) : st === 'off' ? t.room_no && !held(t) : st === 'rent' ? held(t) && rentOff(t) : t.tag_status === st)) &&
     (!scan || (scan === 'never' ? held(t) && !lastScan(data, t.serial) : scan === 'today' ? days(t) === today() : !!lastScan(data, t.serial))) &&
-    (!ql || [t.serial, plateText(t), unitLabel(unitOf[t.room_no], t.room_no), t.make, t.model, t.colour, ownerName(unitOf[t.room_no] || {}), tenantName(unitOf[t.room_no] || {})].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
+    (!ql || [t.serial, plateText(t), unitLabel(unitOf[t.room_no], t.room_no), t.make, t.model, t.colour, type(t) === 'OR' && t.or_tag_no ? 'ส้ม' + t.or_tag_no : '', ownerName(unitOf[t.room_no] || {}), tenantName(unitOf[t.room_no] || {})].join(' ').toLowerCase().replace(/\s+/g, '').includes(ql)))
     .sort((a, b) => a.serial.localeCompare(b.serial));
   const free = TYPES.map(x => [x, data.tags.filter(t => type(t) === x && !t.room_no && !held(t)).length]);
   const cols = useMemo(() => tagCols(data, unitOf), [data, unitOf]);
@@ -1073,7 +1093,7 @@ function OrIssue({ data, unitOf, reload, close, openUnit, room }) {
   const free = data.tags.filter(t => type(t) === 'OR' && !t.room_no && !held(t)).map(t => t.serial).sort();
   const nextNew = 'OR' + ('00' + (data.tags.reduce((m, t) => { const g = t.serial.match(/^OR(\d{3})$/); return g ? Math.max(m, +g[1]) : m; }, 0) + 1)).slice(-3);
   const blank = { room_no: room && units.some(x => x.u.room_no === room) ? room : '', serial: free[0] || '', tag_status: 'รอรับ', plate_letters: '', plate_number: '', plate_province: '', make: '', model: '', colour: '',
-    parking_rent_baht: String(OR_RENT), parking_rent_start: today(), second_vehicle_fee_paid_through: '' };
+    parking_rent_baht: String(OR_RENT), parking_rent_start: today(), or_tag_no: '' };
   const [f, setF] = useState(blank), [q, setQ] = useState(''), [done, setDone] = useState(null), [picks, setPicks] = useState({});
   const s = useSaver(reload);
   const unit = unitOf[f.room_no];
@@ -1093,7 +1113,7 @@ function OrIssue({ data, unitOf, reload, close, openUnit, room }) {
     }
     const fields = { room_no: f.room_no, address_no: unit.address_no, tag_status: f.tag_status, plate_letters: f.plate_letters, plate_number: f.plate_number, plate_province: f.plate_province,
       make: f.make, model: f.model, colour: f.colour, issue_date: today(), vehicle_no: '2', parking_rent_baht: f.parking_rent_baht, parking_rent_start: f.parking_rent_start };
-    if (f.second_vehicle_fee_paid_through) fields.second_vehicle_fee_paid_through = f.second_vehicle_fee_paid_through;
+    if (String(f.or_tag_no || '').trim()) fields.or_tag_no = String(f.or_tag_no).trim();
     const j = await s.save({ action: 'updateTag', serial, fields }, 'ออกป้ายส้ม ' + serial + ' ให้ ' + unitLabel(unit) + ' แล้ว');
     if (j && Object.values(picks).some(Boolean)) { await PL.attachPicks(serial, picks); await reload(); }
     if (j) { setDone({ serial, room: f.room_no }); setF({ ...blank, room_no: '', serial: '' }); setPicks({}); }
@@ -1111,7 +1131,7 @@ function OrIssue({ data, unitOf, reload, close, openUnit, room }) {
         <label class="f">เลขป้ายส้ม<select value=${f.serial} onChange=${e => setF({ ...f, serial: e.target.value })}>${free.length ? free.map(x => html`<option value=${x}>${x}</option>`) : html`<option value="">${nextNew} (เพิ่มใหม่)</option>`}</select></label>
         ${F('สถานะ', 'tag_status', { list: ['รอรับ', 'ใช้งาน'] })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })}
         ${F('จังหวัด', 'plate_province', { w: 'w2', ph: 'กรุงเทพมหานคร' })} ${F('ยี่ห้อ', 'make')} ${F('รุ่น', 'model')}
-        ${F('สี', 'colour')} ${F('ค่าเช่าจอด/เดือน (บาท)', 'parking_rent_baht', { mono: true })} ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start', { ph: '1 ธ.ค. 69' })} ${F('ชำระค่าเช่าจอดถึง', 'second_vehicle_fee_paid_through', { ph: '31 ธ.ค. 69' })}
+        ${F('สี', 'colour')} ${F('เลขบนป้ายส้ม (2 หลัก)', 'or_tag_no', { mono: true, ph: '07' })} <${Fixed} label="ค่าเช่าจอด/เดือน" k="parking_rent_baht">${OR_RENT.toLocaleString()} บาท<//> ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start', { ph: '1 ธ.ค. 69' })}
       </div>
       ${unit && html`<p class="small">ป้ายคันแรกของห้องนี้: ${(units.find(x => x.u.room_no === f.room_no) || { first: [] }).first.map(t => t.serial + ' ' + plateText(t)).join(' · ')}</p>`}
       ${f.parking_rent_baht && rentOf(f) !== OR_RENT ? html`<div class="small warn-text">ค่าเช่าจอดป้ายส้มคือ ${OR_RENT.toLocaleString()} บาท/เดือน</div>` : ''}
@@ -1215,7 +1235,7 @@ function fixList(data) {
     const u = unitOf[t.room_no], st = (t.tag_status || '').trim();
     if (t.room_no && held(t) && /^(CR|MR)/.test(t.serial) && !String(t.expiry_date || '').trim() && u && String(u.lease_end || '').trim())
       add('tenant_no_expiry', 'ป้ายผู้เช่าไม่มีวันหมดอายุ สัญญาเช่าสิ้นสุด ' + u.lease_end + ' รปภ. จะเห็นว่าใช้ได้ถึงสิ้นปีป้าย', t.room_no, t.serial);
-    ['issue_date', 'expiry_date', 'parking_rent_start', 'second_vehicle_fee_paid_through'].forEach(k => { if (badDate(t[k])) add('bad_date', DATE_TH[k] + ' "' + t[k] + '" อ่านไม่ได้', t.room_no, t.serial); });
+    ['issue_date', 'expiry_date', 'parking_rent_start'].forEach(k => { if (badDate(t[k])) add('bad_date', DATE_TH[k] + ' "' + t[k] + '" อ่านไม่ได้', t.room_no, t.serial); });
     // A ป้ายแดง car has no permanent plate yet, so it is not listed here.
     if (t.room_no && held(t) && !String(t.plate_number || t.plate || '').trim() && t.plate_temporary !== 'ใช่') add('no_plate', 'ป้าย' + st + ' แต่ไม่มีหมวดอักษรและเลขทะเบียน', t.room_no, t.serial);
     if (u && u.resident_type === TENANT && held(t) && /^(CO|MO)/.test(t.serial)) add('tenant_owner_tag', 'ห้องนี้เป็นห้องผู้เช่า แต่ป้ายเจ้าของร่วม ' + t.serial + ' ยัง' + st, t.room_no, t.serial);
