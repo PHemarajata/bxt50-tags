@@ -472,7 +472,8 @@ function getData(s) {
   }
   logAccess(s, 'load_register', '', tags.length + ' tags');
   const out = { ok: true, tags, vios, units: unitList };
-  if (s.role === 'guard' || s.role === 'office') out.letters = letterSamples(); // learned plate letters, see saveLetters
+  // Committee too (18 Dec 2026, tried first as test script v13), so its plate lookup and plate check read as well as a guard's. Committee only reads them.
+  if (s.role === 'guard' || s.role === 'office' || s.role === 'committee') out.letters = letterSamples(); // learned plate letters, see saveLetters
   return out;
 }
 
@@ -1777,7 +1778,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 11; // 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026), 9 = photo library (17 Dec 2026, tried first as test script v10), 10 = the office list shows violations with no ป้าย number (17 Dec 2026, tried first as test script v11), 11 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026, tried first as test script v12)
+const SCRIPT_V = 12; // 12 = learned plate letters go to committee sign-ins too (18 Dec 2026, tried first as test script v13), 7 = PIN to confirm a removal (14 Dec 2026, tried first as test script v9), 8 = last scan, scan details and taught letters on the office page (17 Dec 2026), 9 = photo library (17 Dec 2026, tried first as test script v10), 10 = the office list shows violations with no ป้าย number (17 Dec 2026, tried first as test script v11), 11 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026, tried first as test script v12)
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
