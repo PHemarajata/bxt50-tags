@@ -33,6 +33,10 @@ const PORTAL_SCRIPT_V = 5; // removals, change log and new serials need script v
 const ARREARS = 'ค้างชำระค่าส่วนกลาง', OWNER = 'เจ้าของร่วม', TENANT = 'ผู้เช่า';
 const NOT_HELD = ['', 'ยังไม่ออก', 'ยกเลิก', 'คืนแล้ว', 'สูญหาย', 'หมดอายุ'];
 const held = t => NOT_HELD.indexOf((t.tag_status || '').trim()) < 0;
+// A ป้าย still on a car, the same list the guard's phone uses: an expired (หมดอายุ) ป้าย of a unit in arrears is still on
+// the car and the guard sees ระงับสิทธิ์จอด, so the office counts and marks it as suspended too (P, 18 Dec 2026).
+const ON_CAR_OFF = ['', 'ยังไม่ออก', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'];
+const suspendedTag = t => t.parking_suspended === 'ใช่' && ON_CAR_OFF.indexOf((t.tag_status || '').trim()) < 0;
 const type = t => (t.serial || '').slice(0, 2).toUpperCase();
 const TYPES = ['CO', 'MO', 'CR', 'MR', 'OR'];
 // Orange ป้าย rent (P, 17 Dec 2026: "OR is 1000THB/MO"). The page warns when an OR has another amount.
@@ -310,7 +314,7 @@ function TagForm({ tag, data, ro, reload }) {
   const changed = TAG_KEYS.filter(k => (form[k] ?? '') !== (tag[k] || ''));
   useDirty('tag:' + tag.serial, changed.length > 0);
   const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${form} set=${setForm} ro=${ro} ...${o} />`;
-  const st = tag.parking_suspended === 'ใช่' && held(tag) ? html`<span class="pill bad">ระงับสิทธิ์จอด</span>` : '';
+  const st = suspendedTag(tag) ? html`<span class="pill bad">ระงับสิทธิ์จอด</span>` : '';
   const save = async () => {
     if (held(tag) && !held(form)) {
       const a = await ask({ title: 'เปลี่ยนป้าย ' + tag.serial + ' เป็น "' + (form.tag_status || 'ไม่มีสถานะ') + '"?', ok: 'เปลี่ยนสถานะ', danger: true,
@@ -777,7 +781,7 @@ function Items({ data, ro, portal, reload, openUnit, unitOf }) {
 }
 // All ป้าย in one table (P, 17 Dec 2026): the office picks the columns, can show photos (the registry photo, or the
 // photos of the latest scan), ticks records and makes a report of them. Clicking a row opens the unit.
-const pillCls = t => 'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok');
+const pillCls = t => 'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : suspendedTag(t) ? 'bad' : !held(t) ? 'muted' : t.tag_status === 'รอรับ' ? 'warn' : 'ok');
 function tagCols(data, unitOf) {
   const u = t => unitOf[t.room_no] || {};
   const openV = {}; (data.vios || []).forEach(v => { if (!yes(v.resolved)) openV[v.serial] = (openV[v.serial] || 0) + 1; });
@@ -785,8 +789,8 @@ function tagCols(data, unitOf) {
   return [
     { k: 'serial', label: 'เลขป้าย', get: t => t.serial, on: true, mono: true, w: 9 },
     { k: 'type', label: 'ประเภท', get: t => TYPE_TH[type(t)] || type(t), w: 26 },
-    { k: 'status', label: 'สถานะ', get: t => (t.tag_status || 'ยังไม่ออก') + (t.parking_suspended === 'ใช่' && held(t) ? ' · ระงับ' : ''), on: true, w: 12,
-      cell: t => html`<span class=${pillCls(t)}>${t.tag_status || 'ยังไม่ออก'}</span>${t.parking_suspended === 'ใช่' && held(t) ? html`<span class="pill bad">ระงับ</span>` : ''}` },
+    { k: 'status', label: 'สถานะ', get: t => (t.tag_status || 'ยังไม่ออก') + (suspendedTag(t) ? ' · ระงับ' : ''), on: true, w: 12,
+      cell: t => html`<span class=${pillCls(t)}>${t.tag_status || 'ยังไม่ออก'}</span>${suspendedTag(t) ? html`<span class="pill bad">ระงับ</span>` : ''}` },
     { k: 'unit', label: 'ห้อง', get: t => t.room_no ? unitLabel(unitOf[t.room_no], t.room_no) : '', on: true, w: 16 },
     { k: 'resident', label: 'ผู้อยู่อาศัย', get: t => u(t).resident_type || '', w: 11 },
     { k: 'owner', label: 'เจ้าของ', get: t => t.room_no ? ownerName(u(t)) : '', w: 24 },
@@ -1568,7 +1572,9 @@ function Desk({ user, onOut, scriptV }) {
     ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
   const here = NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).find(x => x[1]) || NAV[0];
-  const suspended = heldTags.filter(t => t.parking_suspended === 'ใช่').length, waiting = heldTags.filter(t => t.tag_status === 'รอรับ').length;
+  // ป้ายถูกระงับ counts every ป้าย on a car whose unit is in arrears, also one marked หมดอายุ, which ป้ายที่ออกแล้ว leaves out.
+  const suspended = data.tags.filter(t => t.room_no && suspendedTag(t)).length, waiting = heldTags.filter(t => t.tag_status === 'รอรับ').length;
+  const arrearsUnits = data.units.filter(u => u.common_fee_status === ARREARS).length;
   const orRent = ors.reduce((s, t) => s + rentOf(t), 0);
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   return html`<div class="wrap">
@@ -1576,9 +1582,9 @@ function Desk({ user, onOut, scriptV }) {
     <section class="overview" aria-label="ภาพรวมทะเบียน">
       <div class="ov-group"><div class="ov-h">ทะเบียน</div><dl>
         <div><dt>ห้อง</dt><dd>${data.units.length}</dd></div>
-        <div><dt>ป้ายที่ออกแล้ว</dt><dd>${heldTags.length}</dd></div>
+        <div><dt>ป้ายที่ออกแล้ว</dt><dd>${heldTags.length}</dd><dt class="ov-note">ใช้งาน ${heldTags.length - waiting} · รอรับ ${waiting}</dt></div>
         <div><dt>ป้ายรอรับ</dt><dd>${waiting}</dd></div>
-        <div><dt>ป้ายถูกระงับ (ค้างส่วนกลาง)</dt><dd>${suspended}</dd></div></dl></div>
+        <div><dt>ป้ายถูกระงับ (ค้างส่วนกลาง)</dt><dd class=${suspended ? 'hot' : ''}>${suspended}</dd><dt class="ov-note">ห้องค้างส่วนกลาง ${arrearsUnits} ห้อง</dt></div></dl></div>
       <div class="ov-group" data-or-stat><div class="ov-h">ป้ายส้ม (OR)</div><dl>
         <div><dt>ป้ายส้มที่ใช้อยู่</dt><dd>${ors.length}</dd></div>
         <div><dt>ค่าเช่ารวมต่อเดือน</dt><dd>${orRent.toLocaleString()} <small>บาท</small></dd><dt class="ov-note">ใบละ ${OR_RENT.toLocaleString()} บาท/เดือน</dt></div></dl>
@@ -1626,7 +1632,7 @@ function Desk({ user, onOut, scriptV }) {
           ${rows.map(r => html`<tr class=${'row' + (sel === r.u.room_no ? ' sel' : '')} onClick=${() => setSel(r.u.room_no)}>
             <td class="mono">${r.u.address_no}</td><td class="mono">${r.u.room_no}</td>
             <td>${ownerName(r.u) || html`<span class="pill bad">ไม่มีชื่อเจ้าของ</span>`}${r.u.resident_type === TENANT && html`<div class="small">ผู้เช่า: ${tenantName(r.u) || '—'}</div>`}${r.u.common_fee_status === ARREARS && html`<div><span class="pill bad">ค้างส่วนกลาง</span></div>`}${r.miss.length ? html`<div class="small warn-text">ยังขาด: ${r.miss.join(', ')}</div>` : ''}</td>
-            <td>${r.tags.map(t => html`<span class=${'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : !held(t) ? 'muted' : t.parking_suspended === 'ใช่' ? 'bad' : t.tag_status === 'รอรับ' ? 'warn' : 'ok')}>${t.serial}</span>`)}</td>
+            <td>${r.tags.map(t => html`<span class=${'pill ' + (type(t) === 'OR' && held(t) ? 'orange' : suspendedTag(t) ? 'bad' : !held(t) ? 'muted' : t.tag_status === 'รอรับ' ? 'warn' : 'ok')}>${t.serial}</span>`)}</td>
             <td>${r.u.juristic_priority && html`<span class="pill warn">${r.u.juristic_priority}</span>`}${r.open ? html`<div class="small">${r.open} งานเปิด</div>` : ''}</td></tr>`)}
         </table></div>
       </div>
