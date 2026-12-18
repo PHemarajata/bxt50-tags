@@ -32,7 +32,7 @@ export function withSaveFlow(Base) {
     }
 
     backToScan(note) {
-      const from = this.scanFrom === 'lookup' && this.state.role === 'office' && this.openLookup ? 'lookup' : 'scan';
+      const from = this.scanFrom === 'lookup' && (this.state.role === 'office' || this.state.role === 'committee') && this.openLookup ? 'lookup' : 'scan';
       const savedNote = note ? { text: note } : null;
       clearTimeout(this.noteTimer); this.noteTimer = setTimeout(() => this.setState({ savedNote: null }), 15000);
       if (from === 'lookup') { this.openLookup(); this.setState({ savedNote }); return; }

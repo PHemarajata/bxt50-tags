@@ -455,6 +455,8 @@ export function withPlateRead(Base) {
         onPhoto: e => this.onLookupPhoto(e),
         busy: lk && lk.phase !== 'done' ? (lk.phase === 'loading' ? 'กำลังเตรียมตัวอ่านทะเบียน ครั้งแรกใช้เวลาสักครู่…' : 'กำลังอ่านทะเบียนจากรูป…') : false,
         msg: S.lkMsg || false, done: S.lkDone || false, result: false,
+        intro: S.role === 'committee' ? 'สแกนทะเบียนรถ ระบบหาเลขป้ายในทะเบียนให้ ถ้าอ่านผิด แก้ทะเบียนในช่อง การค้นหาไม่บันทึกอะไรในระบบ'
+          : 'สแกนทะเบียนรถ ระบบหาเลขป้ายในทะเบียนให้ ถ้าอ่านผิด แก้ทะเบียนในช่อง แล้วกดบันทึกเพื่อสอนตัวอ่าน การค้นหาไม่บันทึกอะไรในระบบ',
       };
       if (!lk || lk.phase !== 'done') return view;
       const k = P.normPlate(lk.read), fixed = !!k && k !== P.normPlate(lk.ocr);
@@ -476,6 +478,7 @@ export function withPlateRead(Base) {
         serialKey: e => { if (e.key === 'Enter') this.checkFromLookup(); }, checkSerial: () => this.checkFromLookup(),
         again: () => { this.setState({ lk: null, lkMsg: '', lkDone: '' }); this.startPlateCam('lk'); },
       };
+      if (S.role === 'committee') Object.assign(view.result, { cuts: [], teachNote: false, canTeach: false, toTeach: false, hits: view.result.hits.map(h => ({ ...h, report: [] })) });
       return view;
     }
 
@@ -535,7 +538,10 @@ export function withPlateRead(Base) {
         onPhoto: e => { const tgt = S.plateCam.target; this.stopPlateCam(); return tgt === 'pf' ? this.onPlateFirst(e) : tgt === 'teach' ? this.onTeachPhoto(e) : tgt === 'lk' ? this.onLookupPhoto(e) : this.onPlatePhoto(e); },
       } : false;
       const pf = S.pf;
-      const canFirst = (S.role === 'guard' || S.role === 'office') && v.isScan;
+      // Committee (P, 18 Dec 2026: "add all read-only scans and other database check or lookup to committee users"):
+      // plate first, the plate lookup and the plate check on a ป้าย, with nothing saved, no teaching and no reports.
+      const viewOnly = S.role === 'committee';
+      const canFirst = (S.role === 'guard' || S.role === 'office' || viewOnly) && v.isScan;
       out.plateFirst = canFirst ? {
         onPhoto: e => this.onPlateFirst(e),
         live: () => this.startPlateCam('pf'),
@@ -559,8 +565,8 @@ export function withPlateRead(Base) {
       // not from a search by plate.
       if (pf) { out.canSearch = false; out.demoChips = false; out.results = []; }
       out.openTeach = S.role === 'office' && v.isScan ? () => this.openTeach() : false;
-      out.openLookup = S.role === 'office' && v.isScan ? () => this.openLookup() : false;
-      out.isLookup = S.role === 'office' && S.screen === 'lookup';
+      out.openLookup = (S.role === 'office' || viewOnly) && v.isScan ? () => this.openLookup() : false;
+      out.isLookup = (S.role === 'office' || viewOnly) && S.screen === 'lookup';
       if (out.isLookup) out.lookupView = this.lookupVals(S);
       out.isTeach = S.role === 'office' && S.screen === 'teach';
       if (out.isTeach) {
@@ -597,10 +603,14 @@ export function withPlateRead(Base) {
           importing: !!S.teachSaving && !t,
         };
       }
-      if (!v.quickCheck || !v.quickCheck.showCheck) return { ...out, plateRead: false };
+      // The committee gets the plate check on a ป้าย to look at only: the plate on the car against the plate on file.
+      const qc0 = v.quickCheck || (viewOnly && v.isRecord && rec.serial ? { showCheck: !NOT_ON_CAR.includes((rec.tag_status || '').trim()), others: [], viewOnly: true,
+        othersHead: 'กรรมการดูผลการเทียบได้อย่างเดียว ระบบไม่บันทึกการตรวจนี้' } : false);
+      if (qc0 && !v.quickCheck) out.quickCheck = qc0;
+      if (!qc0 || !qc0.showCheck) return { ...out, plateRead: false };
 
       const registered = regOf(rec), pr = S.pr && S.pr.serial === rec.serial ? S.pr : null;
-      const done = S.prDone;
+      const done = viewOnly ? '' : S.prDone;
       const all = (S.tags || []).filter(t => P.normPlate(t.plate).length >= 3).map(t => ({ plate: t.plate, serial: t.serial, room_no: t.room_no }));
       const m = pr && pr.phase === 'done' ? P.matchRegistry(pr.read, rec.plate, all) : null;
       const look = !m ? null : {
@@ -630,21 +640,21 @@ export function withPlateRead(Base) {
           lookText: look.text, lookColor: look.color, lookBg: look.bg,
           // No list of near plates (P, 17 Dec 2026). The verdict still says when the read is close to the plate on file.
           closest: [], hasClosest: false,
-          canMatch: m.result === 'match' || m.result === 'near',
+          canMatch: !viewOnly && (m.result === 'match' || m.result === 'near'),
           matchLabel: m.result === 'near' ? '✓ ตรง (ดูแล้ว)' : '✓ ยืนยัน ทะเบียนตรง',
           onMatch: () => this.saveCheck('ตรง'),
-          canReport: m.result !== 'match' && m.result !== 'none',
+          canReport: !viewOnly && m.result !== 'match' && m.result !== 'none',
           onReport: () => this.reportPlate(),
           saving: !!S.prSaving,
         } : false,
-        canSkip: pending && !(pr && pr.phase !== 'done'),
+        canSkip: !viewOnly && pending && !(pr && pr.phase !== 'done'),
         skipOpen: !!S.prSkip,
         toggleSkip: () => this.setState(st => ({ prSkip: !st.prSkip })),
         skips: SKIP_REASONS.map(r => ({ label: r, pick: () => this.saveCheck('ไม่ได้ตรวจ', r) })),
       };
       // The other offense buttons use the plate photo already taken, instead of opening the camera again (P, 17 Dec
       // 2026: he had to take the photo again after the plate scan).
-      const withPhoto = pr && pr.phase === 'done' && pr.photo && out.quickCheck && Array.isArray(out.quickCheck.others);
+      const withPhoto = !viewOnly && pr && pr.phase === 'done' && pr.photo && out.quickCheck && Array.isArray(out.quickCheck.others);
       const quickCheck = withPhoto ? { ...out.quickCheck, othersHead: 'แจ้งเรื่องอื่น (แนบรูปทะเบียนที่ถ่ายไว้แล้ว)', others: out.quickCheck.others.map(o => ({ ...o, tap: () => this.reportPlate(o.id) })) } : out.quickCheck;
       return { ...out, quickCheck, plateRead };
     }
