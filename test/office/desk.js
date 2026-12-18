@@ -25,7 +25,8 @@ import { RecordTable, details, forget, buildSectionsWorkbook, reportStamp, repor
 import { glyphPath, glyphBox, THAI_LETTERS, DIGITS } from '../app/plate-core.js';
 import { makePhotoLib } from './photos.js';
 import { buildDayPdf } from './pdf.js';
-import { makeHome, JOB_HINTS } from './home.js';
+import { makeHome, JOB_TITLES, GROUP_TITLES, groupOf } from './home.js';
+import { Icon } from '../app/icons.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -398,7 +399,8 @@ const TAG_KEYS = ['tag_status', 'plate_letters', 'plate_number', 'plate_province
 const pickTag = t => Object.fromEntries(TAG_KEYS.map(k => [k, t[k] || '']));
 // Boxes filled on 2% of ป้าย or fewer (review section 3) fold under รายละเอียดเพิ่มเติม (review A5). สี stays out,
 // guards use it. Nothing is dropped, the toggle shows them all.
-const TAG_MORE = ['make', 'model', 'fuel', 'issue_date', 'previous_serial', 'second_vehicle_fee_paid_through', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
+// จังหวัด folds too: the office does not have it (P, 18 Dec 2026), and no check needs it.
+const TAG_MORE = ['plate_province', 'make', 'model', 'fuel', 'issue_date', 'previous_serial', 'second_vehicle_fee_paid_through', 'disabled_parking_ok', 'big_bike_ok', 'notes'];
 // Status choices (review A12): no ยังไม่ออก for a ป้าย that has a room (it would hold the room and count as neither
 // in use nor free), and no หมดอายุ (guard phones do not read it, dates decide expiry). A row that already has one keeps it.
 const statusChoices = (tag, list) => { const cur = (tag.tag_status || '').trim(); return list.filter(x => x === cur || !(x === 'หมดอายุ' || (x === 'ยังไม่ออก' && tag.room_no))); };
@@ -430,7 +432,7 @@ function TagForm({ tag, data, ro, reload }) {
       <span class=${'pill ' + (held(tag) ? 'ok' : 'muted')}>${tag.tag_status || 'ยังไม่ออก'}</span>${st}${tag.plate_temporary === 'ใช่' && html`<span class="pill warn">ป้ายแดง</span>`}
       <span class="sp"></span><${LastScan} x=${lastScan(data, tag.serial)} /></div>
     <div class="grid">
-      ${F('สถานะป้าย', 'tag_status', { list: statusChoices(tag, data.lists.tag_status) })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })} ${F('จังหวัด', 'plate_province', { ph: 'กรุงเทพมหานคร' })}
+      ${F('สถานะป้าย', 'tag_status', { list: statusChoices(tag, data.lists.tag_status) })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })}
       ${F('ป้ายแดง (ชั่วคราว)', 'plate_temporary', { list: ['ใช่', 'ไม่'] })} ${F('สี', 'colour')} ${F('วันหมดอายุป้าย', 'expiry_date', { w: 'w2' })}
       ${isOR && html`${F('ค่าเช่าจอด/เดือน (บาท)', 'parking_rent_baht', { mono: true })} ${F('วันเริ่มสัญญาเช่าจอด', 'parking_rent_start')}`}
     </div>
@@ -438,7 +440,7 @@ function TagForm({ tag, data, ro, reload }) {
     <button type="button" class="more-toggle" data-tag-more aria-expanded=${more ? 'true' : 'false'} onClick=${() => setMore(!more)}>${more ? '▾' : '▸'} รายละเอียดเพิ่มเติม
       ${(() => { const n = TAG_MORE.filter(k => String(form[k] || '').trim()).length; return n ? html` <span class="small">(มีข้อมูล ${n} ช่อง)</span>` : ''; })()}</button>
     ${more && html`<div class="grid" data-tag-more-box>
-      ${F('ยี่ห้อ', 'make')} ${F('รุ่น', 'model')} ${F('ระบบขับเคลื่อน', 'fuel', { list: ['น้ำมัน', 'ไฮบริด', 'ไฟฟ้า'] })} ${F('วันที่ออกป้าย', 'issue_date')} ${F('เลขป้ายเดิม', 'previous_serial', { mono: true })}
+      ${F('จังหวัด', 'plate_province')} ${F('ยี่ห้อ', 'make')} ${F('รุ่น', 'model')} ${F('ระบบขับเคลื่อน', 'fuel', { list: ['น้ำมัน', 'ไฮบริด', 'ไฟฟ้า'] })} ${F('วันที่ออกป้าย', 'issue_date')} ${F('เลขป้ายเดิม', 'previous_serial', { mono: true })}
       ${isOR && F('ชำระค่าเช่าจอดถึง', 'second_vehicle_fee_paid_through', { w: 'w2' })}
       ${car ? F('อนุญาตช่องผู้พิการ', 'disabled_parking_ok', { list: ['ใช่', 'ไม่'] }) : F('อนุญาตช่องบิ๊กไบค์', 'big_bike_ok', { list: ['ใช่', 'ไม่'] })}
       ${F('หมายเหตุ', 'notes', { w: 'w4' })}
@@ -1729,15 +1731,17 @@ function BackupTab({ ro, scriptV, reload }) {
 }
 
 // ── Page ──
-// Home page with the search, the figures and the job buttons (office/home.js, test build 65, P, 18 Dec 2026).
-const HOME = makeHome({ html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
-  phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear: CONFIG.tagYear || 2570 });
+// Home page with the search, the figures and the group tiles (office/home.js, test build 66, P, 18 Dec 2026).
+const HOME = makeHome({ Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
+  phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear: CONFIG.tagYear || 2570, cleanLetters, cleanNumber });
 function Desk({ user, onOut, scriptV }) {
   const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('home'), [sel, setSelRaw] = useState(null), [orOpen, setOr] = useState(false);
   const [q, setQ] = useState(''), [pri, setPri] = useState(''), [res, setRes] = useState(''), [tagF, setTagF] = useState(''), [onlyArrears, setOnlyArrears] = useState(false), [onlyOpen, setOnlyOpen] = useState(false), [onlyMissing, setOnlyMissing] = useState(false);
   const [tagInit, setTagInit] = useState({}), [jumpN, setJumpN] = useState(0);
-  // job: a step form or unit picker open on the home page. hint: the one-line job hint over the unit panel.
-  const [job, setJob] = useState(null), [hint, setHint] = useState(null);
+  // job: the step form open on the home page (a key of HOME.JOBS), step: its screen, jobN: a new form each time one opens.
+  const [job, setJob] = useState(null), [step, setStep] = useState(0), [jobN, setJobN] = useState(0), [jobDone, setJobDone] = useState(false);
+  // group: the group page open on the home page (office, money, guard, reg, sys), also kept while its step form is open.
+  const [group, setGroup] = useState(null);
   const load = async () => {
     const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; }
     setErr(''); setData(j);
@@ -1753,14 +1757,98 @@ function Desk({ user, onOut, scriptV }) {
     const t = setInterval(() => { if (Date.now() - last.current > idleMin() * 60000) { dirty.clear(); onOut('ออกจากระบบอัตโนมัติ ไม่มีการใช้งานเกิน ' + idleMin() + ' นาที'); } }, 30000);
     return () => { clearInterval(t); ['pointerdown', 'keydown'].forEach(ev => window.removeEventListener(ev, bump, true)); };
   }, []);
-  const setSel = async room => { if (room !== sel && !(await leaveOk())) return; dirty.clear(); setSelRaw(room); };
-  const setTab = async t => { if ((t !== tab || job) && !(await leaveOk())) return; dirty.clear(); setTagInit({}); setJob(null); setHint(null); setTabRaw(t); };
-  // hintId (from the home page jobs) puts that job's one-line hint over the unit panel.
-  const openUnit = async (room, hintId) => { if (!(await leaveOk())) return; dirty.clear(); setJob(null); setHint(hintId && JOB_HINTS[hintId] ? hintId : null); setSelRaw(room); setTabRaw('units'); };
-  // A home button that opens a page, with an optional hint (แก้รายการที่บันทึกผิด opens the units page with no unit chosen).
-  const go = async (t, hintId) => { if (!(await leaveOk())) return; dirty.clear(); setJob(null); setTagInit({}); setHint(hintId || null); if (hintId) setSelRaw(null); setTabRaw(t); };
-  // Leaving a step form: Cancel asks first when something was filled in, the button after a save does not.
-  const closeJob = async saved => { if (!saved && !(await leaveOk())) return; dirty.clear(); setJob(null); };
+
+  // ── Navigation (P, 18 Dec 2026: "need better backwards navigation"). Every page, job, step and chosen unit is one entry
+  // in the browser history (#tab=units&room=303, #group=office, #job=car&step=2&group=office), so the browser Back
+  // button and the ← กลับ button both go one level back. Leaving a page or a job with unsaved changes asks first, as
+  // before (leaveOk). A step form keeps its group page, and closing it goes back there (P, 18 Dec 2026). ──
+  const sid = useMemo(() => Math.random().toString(36).slice(2), []);
+  const depth = useRef(0), view = useRef({}), dataRef = useRef(null);
+  // jobAt: the history depth of the open step form's first screen. closing: a close that goes back in the history,
+  // already asked, so the Back handler shows the group page without asking again.
+  const jobAt = useRef(-1), closing = useRef(false);
+  dataRef.current = data;
+  view.current = { tab, room: sel, job, step, done: jobDone, group };
+  const hashOf = v => v.job ? '#job=' + v.job + '&step=' + (v.step || 0) + (v.group ? '&group=' + v.group : '')
+    : (v.tab || 'home') === 'home' && v.group ? '#group=' + v.group
+    : '#tab=' + (v.tab || 'home') + (v.tab === 'units' && v.room ? '&room=' + encodeURIComponent(v.room) : '');
+  const entry = v => ({ sid, n: depth.current, tab: v.job ? 'home' : v.tab || 'home', room: v.room || null, job: v.job || null, step: v.step || 0,
+    group: (v.job || (v.tab || 'home') === 'home') && v.group || null });
+  const push = v => { depth.current += 1; try { history.pushState(entry(v), '', hashOf(v)); } catch (e) { /* history is a nicety */ } };
+  const replace = v => { try { history.replaceState(entry(v), '', hashOf(v)); } catch (e) { /* history is a nicety */ } };
+  useEffect(() => { depth.current = 0; replace({ tab: 'home' }); }, []);
+  // Shows a view without touching the history. A step form with no group named takes the group it belongs to.
+  const show = v => {
+    setOr(false); setTagInit(v.tagInit || {});
+    if (v.job) { setJob(v.job); setStep(v.step || 0); setGroup(v.group || groupOf(v.job)); if (v.fresh) { setJobN(n => n + 1); setJobDone(false); } setTabRaw('home'); }
+    else { setJob(null); setJobDone(false); setGroup((v.tab || 'home') === 'home' && v.group || null); if (v.tab === 'units' && 'room' in v) setSelRaw(v.room || null); setTabRaw(v.tab || 'home'); }
+  };
+  const go2 = async (v, ask = true) => { if (ask && !(await leaveOk())) return false; dirty.clear(); show(v); push(v); return true; };
+  const setSel = async room => { if (room !== sel && !(await leaveOk())) return; dirty.clear(); setSelRaw(room); push({ tab: 'units', room }); };
+  const setTab = t => t === tab && !job && !group ? null : go2({ tab: t, room: sel });
+  const openUnit = room => go2({ tab: 'units', room });
+  // A home button that opens a page. blank: แก้รายการที่บันทึกผิด opens the units page with no unit chosen.
+  const go = (t, blank) => go2(blank ? { tab: t, room: null } : { tab: t, room: sel });
+  // A group page of the home page (#group=office).
+  const openGroup = g => go2({ tab: 'home', group: g });
+  // Opens a step form at its first screen, in the group page it was opened from. The committee has none.
+  const openJob = async k => {
+    if (!(data && data.can_edit)) return;
+    const ok = await go2({ job: k, step: 0, fresh: true, group: group || groupOf(k) });
+    if (ok) jobAt.current = depth.current;
+    return ok;
+  };
+  // Leaving a step form, after a save or with Cancel, goes back to its group page. Cancel asks first when something
+  // was filled in, the button after a save does not. When the group page is the history entry before the form, it
+  // goes back to it, so the browser Back button from there goes home and not into the closed form.
+  const closeJob = async saved => {
+    const g = group || groupOf(job), st = history.state;
+    if (!saved && !(await leaveOk())) return false;
+    dirty.clear();
+    if (st && st.sid === sid && jobAt.current > 0 && st.n >= jobAt.current) { closing.current = g || true; history.go(jobAt.current - 1 - st.n); return true; }
+    return go2({ tab: 'home', group: g }, false);
+  };
+  // One level back: the history entry before this one, or the parent when there is none (a step to the one before,
+  // a first step or a page to the home page). A group page goes home.
+  const back = () => {
+    const st = history.state;
+    if (tab === 'home' && group && !job) return go2({ tab: 'home' });
+    if (st && st.sid === sid && st.n > 0) { history.back(); return; }
+    if (job && step > 0 && !jobDone) { setStep(step - 1); replace({ job, step: step - 1, group }); return; }
+    go2(job && group ? { tab: 'home', group } : { tab: 'home' });
+  };
+  // Browser Back and Forward. Inside one open job only the screen changes (forward only as far as Next has been). A job
+  // entry for another job opens that job fresh at its first screen. A finished job, or a job for the committee, goes home.
+  useEffect(() => {
+    const on = async e => {
+      const st = e.state, cur = view.current;
+      const mine = st && st.sid === sid;
+      depth.current = mine ? st.n : 0;
+      let v = mine ? { tab: st.tab, room: st.room, job: st.job, step: st.step, group: st.group } : { tab: 'home' };
+      // A close that went back in the history: already asked, show the group page it went back to.
+      const closed = closing.current; closing.current = false;
+      if (closed) {
+        v = { tab: 'home', group: typeof closed === 'string' ? closed : null }; replace(v);
+        jobAt.current = -1; dirty.clear(); show(v); return;
+      }
+      if (v.job && cur.job === v.job && !cur.done) {
+        // Going forward past the open screen is undone, so Next stays the only way on.
+        if (v.step > cur.step) history.back(); else setStep(v.step);
+        return;
+      }
+      const canEdit = !!(dataRef.current && dataRef.current.can_edit);
+      // A finished form goes to its group page, the committee to the home page.
+      if (v.job && (!canEdit || cur.job === v.job)) { v = canEdit ? { tab: 'home', group: cur.group || groupOf(v.job) } : { tab: 'home' }; replace(v); }
+      else if (v.job) { v = { job: v.job, step: 0, fresh: true, group: v.group }; replace(v); }
+      if (!(await leaveOk())) { push(cur.job ? { job: cur.job, step: cur.step, group: cur.group } : { tab: cur.tab, room: cur.room, group: cur.group }); return; }
+      if (v.job) jobAt.current = depth.current;
+      dirty.clear(); show(v);
+    };
+    window.addEventListener('popstate', on);
+    return () => window.removeEventListener('popstate', on);
+  }, []);
+  const nav = { at: step, next: n => { setStep(n); push({ job, step: n, group }); }, back, close: closeJob, open: openJob, finished: () => setJobDone(true),
+    homeLabel: group ? 'กลับหน้า' + GROUP_TITLES[group] : '' };
   const ro = !(data && data.can_edit);
   const portal = +scriptV >= PORTAL_SCRIPT_V;
   const unitOf = useMemo(() => data ? Object.fromEntries(data.units.map(u => [u.room_no, u])) : {}, [data]);
@@ -1793,9 +1881,11 @@ function Desk({ user, onOut, scriptV }) {
     ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['photos', 'คลังรูป'], ['letters', 'ตัวอักษรที่สอน']]],
     ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
-  const JOB_TH = { issue: 'ออกป้ายใหม่', handover: 'มอบป้ายที่รอรับ', movein: 'ผู้เช่าย้ายเข้า', fee: 'ค้างชำระ / ชำระแล้ว' };
-  const here = tab === 'home' ? ['หน้าแรก', ['home', job ? (job.k === 'pick' ? JOB_HINTS[job.id][0] : JOB_TH[job.k]) : 'งานวันนี้']]
-    : NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).find(x => x[1]) || NAV[0];
+  // Where the page is: หน้าแรก › group › page, หน้าแรก › group of tiles, or หน้าแรก › group › job. หน้าแรก is a button,
+  // and so is the group over a step form.
+  const here = tab === 'home' ? [...(group ? [GROUP_TITLES[group]] : []), ...(job ? [JOB_TITLES[job]] : [])]
+    : (NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).filter(x => x[1]).map(([g, it]) => [g, it[1]])[0] || [NAV[0][0], NAV[0][1][0][1]]);
+  const atRoot = tab === 'home' && !job && !group;
   // ป้ายถูกระงับ counts every ป้าย on a car whose unit is in arrears, also one marked หมดอายุ, which ป้ายที่ออกแล้ว leaves out.
   const suspended = data.tags.filter(t => t.room_no && suspendedTag(t)).length, waiting = heldTags.filter(t => t.tag_status === 'รอรับ').length;
   const arrearsUnits = data.units.filter(u => u.common_fee_status === ARREARS).length;
@@ -1803,27 +1893,30 @@ function Desk({ user, onOut, scriptV }) {
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   // Each figure in the overview opens the list it counts, with the matching filter (review A2, P, 18 Dec 2026).
   const jump = async (t, f = {}) => {
-    if (!(await leaveOk())) return; dirty.clear(); setJob(null); setHint(null); setTagInit(f); setJumpN(n => n + 1);
+    if (!(await go2({ tab: t, room: sel, tagInit: f }))) return; setJumpN(n => n + 1);
     if (t === 'units') { clear(); if (f.arrears) setOnlyArrears(true); }
-    setTabRaw(t);
   };
   const fig = (k, label, value, go, o = {}) => html`<div class="ov-link" role="button" tabIndex="0" data-ov=${k} data-ending-stat=${o.stat === 'ending' ? '' : undefined} title=${'เปิดรายการ: ' + label} onClick=${go}
     onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }}><dt>${label}</dt><dd class=${o.hot ? 'hot' : ''}>${value}</dd>${o.note ? html`<dt class="ov-note">${o.note}</dt>` : ''}</div>`;
-  // The overview strip (งานวันนี้) sits on the home page only, so the other pages get their height back (P, 18 Dec 2026).
-  const overview = html`<section class="overview" aria-label="ภาพรวมทะเบียน">
-      <div class="ov-group"><div class="ov-h">ทะเบียน</div><dl>
-        ${fig('units', 'ห้อง', data.units.length, () => jump('units'))}
-        ${fig('held', 'ป้ายที่ออกแล้ว', heldTags.length, () => jump('tags', { st: 'held' }), { note: 'ใช้งาน ' + (heldTags.length - waiting) + ' · รอรับ ' + waiting })}
-        ${fig('wait', 'ป้ายรอรับ', waiting, () => jump('tags', { st: 'รอรับ' }))}
-        ${fig('susp', 'ป้ายถูกระงับ (ค้างส่วนกลาง)', suspended, () => jump('units', { arrears: true }), { hot: suspended, note: 'ห้องค้างส่วนกลาง ' + arrearsUnits + ' ห้อง' })}</dl></div>
-      <div class="ov-group" data-or-stat><div class="ov-h">ป้ายส้ม (OR)</div><dl>
-        ${fig('or', 'ป้ายส้มที่ใช้อยู่', ors.length, () => jump('tags', { ty: 'OR', st: 'held' }))}
-        ${fig('or_rent', 'ค่าเช่าป้ายส้มต่อเดือน (ตามทะเบียน)', html`${orRent.toLocaleString()} <small>บาท</small>`, () => jump('tags', { ty: 'OR', st: 'held' }), { note: 'ใบละ ' + OR_RENT.toLocaleString() + ' บาท/เดือน · ยอดตามสัญญา ไม่ใช่เงินที่รับแล้ว' })}</dl>
-        ${ors.some(rentOff) && html`<div class="small warn-text">ค่าเช่าไม่ใช่ ${OR_RENT.toLocaleString()} บาท: ${ors.filter(rentOff).map(t => t.serial).join(', ')}</div>`}</div>
-      <div class="ov-group"><div class="ov-h">ติดตามงาน</div><dl>
+  // The overview (งานวันนี้) sits on the home page only. The figures that ask for action are one compact row, the
+  // others fold under ดูตัวเลขทั้งหมด (P, 18 Dec 2026: "declutter the home page"). Each still opens the list it counts.
+  const overview = html`<section class="overview compact" aria-label="ภาพรวมทะเบียน">
+      <dl class="ov-act">
+        ${fig('wait', 'ป้ายรอรับ', waiting, () => jump('tags', { st: 'รอรับ' }), { hot: waiting })}
+        ${fig('susp', 'ป้ายถูกระงับ (ค้างส่วนกลาง)', suspended, () => jump('units', { arrears: true }), { hot: suspended, note: 'ห้องค้างส่วนกลาง ' + arrearsUnits + ' ห้อง' })}
         ${fig('ending', 'ป้ายผู้เช่าหมดหรือใกล้หมด (' + SOON_DAYS + ' วัน)', endingN, () => jump('ending'), { hot: endingN, stat: 'ending' })}
         ${fig('items', 'งานติดตามที่เปิดอยู่', openItems, () => jump('items'), { hot: openItems })}
-        ${fig('vios', 'ความผิดที่ยังไม่ปิด', openVios, () => jump('vios'), { hot: openVios })}</dl></div>
+        ${fig('vios', 'ความผิดที่ยังไม่ปิด', openVios, () => jump('vios'), { hot: openVios })}
+        ${fig('fix', 'ข้อมูลที่ต้องแก้', fixRows.length, () => jump('fix'), { hot: fixRows.length })}</dl>
+      <details class="ov-more" data-ov-more><summary>ดูตัวเลขทั้งหมด</summary><div class="ov-more-box">
+        <div class="ov-group"><div class="ov-h">ทะเบียน</div><dl>
+          ${fig('units', 'ห้อง', data.units.length, () => jump('units'))}
+          ${fig('held', 'ป้ายที่ออกแล้ว', heldTags.length, () => jump('tags', { st: 'held' }), { note: 'ใช้งาน ' + (heldTags.length - waiting) + ' · รอรับ ' + waiting })}</dl></div>
+        <div class="ov-group" data-or-stat><div class="ov-h">ป้ายส้ม (OR)</div><dl>
+          ${fig('or', 'ป้ายส้มที่ใช้อยู่', ors.length, () => jump('tags', { ty: 'OR', st: 'held' }))}
+          ${fig('or_rent', 'ค่าเช่าป้ายส้มต่อเดือน (ตามทะเบียน)', html`${orRent.toLocaleString()} <small>บาท</small>`, () => jump('tags', { ty: 'OR', st: 'held' }), { note: 'ใบละ ' + OR_RENT.toLocaleString() + ' บาท/เดือน · ยอดตามสัญญา ไม่ใช่เงินที่รับแล้ว' })}</dl>
+          ${ors.some(rentOff) && html`<div class="small warn-text">ค่าเช่าไม่ใช่ ${OR_RENT.toLocaleString()} บาท: ${ors.filter(rentOff).map(t => t.serial).join(', ')}</div>`}</div>
+      </div></details>
     </section>`;
   return html`<div class="wrap">
     ${!portal && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} การลบ ประวัติการแก้ไข และการเพิ่มเลขป้ายจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${PORTAL_SCRIPT_V}</div>`}
@@ -1837,11 +1930,14 @@ function Desk({ user, onOut, scriptV }) {
         <button onClick=${async () => { if (await leaveOk()) { dirty.clear(); load(); } }}>โหลดข้อมูลใหม่</button></div>
     </nav>
     <main class="page">
-    <div class="crumb"><span>${here[0]}</span> › <b>${here[1] ? here[1][1] : ''}</b></div>
+    <div class="page-top">${atRoot ? '' : html`<button class="back-btn" data-back onClick=${back}>← กลับ</button>`}
+      <div class="crumb"><button type="button" class="crumb-home" data-crumb-home onClick=${() => setTab('home')}>หน้าแรก</button>${here.map((x, i) => html` › ${i === here.length - 1 ? html`<b>${x}</b>`
+        : job && group && i === 0 ? html`<button type="button" class="crumb-home" data-crumb-group onClick=${() => closeJob(false)}>${x}</button>` : html`<span>${x}</span>`}`)}</div></div>
     ${err && html`<div class="msg bad">${err}</div>`}
     ${orOpen && html`<${OrIssue} data=${data} unitOf=${unitOf} reload=${load} room=${orOpen === true ? '' : orOpen} close=${() => setOr(false)} openUnit=${openUnit} />`}
-    ${tab === 'home' ? html`<${HOME.Home} data=${data} ro=${ro} unitOf=${unitOf} overview=${overview} reload=${load} openUnit=${openUnit} go=${go} setOr=${setOr}
-        job=${job} setJob=${setJob} close=${closeJob} counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length }} />`
+    ${tab === 'home' ? html`<${HOME.Home} data=${data} ro=${ro} portal=${portal} unitOf=${unitOf} overview=${overview} reload=${load} openUnit=${openUnit} go=${go} setOr=${setOr}
+        job=${job} jobN=${jobN} nav=${nav} group=${group} openGroup=${openGroup}
+        counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length, money: arrearsUnits }} />`
     : tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} key=${'tags' + jumpN} init=${tagInit} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} issueOr=${ro ? null : () => setOr(true)} />`
     : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} />`
@@ -1877,7 +1973,7 @@ function Desk({ user, onOut, scriptV }) {
         ${!ro && html`<div class="list-foot small" data-add-unit-foot>ทะเบียนมีครบ ${data.units.length} ห้องแล้ว เพิ่มห้องใหม่เฉพาะห้องที่ไม่มีในรายการ
           <button class="link-btn" data-add-unit onClick=${() => setSel('new')}>+ เพิ่มห้องใหม่</button></div>`}
       </div>
-      <div>${hint && JOB_HINTS[hint] ? html`<div class="job-hint" data-job-hint=${hint}><b>${JOB_HINTS[hint][0]}:</b> ${JOB_HINTS[hint][1]}<button class="link-btn" onClick=${() => setHint(null)}>ปิด</button></div>` : ''}
+      <div>
         ${sel === 'new' ? html`<${AddUnit} data=${data} reload=${load} done=${room => setSelRaw(room || null)} />`
         : unit ? html`<${UnitPanel} key=${unit.room_no} unit=${unit} data=${data} ro=${ro} reload=${load} portal=${portal} />` : html`<div class="card empty"><${Pet} p=${CAST.users} h=${120} /><div class="small">เลือกห้องจากรายการทางซ้าย</div></div>`}</div>
     </div>`}
