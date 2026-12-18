@@ -25,7 +25,8 @@ import { RecordTable, details, forget, buildSectionsWorkbook, reportStamp, repor
 import { glyphPath, glyphBox, THAI_LETTERS, DIGITS } from '../app/plate-core.js';
 import { makePhotoLib } from './photos.js';
 import { buildDayPdf } from './pdf.js';
-import { makeHome, JOB_TITLES } from './home.js';
+import { makeHome, JOB_TITLES, GROUP_TITLES, groupOf } from './home.js';
+import { Icon } from '../app/icons.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -1730,8 +1731,8 @@ function BackupTab({ ro, scriptV, reload }) {
 }
 
 // ── Page ──
-// Home page with the search, the figures and the job buttons (office/home.js, test build 65, P, 18 Dec 2026).
-const HOME = makeHome({ html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
+// Home page with the search, the figures and the group tiles (office/home.js, test build 66, P, 18 Dec 2026).
+const HOME = makeHome({ Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
   phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear: CONFIG.tagYear || 2570, cleanLetters, cleanNumber });
 function Desk({ user, onOut, scriptV }) {
   const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('home'), [sel, setSelRaw] = useState(null), [orOpen, setOr] = useState(false);
@@ -1739,6 +1740,8 @@ function Desk({ user, onOut, scriptV }) {
   const [tagInit, setTagInit] = useState({}), [jumpN, setJumpN] = useState(0);
   // job: the step form open on the home page (a key of HOME.JOBS), step: its screen, jobN: a new form each time one opens.
   const [job, setJob] = useState(null), [step, setStep] = useState(0), [jobN, setJobN] = useState(0), [jobDone, setJobDone] = useState(false);
+  // group: the group page open on the home page (office, money, guard, reg, sys), also kept while its step form is open.
+  const [group, setGroup] = useState(null);
   const load = async () => {
     const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; }
     setErr(''); setData(j);
@@ -1756,40 +1759,63 @@ function Desk({ user, onOut, scriptV }) {
   }, []);
 
   // ── Navigation (P, 18 Dec 2026: "need better backwards navigation"). Every page, job, step and chosen unit is one entry
-  // in the browser history (#tab=units&room=303, #job=car&step=2), so the browser Back button and the ← กลับ button
-  // both go one level back. Leaving a page or a job with unsaved changes asks first, as before (leaveOk). ──
+  // in the browser history (#tab=units&room=303, #group=office, #job=car&step=2&group=office), so the browser Back
+  // button and the ← กลับ button both go one level back. Leaving a page or a job with unsaved changes asks first, as
+  // before (leaveOk). A step form keeps its group page, and closing it goes back there (P, 18 Dec 2026). ──
   const sid = useMemo(() => Math.random().toString(36).slice(2), []);
   const depth = useRef(0), view = useRef({}), dataRef = useRef(null);
+  // jobAt: the history depth of the open step form's first screen. closing: a close that goes back in the history,
+  // already asked, so the Back handler shows the group page without asking again.
+  const jobAt = useRef(-1), closing = useRef(false);
   dataRef.current = data;
-  view.current = { tab, room: sel, job, step, done: jobDone };
-  const hashOf = v => v.job ? '#job=' + v.job + '&step=' + (v.step || 0) : '#tab=' + (v.tab || 'home') + (v.tab === 'units' && v.room ? '&room=' + encodeURIComponent(v.room) : '');
-  const entry = v => ({ sid, n: depth.current, tab: v.job ? 'home' : v.tab || 'home', room: v.room || null, job: v.job || null, step: v.step || 0 });
+  view.current = { tab, room: sel, job, step, done: jobDone, group };
+  const hashOf = v => v.job ? '#job=' + v.job + '&step=' + (v.step || 0) + (v.group ? '&group=' + v.group : '')
+    : (v.tab || 'home') === 'home' && v.group ? '#group=' + v.group
+    : '#tab=' + (v.tab || 'home') + (v.tab === 'units' && v.room ? '&room=' + encodeURIComponent(v.room) : '');
+  const entry = v => ({ sid, n: depth.current, tab: v.job ? 'home' : v.tab || 'home', room: v.room || null, job: v.job || null, step: v.step || 0,
+    group: (v.job || (v.tab || 'home') === 'home') && v.group || null });
   const push = v => { depth.current += 1; try { history.pushState(entry(v), '', hashOf(v)); } catch (e) { /* history is a nicety */ } };
   const replace = v => { try { history.replaceState(entry(v), '', hashOf(v)); } catch (e) { /* history is a nicety */ } };
   useEffect(() => { depth.current = 0; replace({ tab: 'home' }); }, []);
-  // Shows a view without touching the history.
+  // Shows a view without touching the history. A step form with no group named takes the group it belongs to.
   const show = v => {
     setOr(false); setTagInit(v.tagInit || {});
-    if (v.job) { setJob(v.job); setStep(v.step || 0); if (v.fresh) { setJobN(n => n + 1); setJobDone(false); } setTabRaw('home'); }
-    else { setJob(null); setJobDone(false); if (v.tab === 'units' && 'room' in v) setSelRaw(v.room || null); setTabRaw(v.tab || 'home'); }
+    if (v.job) { setJob(v.job); setStep(v.step || 0); setGroup(v.group || groupOf(v.job)); if (v.fresh) { setJobN(n => n + 1); setJobDone(false); } setTabRaw('home'); }
+    else { setJob(null); setJobDone(false); setGroup((v.tab || 'home') === 'home' && v.group || null); if (v.tab === 'units' && 'room' in v) setSelRaw(v.room || null); setTabRaw(v.tab || 'home'); }
   };
   const go2 = async (v, ask = true) => { if (ask && !(await leaveOk())) return false; dirty.clear(); show(v); push(v); return true; };
   const setSel = async room => { if (room !== sel && !(await leaveOk())) return; dirty.clear(); setSelRaw(room); push({ tab: 'units', room }); };
-  const setTab = t => t === tab && !job ? null : go2({ tab: t, room: sel });
+  const setTab = t => t === tab && !job && !group ? null : go2({ tab: t, room: sel });
   const openUnit = room => go2({ tab: 'units', room });
   // A home button that opens a page. blank: แก้รายการที่บันทึกผิด opens the units page with no unit chosen.
   const go = (t, blank) => go2(blank ? { tab: t, room: null } : { tab: t, room: sel });
-  // Opens a step form at its first screen. The committee has none.
-  const openJob = k => { if (!(data && data.can_edit)) return; return go2({ job: k, step: 0, fresh: true }); };
-  // Leaving a step form: Cancel asks first when something was filled in, the button after a save does not.
-  const closeJob = saved => go2({ tab: 'home' }, !saved);
+  // A group page of the home page (#group=office).
+  const openGroup = g => go2({ tab: 'home', group: g });
+  // Opens a step form at its first screen, in the group page it was opened from. The committee has none.
+  const openJob = async k => {
+    if (!(data && data.can_edit)) return;
+    const ok = await go2({ job: k, step: 0, fresh: true, group: group || groupOf(k) });
+    if (ok) jobAt.current = depth.current;
+    return ok;
+  };
+  // Leaving a step form, after a save or with Cancel, goes back to its group page. Cancel asks first when something
+  // was filled in, the button after a save does not. When the group page is the history entry before the form, it
+  // goes back to it, so the browser Back button from there goes home and not into the closed form.
+  const closeJob = async saved => {
+    const g = group || groupOf(job), st = history.state;
+    if (!saved && !(await leaveOk())) return false;
+    dirty.clear();
+    if (st && st.sid === sid && jobAt.current > 0 && st.n >= jobAt.current) { closing.current = g || true; history.go(jobAt.current - 1 - st.n); return true; }
+    return go2({ tab: 'home', group: g }, false);
+  };
   // One level back: the history entry before this one, or the parent when there is none (a step to the one before,
-  // a first step or a page to the home page).
+  // a first step or a page to the home page). A group page goes home.
   const back = () => {
     const st = history.state;
+    if (tab === 'home' && group && !job) return go2({ tab: 'home' });
     if (st && st.sid === sid && st.n > 0) { history.back(); return; }
-    if (job && step > 0 && !jobDone) { setStep(step - 1); replace({ job, step: step - 1 }); return; }
-    go2({ tab: 'home' });
+    if (job && step > 0 && !jobDone) { setStep(step - 1); replace({ job, step: step - 1, group }); return; }
+    go2(job && group ? { tab: 'home', group } : { tab: 'home' });
   };
   // Browser Back and Forward. Inside one open job only the screen changes (forward only as far as Next has been). A job
   // entry for another job opens that job fresh at its first screen. A finished job, or a job for the committee, goes home.
@@ -1798,22 +1824,31 @@ function Desk({ user, onOut, scriptV }) {
       const st = e.state, cur = view.current;
       const mine = st && st.sid === sid;
       depth.current = mine ? st.n : 0;
-      let v = mine ? { tab: st.tab, room: st.room, job: st.job, step: st.step } : { tab: 'home' };
+      let v = mine ? { tab: st.tab, room: st.room, job: st.job, step: st.step, group: st.group } : { tab: 'home' };
+      // A close that went back in the history: already asked, show the group page it went back to.
+      const closed = closing.current; closing.current = false;
+      if (closed) {
+        v = { tab: 'home', group: typeof closed === 'string' ? closed : null }; replace(v);
+        jobAt.current = -1; dirty.clear(); show(v); return;
+      }
       if (v.job && cur.job === v.job && !cur.done) {
         // Going forward past the open screen is undone, so Next stays the only way on.
         if (v.step > cur.step) history.back(); else setStep(v.step);
         return;
       }
       const canEdit = !!(dataRef.current && dataRef.current.can_edit);
-      if (v.job && (!canEdit || cur.job === v.job)) { v = { tab: 'home' }; replace(v); }
-      else if (v.job) { v = { job: v.job, step: 0, fresh: true }; replace(v); }
-      if (!(await leaveOk())) { push(cur.job ? { job: cur.job, step: cur.step } : { tab: cur.tab, room: cur.room }); return; }
+      // A finished form goes to its group page, the committee to the home page.
+      if (v.job && (!canEdit || cur.job === v.job)) { v = canEdit ? { tab: 'home', group: cur.group || groupOf(v.job) } : { tab: 'home' }; replace(v); }
+      else if (v.job) { v = { job: v.job, step: 0, fresh: true, group: v.group }; replace(v); }
+      if (!(await leaveOk())) { push(cur.job ? { job: cur.job, step: cur.step, group: cur.group } : { tab: cur.tab, room: cur.room, group: cur.group }); return; }
+      if (v.job) jobAt.current = depth.current;
       dirty.clear(); show(v);
     };
     window.addEventListener('popstate', on);
     return () => window.removeEventListener('popstate', on);
   }, []);
-  const nav = { at: step, next: n => { setStep(n); push({ job, step: n }); }, back, close: closeJob, open: openJob, finished: () => setJobDone(true) };
+  const nav = { at: step, next: n => { setStep(n); push({ job, step: n, group }); }, back, close: closeJob, open: openJob, finished: () => setJobDone(true),
+    homeLabel: group ? 'กลับหน้า' + GROUP_TITLES[group] : '' };
   const ro = !(data && data.can_edit);
   const portal = +scriptV >= PORTAL_SCRIPT_V;
   const unitOf = useMemo(() => data ? Object.fromEntries(data.units.map(u => [u.room_no, u])) : {}, [data]);
@@ -1846,10 +1881,11 @@ function Desk({ user, onOut, scriptV }) {
     ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['photos', 'คลังรูป'], ['letters', 'ตัวอักษรที่สอน']]],
     ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
-  // Where the page is: หน้าแรก › group › page, or หน้าแรก › job. หน้าแรก is a button.
-  const here = tab === 'home' ? [job ? JOB_TITLES[job] : 'งานวันนี้']
+  // Where the page is: หน้าแรก › group › page, หน้าแรก › group of tiles, or หน้าแรก › group › job. หน้าแรก is a button,
+  // and so is the group over a step form.
+  const here = tab === 'home' ? [...(group ? [GROUP_TITLES[group]] : []), ...(job ? [JOB_TITLES[job]] : [])]
     : (NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).filter(x => x[1]).map(([g, it]) => [g, it[1]])[0] || [NAV[0][0], NAV[0][1][0][1]]);
-  const atRoot = tab === 'home' && !job;
+  const atRoot = tab === 'home' && !job && !group;
   // ป้ายถูกระงับ counts every ป้าย on a car whose unit is in arrears, also one marked หมดอายุ, which ป้ายที่ออกแล้ว leaves out.
   const suspended = data.tags.filter(t => t.room_no && suspendedTag(t)).length, waiting = heldTags.filter(t => t.tag_status === 'รอรับ').length;
   const arrearsUnits = data.units.filter(u => u.common_fee_status === ARREARS).length;
@@ -1895,11 +1931,13 @@ function Desk({ user, onOut, scriptV }) {
     </nav>
     <main class="page">
     <div class="page-top">${atRoot ? '' : html`<button class="back-btn" data-back onClick=${back}>← กลับ</button>`}
-      <div class="crumb"><button type="button" class="crumb-home" data-crumb-home onClick=${() => job ? closeJob(false) : setTab('home')}>หน้าแรก</button>${here.map((x, i) => html` › ${i === here.length - 1 ? html`<b>${x}</b>` : html`<span>${x}</span>`}`)}</div></div>
+      <div class="crumb"><button type="button" class="crumb-home" data-crumb-home onClick=${() => setTab('home')}>หน้าแรก</button>${here.map((x, i) => html` › ${i === here.length - 1 ? html`<b>${x}</b>`
+        : job && group && i === 0 ? html`<button type="button" class="crumb-home" data-crumb-group onClick=${() => closeJob(false)}>${x}</button>` : html`<span>${x}</span>`}`)}</div></div>
     ${err && html`<div class="msg bad">${err}</div>`}
     ${orOpen && html`<${OrIssue} data=${data} unitOf=${unitOf} reload=${load} room=${orOpen === true ? '' : orOpen} close=${() => setOr(false)} openUnit=${openUnit} />`}
-    ${tab === 'home' ? html`<${HOME.Home} data=${data} ro=${ro} unitOf=${unitOf} overview=${overview} reload=${load} openUnit=${openUnit} go=${go} setOr=${setOr}
-        job=${job} jobN=${jobN} nav=${nav} counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length }} />`
+    ${tab === 'home' ? html`<${HOME.Home} data=${data} ro=${ro} portal=${portal} unitOf=${unitOf} overview=${overview} reload=${load} openUnit=${openUnit} go=${go} setOr=${setOr}
+        job=${job} jobN=${jobN} nav=${nav} group=${group} openGroup=${openGroup}
+        counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length, money: arrearsUnits }} />`
     : tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} key=${'tags' + jumpN} init=${tagInit} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} issueOr=${ro ? null : () => setOr(true)} />`
     : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} />`

@@ -1,7 +1,8 @@
-// Home page of the office portal (P, 18 Dec 2026: "a home page with big buttons that lead to related workflows/tasks").
-// The portal opens here after sign-in. On it: one search box (room, house number, plate, ป้าย number or name), the
-// big buttons for the jobs of people who come to the office, the งานวันนี้ figures that ask for action, then the other
-// pages as small buttons.
+// Home page of the office portal (P, 18 Dec 2026: "a home page with only buttons with graphics and maybe dashboard
+// above or below the buttons. clicking into the buttons show more options of tasks").
+// The portal opens here after sign-in. On it: a small search box, the งานวันนี้ figures that ask for action, and five
+// big picture tiles, one per group. A tile opens its group page (#group=office), which lists the group's jobs as tiles.
+// A job tile opens its step form or its page. Finishing or cancelling a step form goes back to the group page.
 // Every job is a step form (P, 18 Dec 2026, after build 65: "no save button, we don't have province info, forms are
 // confusing with the one line, what do we put in the box?"). One question per screen, each box says what to type
 // with an example under it, and the last screen says in one sentence what will be saved and what the guard will see,
@@ -10,7 +11,7 @@
 // keep every check it has: plate needed unless ป้ายแดง (A6), plate warnings, tenant ป้าย end with the lease (A8),
 // the ค่าส่วนกลาง step said in plain words (A10), and the script's own order (a ป้าย out of use before the unit changes).
 // desk.js passes in its own helpers, as with office/photos.js, and owns the navigation (Back, history, the PIN box).
-// The committee sees the page, the search and the figures. The job buttons are office only.
+// The committee sees the tiles, the search and the figures. The job tiles that change data are greyed, office only.
 const { useState, useMemo, useEffect } = React;
 
 const norm = s => String(s || '').toLowerCase().replace(/[\s·\-.]/g, '');
@@ -29,8 +30,35 @@ const addNote = (old, line, sep) => [String(old || '').trim(), line].filter(Bool
 export const JOB_TITLES = { issue: 'ออกป้ายใหม่', handover: 'มอบป้ายที่รอรับ', movein: 'ผู้เช่าย้ายเข้า', renew: 'ต่อสัญญาเช่า', moveout: 'ผู้เช่าย้ายออก',
   car: 'เปลี่ยนรถ', lost: 'ป้ายหาย', return: 'คืนป้าย', sold: 'ขายห้อง', arrears: 'ค้างชำระ', paid: 'ชำระแล้ว' };
 
+// The five groups and their tiles (P, 18 Dec 2026). A tile is [key, icon, opts]: job opens a step form, or the ป้ายส้ม
+// form, tab a page (blank: with no unit chosen). office: greyed for the committee. portal: only with script v5, as the
+// menu. sub: a two to four word grey line. Icons are Lucide glyphs in app/icons.js.
+export const GROUPS = [
+  ['office', 'คนมาที่สำนักงาน', 'users', [
+    ['issue', 'key-round', { job: 1, sub: 'รถเจ้าของร่วม' }], ['handover', 'hand-helping', { job: 1, sub: 'มารับป้าย' }],
+    ['movein', 'user-round-plus', { job: 1, sub: 'บันทึกผู้เช่า' }], ['renew', 'calendar-clock', { job: 1, sub: 'เลื่อนวันสิ้นสุด' }],
+    ['moveout', 'user-round-minus', { job: 1, sub: 'คืนป้ายผู้เช่า' }], ['car', 'car', { job: 1, sub: 'ทะเบียนใหม่' }],
+    ['lost', 'search-x', { job: 1, sub: 'หายหรือชำรุด' }], ['return', 'undo-2', { job: 1, sub: 'เลิกใช้ป้าย' }],
+    ['or', 'bike', { or: 1, office: 1, label: 'ป้ายส้ม', sub: 'มอเตอร์ไซค์คันที่ 2' }], ['sold', 'handshake', { job: 1, sub: 'เจ้าของใหม่' }]]],
+  ['money', 'เรื่องเงิน', 'wallet', [
+    ['arrears', 'badge-alert', { job: 1, sub: 'ระงับป้ายของห้อง' }], ['paid', 'badge-check', { job: 1, sub: 'ยกเลิกการระงับ' }]]],
+  ['guard', 'รปภ. แจ้งมา', 'cctv', [
+    ['vios', 'triangle-alert', { tab: 'vios', label: 'ความผิด' }], ['items', 'list-todo', { tab: 'items', label: 'งานติดตาม' }],
+    ['day', 'calendar-days', { tab: 'day', label: 'สรุปประจำวัน' }]]],
+  ['reg', 'ดูแลทะเบียน', 'clipboard-list', [
+    ['units', 'building-2', { tab: 'units', label: 'ห้องและป้าย' }], ['fix', 'file-pen-line', { tab: 'fix', label: 'ข้อมูลที่ต้องแก้' }],
+    ['wrong', 'pencil', { tab: 'units', blank: 1, office: 1, label: 'แก้รายการที่บันทึกผิด' }], ['serials', 'square-plus', { tab: 'tags', office: 1, label: 'เพิ่มเลขป้าย' }],
+    ['tags', 'tags', { tab: 'tags', label: 'ป้ายทั้งหมด' }], ['plates', 'history', { tab: 'plates', label: 'ทะเบียนรถในประวัติ' }]]],
+  ['sys', 'ระบบ', 'settings', [
+    ['backup', 'database-backup', { tab: 'backup', label: 'สำรองข้อมูล' }], ['letters', 'type', { tab: 'letters', label: 'ตัวอักษรที่สอน' }],
+    ['photos', 'images', { tab: 'photos', label: 'คลังรูป' }], ['scans', 'scan-line', { tab: 'scans', label: 'ประวัติการสแกน' }],
+    ['log', 'file-clock', { tab: 'log', label: 'ประวัติการแก้ไข', portal: 1 }], ['removed', 'trash-2', { tab: 'removed', label: 'รายการที่ลบ', portal: 1 }]]]];
+export const GROUP_TITLES = Object.fromEntries(GROUPS.map(([g, title]) => [g, title]));
+// The group a step form belongs to, for the way back from it.
+export const groupOf = job => (GROUPS.find(([, , , tiles]) => tiles.some(([k, , o]) => k === job && o.job)) || [null])[0];
+
 export function makeHome(h) {
-  const { html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, held, type, TYPE_TH, pillCls,
+  const { Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, held, type, TYPE_TH, pillCls,
     phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear, cleanLetters, cleanNumber } = h;
   const yearEnd = () => '31 ธ.ค. ' + String(+(tagYear || 2570)).slice(2);
   const tagsOf = (data, room) => room ? data.tags.filter(x => x.room_no === room).sort((a, b) => (held(b) - held(a)) || a.serial.localeCompare(b.serial)) : [];
@@ -120,7 +148,7 @@ export function makeHome(h) {
       ${!done && s.why ? html`<p class="wiz-why" data-wiz-why>${s.why}</p>` : ''}
       <${Msg} m=${msg} />
       <div class="actions wiz-actions">
-        ${done ? html`<button class="primary" data-wiz-home onClick=${() => nav.close(true)}>กลับหน้าแรก</button>` : html`
+        ${done ? html`<button class="primary" data-wiz-home onClick=${() => nav.close(true)}>${nav.homeLabel || 'กลับหน้าแรก'}</button>` : html`
           <button data-wiz-back disabled=${busy} onClick=${() => nav.back()}>← ย้อนกลับ</button>
           <button class="link-btn" data-wiz-cancel disabled=${busy} onClick=${() => nav.close(false)}>ยกเลิก</button><span class="sp"></span>
           ${last ? html`<button class=${'big-save ' + (danger ? 'danger' : 'accent')} data-wiz-save disabled=${busy || !!s.why} onClick=${save}>${busy ? 'กำลังบันทึก…' : saveLabel}</button>`
@@ -173,7 +201,7 @@ export function makeHome(h) {
     return free.length ? html`<div class="serial-box"><span class="small">หยิบป้ายที่พิมพ์เลขนี้</span><div class="big-serial mono" data-wiz-serial-big>${t.serial}</div>
         ${free.length > 1 ? html`<label class="f serial-pick">หรือเลือกเลขอื่น<select data-wiz-serial value=${t.serial} onChange=${e => setT({ ...t, serial: e.target.value })}>${free.map(x => html`<option value=${x}>${x}</option>`)}</select></label>`
           : html`<input type="hidden" data-wiz-serial value=${t.serial} />`}</div>`
-      : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${pfx} ว่าง เพิ่มเลขป้ายได้ที่หน้าแรก ปุ่ม "เพิ่มเลขป้าย"</p>`;
+      : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${pfx} ว่าง เพิ่มเลขป้ายได้ที่ หน้าแรก › ดูแลทะเบียน › เพิ่มเลขป้าย</p>`;
   };
   const plateIn = t => filled(t.plate_letters) && filled(t.plate_number);
   const red = t => t.plate_temporary === 'ใช่';
@@ -213,7 +241,7 @@ export function makeHome(h) {
     const u = unitOf[room], tags = tagsOf(data, room);
     const heldOwn = tags.filter(x => held(x) && /^(CO|MO)/.test(x.serial)), heldTen = tags.filter(x => held(x) && /^(CR|MR)/.test(x.serial));
     const need = u ? ownerNeeds(u, true) : {};
-    const block = !u ? '' : u.common_fee_status === ARREARS ? 'ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ (หน้าแรก ปุ่ม "ชำระแล้ว")'
+    const block = !u ? '' : u.common_fee_status === ARREARS ? 'ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ (หน้าแรก › เรื่องเงิน › ชำระแล้ว)'
       : u.resident_type === TENANT || heldTen.length ? 'ห้องนี้ผู้อยู่อาศัยคือผู้เช่า ป้าย CO และ MO เป็นของเจ้าของร่วม ถ้าผู้เช่ามีรถ ใช้ "ผู้เช่าย้ายเข้า" ถ้าผู้เช่าย้ายออกแล้ว ทำ "ผู้เช่าย้ายออก" ก่อน'
       : heldOwn.length ? 'ห้องนี้มีป้าย ' + heldOwn.map(x => x.serial).join(', ') + ' อยู่แล้ว ห้องหนึ่งลงทะเบียนรถได้ 1 คัน มอเตอร์ไซค์คันที่ 2 ใช้ป้ายส้ม' : '';
     const job = useJob('issue', !!room && !block);
@@ -495,7 +523,7 @@ export function makeHome(h) {
           <${Eg}>ป้ายเดิมจะใช้ไม่ได้อีก รปภ. สแกนแล้วจะเห็น "แจ้งหาย"</${Eg}>`, why: !reason ? 'เลือกข้อใดข้อหนึ่ง' : '' },
       { id: 'again', label: 'ป้ายใหม่', q: 'ออกป้ายใหม่แทนเลยไหม?', body: html`<div>
           <${Choice} value=${again} set=${pickAgain} attr="data-wiz-again" opts=${[['yes', 'ออกป้ายใหม่แทน', 'ข้อมูลรถเหมือนป้ายเดิม', arrears || !free.length], ['no', 'ยังไม่ออก', 'บันทึกเฉพาะป้ายหาย']]} />
-          ${arrears ? html`<p class="small warn-text" data-wiz-arrears>ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ</p>` : !free.length && ty ? html`<p class="small warn-text" data-wiz-no-free>ไม่มีเลขป้าย ${ty} ว่าง เพิ่มเลขป้ายได้ที่หน้าแรก ปุ่ม "เพิ่มเลขป้าย"</p>` : ''}
+          ${arrears ? html`<p class="small warn-text" data-wiz-arrears>ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ</p>` : !free.length && ty ? html`<p class="small warn-text" data-wiz-no-free>ไม่มีเลขป้าย ${ty} ว่าง เพิ่มเลขป้ายได้ที่ หน้าแรก › ดูแลทะเบียน › เพิ่มเลขป้าย</p>` : ''}
           ${issuing && ty ? html`<${SerialBig} data=${data} pfx=${ty} t=${t} setT=${setT} />` : ''}</div>`,
         why: !again ? 'เลือกข้อใดข้อหนึ่ง' : issuing && !t.serial ? 'ไม่มีเลขป้ายว่าง' : '' },
       ...(issuing && oldNoPlate ? [plateStep(t, setT, warn, 'ป้ายเดิมไม่มีทะเบียนรถ ทะเบียนรถคันนี้?')] : []),
@@ -602,35 +630,36 @@ export function makeHome(h) {
   const JOBS = { issue: [IssueWiz], handover: [HandoverWiz], movein: [MoveInWiz], renew: [RenewWiz], moveout: [MoveOutWiz], car: [CarWiz], lost: [LostWiz],
     return: [ReturnWiz], sold: [SoldWiz], arrears: [FeeWiz, { to: ARREARS }], paid: [FeeWiz, { to: PAID }] };
   const OFFICE = 'เฉพาะสำนักงาน';
-  // People who come to the office: large buttons with a two to four word line. The rest are small plain buttons.
-  const BIG = [['issue', 'รถเจ้าของร่วม'], ['handover', 'มารับป้าย'], ['movein', 'บันทึกผู้เช่า'], ['renew', 'เลื่อนวันสิ้นสุด'], ['moveout', 'คืนป้ายผู้เช่า'],
-    ['car', 'ทะเบียนใหม่'], ['lost', 'หายหรือชำรุด'], ['return', 'เลิกใช้ป้าย'], ['sold', 'เจ้าของใหม่'], ['or', 'มอเตอร์ไซค์คันที่ 2']];
-  const SMALL = [
-    ['money', 'เรื่องเงิน', [['arrears', 'ค้างชำระ', { job: true }], ['paid', 'ชำระแล้ว', { job: true }]]],
-    ['guard', 'รปภ. แจ้งมา', [['vios', 'ความผิด', { tab: 'vios' }], ['items', 'งานติดตาม', { tab: 'items' }], ['day', 'สรุปประจำวัน', { tab: 'day' }]]],
-    ['reg', 'ดูแลทะเบียน', [['fix', 'ข้อมูลที่ต้องแก้', { tab: 'fix' }], ['wrong', 'แก้รายการที่บันทึกผิด', { tab: 'units', blank: true, office: true }], ['serials', 'เพิ่มเลขป้าย', { tab: 'tags', office: true }]]],
-    ['sys', 'ระบบ', [['backup', 'สำรองข้อมูล', { tab: 'backup' }], ['letters', 'ตัวอักษรที่สอน', { tab: 'letters' }], ['photos', 'คลังรูป', { tab: 'photos' }]]]];
-  function Home({ data, ro, unitOf, overview, counts, reload, openUnit, go, setOr, job, jobN, nav }) {
+  // One picture tile: a large icon, the name, at most a short grey line, and a count badge when something waits.
+  const Tile = ({ cls, attr, icon, size, label, sub, n, off, onClick }) => html`<button type="button" class=${'home-tile ' + cls} ...${attr}
+    aria-label=${label + (n ? ' ' + n + ' รายการ' : '') + (off ? ' ' + OFFICE : '')} disabled=${!!off} title=${off ? OFFICE : ''} onClick=${onClick}>
+    <span class="tile-icon"><${Icon} name=${icon} size=${size} stroke=${1.5} /></span><b class="tile-name">${label}</b>
+    ${sub ? html`<span class="tile-sub">${sub}</span>` : ''}${n ? html`<span class="count">${n}</span>` : ''}</button>`;
+  // What waits in each group, for the badge on its tile.
+  const groupCount = (g, c) => g === 'office' ? c.handover : g === 'money' ? c.money : g === 'guard' ? (c.items || 0) + (c.vios || 0) : g === 'reg' ? c.fix : 0;
+  function Home({ data, ro, portal, unitOf, overview, counts, reload, openUnit, go, setOr, job, jobN, nav, group, openGroup }) {
     const [q, setQ] = useState('');
     const rows = useMemo(() => searchUnits(data, q), [data, q]);
     if (job && !ro && JOBS[job]) {
       const [C, extra] = JOBS[job];
       return html`<${C} key=${job + ':' + jobN} data=${data} unitOf=${unitOf} reload=${reload} nav=${nav} openUnit=${openUnit} ...${extra || {}} />`;
     }
-    const bigBtn = ([key, sub]) => { const off = ro; return html`<button key=${key} type="button" class="home-btn big" data-home-btn=${key} disabled=${off} title=${off ? OFFICE : ''}
-      onClick=${() => key === 'or' ? setOr(true) : nav.open(key)}><b>${key === 'or' ? 'ป้ายส้ม' : JOB_TITLES[key]}${counts[key] ? html` <span class="count">${counts[key]}</span>` : ''}</b><span>${off ? OFFICE : sub}</span></button>`; };
-    const smallBtn = ([key, label, o]) => { const off = ro && (o.job || o.office); return html`<button key=${key} type="button" class="home-btn small" data-home-btn=${key} disabled=${off} title=${off ? OFFICE : ''}
-      onClick=${() => o.job ? nav.open(key) : go(o.tab, o.blank)}>${label}${counts[key] ? html` <span class="count">${counts[key]}</span>` : ''}${off ? html` <span class="small">${OFFICE}</span>` : ''}</button>`; };
+    const g = group && GROUPS.find(x => x[0] === group);
+    if (g) {
+      const tiles = g[3].filter(([, , o]) => !o.portal || portal);
+      const jobTile = ([k, icon, o]) => { const off = ro && (o.job || o.office);
+        return html`<${Tile} key=${k} cls="job" attr=${{ 'data-home-btn': k }} icon=${icon} size=${48} label=${o.label || JOB_TITLES[k]} sub=${off ? OFFICE : o.sub}
+          n=${counts[k]} off=${off} onClick=${() => o.or ? setOr(true) : o.job ? nav.open(k) : go(o.tab, o.blank)} />`; };
+      return html`<div class="group-page" data-group-page=${group}><div class="tiles jobs">${tiles.map(jobTile)}</div></div>`;
+    }
     return html`<div class="home" data-home>
       <div class="home-search">
-        <input data-home-search value=${q} onChange=${e => setQ(e.target.value)} placeholder="ค้นหาห้อง: เลขห้อง บ้านเลขที่ ทะเบียนรถ เลขป้าย หรือชื่อ" aria-label="ค้นหาห้อง" />
-        ${q.trim() ? rows.length ? html`<${UnitHits} rows=${rows} attr="data-home-result" onPick=${r => openUnit(r)} max=${15} />` : html`<p class="small" data-home-none>ไม่พบห้องที่ตรงกับ "${q}"</p>` : ''}
+        <input data-home-search value=${q} onChange=${e => setQ(e.target.value)} placeholder="ค้นหาห้อง เช่น 303 หรือ 3/34" aria-label="ค้นหาห้อง" />
+        ${q.trim() ? html`<div class="home-hits">${rows.length ? html`<${UnitHits} rows=${rows} attr="data-home-result" onPick=${r => openUnit(r)} max=${15} />` : html`<p class="small" data-home-none>ไม่พบห้องที่ตรงกับ "${q}"</p>`}</div>` : ''}
       </div>
-      <section class="home-group office" data-home-group="office"><h2 class="home-h">คนมาที่สำนักงาน</h2><div class="home-btns">${BIG.map(bigBtn)}</div></section>
-      <h2 class="home-h">งานวันนี้</h2>
       ${overview}
-      <div class="home-small">${SMALL.map(([g, title, items]) => html`<section key=${g} class=${'home-group ' + g} data-home-group=${g}><h2 class="home-h">${title}</h2>
-        <div class="home-links">${items.map(smallBtn)}</div></section>`)}</div>
+      <div class="tiles groups" data-home-tiles>${GROUPS.map(([k, title, icon]) => html`<${Tile} key=${k} cls="group" attr=${{ 'data-home-group': k }} icon=${icon} size=${60}
+        label=${title} n=${groupCount(k, counts)} onClick=${() => openGroup(k)} />`)}</div>
     </div>`;
   }
   return { Home, searchUnits, guardSees, JOBS };

@@ -167,9 +167,10 @@ button.link-btn { background: transparent; border-color: transparent; color: #5B
 .date-th { display: block; margin-top: 2px; }
 label.f input[type="date"] { min-width: 150px; }
 .add-item-tab { margin-bottom: 10px; }
-/* Home page and step forms (test build 66, P, 18 Dec 2026: "better backwards navigation", "what do we put in the box?",
-   "declutter the home page and subsequent task pages"). Search first, the office jobs as big buttons, the figures that
-   ask for action in one row, the other pages as small buttons. A step form is one card with one question. */
+/* Home page and step forms (test build 66, P, 18 Dec 2026: "a home page with only buttons with graphics and maybe
+   dashboard above or below the buttons", "better backwards navigation", "what do we put in the box?"). A small search
+   at the top right, the figures that ask for action in one row, then five picture tiles. A tile opens a page of job
+   tiles. A step form is one card with one question. */
 .nav-top { padding-bottom: 2px; }
 .nav-item.nav-home { font-weight: 700; }
 .page-top { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; min-height: 34px; }
@@ -177,21 +178,38 @@ label.f input[type="date"] { min-width: 150px; }
 button.back-btn { font-size: 15px; font-weight: 700; padding: 6px 14px; border: 2px solid #0C2340; border-radius: 6px; background: #fff; color: #0C2340; }
 button.back-btn:hover { background: #F2F5FA; }
 button.crumb-home { background: transparent; border: 0; padding: 0; color: #2A5BA8; text-decoration: underline; font-size: 13px; }
-.home { max-width: 1100px; }
-.home-search input[data-home-search] { font-size: 20px; padding: 12px 16px; border-width: 2px; border-color: #0C2340; border-radius: 8px; }
-.home-h { font-size: 13px; font-weight: 700; letter-spacing: .06em; color: #8A6A4A; margin: 18px 0 8px; }
-.home-btns { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-.home-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 12px 14px; border-radius: 8px; border: 1px solid rgba(12,35,64,.22); background: #fff; box-shadow: 0 1px 2px rgba(12,35,64,.06); }
-.home-btn.big { min-height: 84px; border-left: 5px solid var(--color-orange-500, #E8762B); }
-.home-btn.big b { font-size: 19px; color: #0C2340; }
-.home-btn.big > span { font-size: 13px; color: #5B6B85; font-weight: 400; }
-.home-btn .count { font-size: 14px; color: #B5541A; font-weight: 800; margin-left: 4px; }
-.home-btn:hover:not(:disabled) { border-color: #E8762B; box-shadow: 0 2px 6px rgba(12,35,64,.12); }
-.home-small { display: flex; flex-wrap: wrap; gap: 4px 36px; margin-top: 8px; }
-.home-small .home-h { margin: 10px 0 6px; }
-.home-links { display: flex; flex-wrap: wrap; gap: 6px; }
-.home-btn.small { display: inline-flex; flex-direction: row; align-items: baseline; gap: 4px; padding: 6px 12px; min-height: 0; box-shadow: none; font-size: 14px; }
-.home-btn.small .count { font-size: 12px; }
+.home, .group-page { max-width: 1180px; }
+.home-search { position: relative; display: flex; justify-content: flex-end; margin: 0 0 6px; }
+.home-search input[data-home-search] { width: 320px; font-size: 15px; padding: 8px 12px; border-radius: 8px; border-color: rgba(12,35,64,.25); }
+.home-search input[data-home-search]:focus { outline: 2px solid #B5541A; outline-offset: 1px; border-color: #B5541A; }
+.home-hits { position: absolute; top: 100%; right: 0; z-index: 20; width: min(640px, 100%); margin-top: 4px; padding: 6px 8px 8px; background: #fff;
+  border: 1px solid rgba(12,35,64,.18); border-radius: 8px; box-shadow: 0 8px 24px rgba(12,35,64,.16); }
+.home-hits .unit-hits { margin-top: 0; }
+.home-hits > p { margin: 6px 4px; }
+/* Picture tiles: five across on a wide screen, fewer as it narrows. */
+.tiles { display: grid; gap: 18px; margin-top: 22px; }
+.tiles.groups { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.tiles.jobs { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin-top: 6px; }
+@media (max-width: 1100px) { .tiles.groups { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .tiles.groups { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.home-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center;
+  padding: 22px 14px 18px; border: 1px solid rgba(12,35,64,.14); border-radius: 16px; background: #fff; color: #13233B;
+  box-shadow: 0 1px 3px rgba(12,35,64,.06); transition: border-color .12s, box-shadow .12s, transform .12s; }
+.home-tile.group { aspect-ratio: 1 / 0.9; min-height: 170px; }
+.home-tile.job { min-height: 150px; }
+.home-tile .tile-icon { display: flex; align-items: center; justify-content: center; color: #0C2340; }
+.home-tile.group .tile-icon { width: 96px; height: 96px; border-radius: 50%; background: #FFF3EA; color: #B5541A; }
+.home-tile.job .tile-icon { width: 76px; height: 76px; border-radius: 50%; background: #F2F5FA; }
+.home-tile .tile-name { font-size: 18px; font-weight: 700; color: #0C2340; line-height: 1.3; }
+.home-tile.group .tile-name { font-size: 20px; }
+.home-tile .tile-sub { font-size: 13px; color: #6B7890; font-weight: 400; }
+.home-tile .count { position: absolute; top: 12px; right: 12px; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 14px;
+  background: #B5541A; color: #fff; font-size: 14px; font-weight: 800; line-height: 28px; font-variant-numeric: tabular-nums; }
+.home-tile:hover:not(:disabled) { border-color: #B5541A; box-shadow: 0 6px 18px rgba(12,35,64,.12); transform: translateY(-2px); }
+.home-tile:focus-visible { outline: 3px solid #B5541A; outline-offset: 3px; }
+.home-tile:disabled { opacity: 1; background: #F4F5F7; border-style: dashed; cursor: default; }
+.home-tile:disabled .tile-icon { background: #E9ECF1; color: #9AA4B5; }
+.home-tile:disabled .tile-name { color: #8592A6; }
 .overview.compact { display: block; padding: 6px 0 10px; margin: 0 0 4px; }
 .overview .ov-act { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
 .overview .ov-act > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
