@@ -507,7 +507,8 @@ function getData(s) {
   }
   logAccess(s, 'load_register', '', tags.length + ' tags');
   const out = { ok: true, tags, vios, units: unitList };
-  if (s.role === 'guard' || s.role === 'office') out.letters = letterSamples(); // learned plate letters, see saveLetters
+  // Committee too (18 Dec 2026), so its plate lookup and plate check read as well as a guard's. Committee only reads them.
+  if (s.role === 'guard' || s.role === 'office' || s.role === 'committee') out.letters = letterSamples(); // learned plate letters, see saveLetters
   return out;
 }
 
@@ -1827,7 +1828,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 12; // test copy: 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 10.
+const SCRIPT_V = 13; // test copy: 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

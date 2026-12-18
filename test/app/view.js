@@ -609,7 +609,7 @@ ${when(v.isLookup, () => html`
   <div>
     <div style="font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.14em;color:#E8762B">PLATE LOOKUP</div>
     <div style="font-size:22px;font-weight:800;color:#0C2340">หา<span style="color:#E8762B">เลขป้าย</span>จากทะเบียนรถ</div>
-    <div style="font-size:13px;color:#5B6B85">สแกนทะเบียนรถ ระบบหาเลขป้ายในทะเบียนให้ ถ้าอ่านผิด แก้ทะเบียนในช่อง แล้วกดบันทึกเพื่อสอนตัวอ่าน การค้นหาไม่บันทึกอะไรในระบบ</div>
+    <div style="font-size:13px;color:#5B6B85">${v.lookupView.intro}</div>
   </div>
   ${when(v.lookupView.done, () => html`<div style="background:#E4F4E8;border-left:5px solid #1B7F3B;border-radius:4px;padding:10px 12px;font-size:14px;font-weight:700;color:#145A2B">${v.lookupView.done}</div>`)}
   ${when(!v.lookupView.result && !v.lookupView.busy, () => html`
@@ -653,12 +653,12 @@ ${when(v.isLookup, () => html`
           <span style="font-size:13px;color:#13233B">${h.line}</span>
           <span style="font-size:12px;color:#5B6B85;text-decoration:underline">เปิดป้ายนี้</span>
         </button>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:-4px">
+        ${when(h.report.length, () => html`<div style="display:flex;flex-direction:column;gap:6px;margin-top:-4px">
           <div style="font-size:13px;font-weight:700;color:#B3261E">แจ้งความผิด ป้าย ${h.serial} (แนบรูปที่สแกนให้แล้ว)</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
             ${each(h.report, x => html`<button onClick=${x.pick} style="background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:8px 6px;font-weight:700;font-size:14px;cursor:pointer;min-height:44px">${x.label}</button>`)}
           </div>
-        </div>`)}
+        </div>`)}`)}
       ${when(v.lookupView.result.none, () => html`<div style="background:#FDECEA;border-left:5px solid #B3261E;border-radius:4px;padding:10px 12px;font-size:15px;font-weight:800;color:#B3261E">${v.lookupView.result.none}</div>`)}
       ${when(v.lookupView.result.noneNote, () => html`<div style="font-size:13px;color:#5B6B85">${v.lookupView.result.noneNote}</div>`)}
       ${when(v.lookupView.result.noTag, () => html`<button data-no-tag onClick=${v.lookupView.result.noTag} style="background:#fff;color:#B3261E;border:1px solid #B3261E;border-radius:4px;padding:10px;font-weight:800;font-size:15px;cursor:pointer;min-height:48px">รถคันนี้ไม่มีป้าย แจ้งเลย</button>`)}
