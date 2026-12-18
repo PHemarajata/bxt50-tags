@@ -509,7 +509,7 @@ export function makeHome(h) {
           make: old.make || '', model: old.model || '', colour: old.colour || '', fuel: old.fuel || '', issue_date: today(), previous_serial: serial, vehicle_no: old.vehicle_no || (ty === 'OR' ? '2' : '1') };
         if (red(plate)) f.plate_temporary = 'ใช่';
         if (expiry) f.expiry_date = expiry;
-        if (ty === 'OR') Object.assign(f, { parking_rent_baht: old.parking_rent_baht || '', parking_rent_start: old.parking_rent_start || '', second_vehicle_fee_paid_through: old.second_vehicle_fee_paid_through || '' });
+        if (ty === 'OR') Object.assign(f, { parking_rent_baht: old.parking_rent_baht || '', parking_rent_start: old.parking_rent_start || '' });
         list.push([{ action: 'updateTag', serial: t.serial, fields: f }, 'แจ้งป้าย ' + serial + ' หายแล้ว แต่ออกป้ายใหม่ไม่สำเร็จ ออกป้ายใหม่ได้ที่ "ออกป้ายใหม่": ']);
       }
       await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);

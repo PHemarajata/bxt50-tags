@@ -292,7 +292,8 @@ function doPost(e) {
 
 const PROTECTED = ['serial', 'tag_type', 'vehicle_class', 'owner_type', 'violation_count'];
 function updateTag(b, s) {
-  const sh = SpreadsheetApp.getActive().getSheetByName('Tags'); const col = headerMap(sh);
+  // New Tags columns (เลขบนป้ายส้ม, 18 Dec 2026) are added the first time a ป้าย is saved after a script update.
+  const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Tags'), TAG_EXTRA.map(d => d[0]), TAG_EXTRA.map(d => d[1])); const col = headerMap(sh);
   const serials = sh.getRange(3, col.serial, sh.getLastRow() - 2, 1).getValues().map(r => String(r[0]).trim());
   const i = serials.indexOf(String(b.serial).trim()); if (i < 0) return { ok: false, error: 'serial not found' };
   const row = i + 3, written = [], changes = [];
@@ -597,7 +598,10 @@ const TAB_DEFS = {
     ['photo_ids', 'รูปจากคลังรูป / Library photos']],
 };
 const TAG_EXTRA = [['plate_letters', 'หมวดอักษร / Plate letters'], ['plate_number', 'เลขทะเบียน / Plate number'], ['plate_temporary', 'ป้ายแดง / Temporary plate (ใช่·ไม่)'],
-  ['parking_rent_baht', 'ค่าเช่าจอด/เดือน (บาท) / Parking rent'], ['parking_rent_start', 'วันเริ่มสัญญาเช่าจอด / Rent start']];
+  ['parking_rent_baht', 'ค่าเช่าจอด/เดือน (บาท) / Parking rent'], ['parking_rent_start', 'วันเริ่มสัญญาเช่าจอด / Rent start'],
+  // The number painted on the orange ป้าย in use now (P, 18 Dec 2026: "all OR tags have their own two digit ID").
+  // ORxxx stays the register's own number until the orange ป้าย move to QR.
+  ['or_tag_no', 'เลขบนป้ายส้ม / Orange tag no. (2 หลัก)']];
 const TYPE_INFO = { CO: ['รถยนต์', OWNER], MO: ['จักรยานยนต์', OWNER], CR: ['รถยนต์', TENANT], MR: ['จักรยานยนต์', TENANT], OR: ['จักรยานยนต์', OWNER] };
 const NOT_HELD = ['', 'ยังไม่ออก', 'ยกเลิก', 'คืนแล้ว', 'สูญหาย', 'หมดอายุ'];
 const isHeld = st => NOT_HELD.indexOf(String(st || '').trim()) < 0;
@@ -649,6 +653,7 @@ function checkTagFields(f) {
   if ('plate_letters' in f && f.plate_letters && !PLATE_LETTERS_RE.test(String(f.plate_letters).replace(/\s/g, ''))) return 'หมวดอักษรทะเบียนไม่ถูกต้อง (เช่น 1กข หรือ กข)';
   if ('plate_number' in f && f.plate_number && !PLATE_NUMBER_RE.test(String(f.plate_number).trim())) return 'เลขทะเบียนต้องเป็นตัวเลข 1 ถึง 4 หลัก';
   if ('parking_rent_baht' in f && f.parking_rent_baht && !/^\d+$/.test(String(f.parking_rent_baht).replace(/,/g, ''))) return 'ค่าเช่าจอดต้องเป็นตัวเลข';
+  if ('or_tag_no' in f && f.or_tag_no && !/^\d{1,3}$/.test(String(f.or_tag_no).trim())) return 'เลขบนป้ายส้มต้องเป็นตัวเลข 1 ถึง 3 หลัก';
   return '';
 }
 function checkUnitFields(u, heldSides) {
@@ -703,12 +708,28 @@ function checkTagRules(sh, col, row, serial, f) {
   return '';
 }
 
+// งานด่วนนิติฯ is worked out from open follow-ups, never typed (field clean-up step 2, 18 Dec 2026): the most urgent
+// open OpenItems issue of the unit, in PRIORITIES order, or blank when the unit has none open.
+function topPriorities(items) {
+  const open = {};
+  items.forEach(i => { if (i.room_no && i.item_state !== 'ปิด') (open[i.room_no] = open[i.room_no] || []).push(i.issue_type); });
+  const out = {}; Object.keys(open).forEach(r => { out[r] = PRIORITIES.find(x => open[r].indexOf(x) >= 0) || ''; });
+  return out;
+}
+// Keeps the Units column in step for people who read the Sheet itself. The page reads the worked-out value.
+function syncPriority(rooms) {
+  const sh = ensureTab('Units'), col = headerMap(sh); if (!col.juristic_priority) return;
+  const top = topPriorities(readRows('OpenItems', 'item_id')), units = unitMap();
+  rooms.forEach(r => { const u = units[r]; const want = top[r] || ''; if (u && (u.juristic_priority || '') !== want) sh.getRange(u._row, col.juristic_priority).setValue(want); });
+}
+
 // ── Desktop page actions ──
 function getDeskData(s) {
-  const tags = readTab('Tags'), units = unitMap();
+  const tags = readTab('Tags'), units = unitMap(), items = readRows('OpenItems', 'item_id'), top = topPriorities(items);
+  Object.keys(units).forEach(k => { units[k].juristic_priority = top[k] || ''; });
   tags.forEach(t => joinUnit(t, units[t.room_no]));
   logAccess(s, 'load_desk', '', tags.length + ' tags');
-  return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items: readRows('OpenItems', 'item_id'),
+  return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items,
     lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
     can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
 }
@@ -743,12 +764,25 @@ function updateUnit(b, s) {
   const next = Object.assign({}, cur, f);
   const held = readTab('Tags').filter(t => t.room_no === room && isHeld(t.tag_status)).map(t => tagSide(t.serial));
   const err = checkUnitFields(next, held); if (err) return { ok: false, error: err };
-  const keys = TAB_DEFS.Units.map(d => d[0]).filter(k => ['room_no', 'updated_by', 'updated_at'].indexOf(k) < 0);
+  // juristic_priority is not typed any more, it follows the open follow-ups (see topPriorities).
+  const keys = TAB_DEFS.Units.map(d => d[0]).filter(k => ['room_no', 'updated_by', 'updated_at', 'juristic_priority'].indexOf(k) < 0);
   let row = cur._row;
   if (!row) { sh.appendRow(TAB_DEFS.Units.map(d => d[0] === 'room_no' ? room : '')); row = sh.getLastRow(); }
-  const changes = writeFields(sh, row, f, s.name + ' (' + s.user_id + ')', keys);
+  const who = s.name + ' (' + s.user_id + ')';
+  const changes = writeFields(sh, row, f, who, keys);
+  // A new lease end moves the expiry of the unit's tenant ป้าย (CR, MR) with it, since guard phones read only the ป้าย
+  // (field clean-up step 2). The page no longer asks, and the expiry box on those ป้าย is read-only.
+  const moved = [];
+  const lease = String(f.lease_end || '').trim();
+  if (cur._row && changes.some(c => c.indexOf('lease_end:') === 0) && lease) {
+    const tsh = SpreadsheetApp.getActive().getSheetByName('Tags');
+    readTab('Tags').filter(t => t.room_no === room && isHeld(t.tag_status) && tagSide(t.serial) === TENANT && t.expiry_date !== lease).forEach(t => {
+      const c = writeFields(tsh, t._row, { expiry_date: lease }, who, ['expiry_date']);
+      if (c.length) { moved.push(t.serial); logAccess(s, 'edit', t.serial, c.join(' | ') + ' (ตามสัญญาเช่าห้อง ' + room + ')'); }
+    });
+  }
   logAccess(s, 'edit_unit', '', room + ' | ' + changes.join(' | '));
-  return { ok: true, room_no: room, written: changes.length };
+  return { ok: true, room_no: room, written: changes.length, expiry_moved: moved };
 }
 function savePlate(b, s) {
   const sh = ensureTab('Plates'); const f = Object.assign({}, b.fields || {});
@@ -759,7 +793,9 @@ function savePlate(b, s) {
   let row = +b.row || 0;
   if (row && !readRows('Plates', 'room_no').some(x => x._row === row)) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
   REMOVE_COLS.forEach(d => { delete f[d[0]]; });
-  if (!row) { sh.appendRow(TAB_DEFS.Plates.map(d => '')); row = sh.getLastRow(); }
+  // The new row carries its room at once: a row of blanks does not count as a row, so getLastRow would point at the
+  // row above and the save would write over it (found 18 Dec 2026).
+  if (!row) { sh.appendRow(TAB_DEFS.Plates.map(d => d[0] === 'room_no' ? String(f.room_no) : '')); row = sh.getLastRow(); }
   const changes = writeFields(sh, row, f, '', TAB_DEFS.Plates.map(d => d[0]));
   logAccess(s, 'edit_plate', '', f.room_no + ' | ' + changes.join(' | '));
   return { ok: true, row };
@@ -768,13 +804,19 @@ function saveOpenItem(b, s) {
   const sh = ensureTab('OpenItems'); const f = Object.assign({}, b.fields || {}); const items = readRows('OpenItems', 'item_id');
   let it = f.item_id ? items.find(x => x.item_id === f.item_id) : null;
   if (f.item_id && !it) return { ok: false, error: 'item not found' };
+  // Checked before a new row is added, so a refused follow-up leaves no blank row. A new one needs its issue.
+  if (f.issue_type && PRIORITIES.indexOf(f.issue_type) < 0) return { ok: false, error: 'เรื่องต้องเลือกจากรายการ' };
+  if (!it && !String(f.issue_type || '').trim()) return { ok: false, error: 'issue required' };
+  if (!it && !/^\d+$/.test(String(f.room_no || '').trim())) return { ok: false, error: 'เลขห้องไม่ถูกต้อง' };
   if (!it) {
     const n = items.reduce((m, x) => Math.max(m, +String(x.item_id).replace(/\D/g, '') || 0), 0) + 1;
     f.item_id = 'OI' + ('000' + n).slice(-4); f.opened_on = thaiNow(); f.item_state = f.item_state || 'เปิด';
-    sh.appendRow(TAB_DEFS.OpenItems.map(d => '')); it = { _row: sh.getLastRow() };
+    // The new row carries its number at once, so getLastRow finds it (a row of blanks would not count, see savePlate).
+    sh.appendRow(TAB_DEFS.OpenItems.map(d => d[0] === 'item_id' ? f.item_id : '')); it = { _row: sh.getLastRow() };
   }
   if (f.item_state === 'ปิด' && (!it.item_state || it.item_state !== 'ปิด')) { f.closed_on = thaiNow(); f.closed_by = s.name + ' (' + s.user_id + ')'; }
-  if (f.issue_type && PRIORITIES.indexOf(f.issue_type) < 0) return { ok: false, error: 'เรื่องต้องเลือกจากรายการ' };
+  // Reopened: the old close date and closer no longer hold (field clean-up step 2).
+  if (f.item_state === 'เปิด' && it.item_state === 'ปิด') { f.closed_on = ''; f.closed_by = ''; }
   // Photos on a follow-up item (P, 17 Dec 2026: "งานติดตามควรแนบรูปได้"): ids of photos in the photo library, up to
   // LIB_MAX. The office uploads new ones to the library first, so every photo has one home.
   if ('photo_ids' in f) {
@@ -786,6 +828,7 @@ function saveOpenItem(b, s) {
   }
   const changes = writeFields(sh, it._row, f, '', TAB_DEFS.OpenItems.map(d => d[0]));
   logAccess(s, 'edit_item', f.serial || '', f.item_id + ' | ' + changes.join(' | '));
+  syncPriority([String(f.room_no || it.room_no || '').trim()]);
   return { ok: true, item_id: f.item_id };
 }
 
@@ -1618,6 +1661,7 @@ function removeDeskRecord(b, s) {
     const id = String(b.item_id || '').trim();
     const done = setRemoved('OpenItems', o => o.item_id === id, s, reason);
     if (!done.length) return { ok: false, error: 'ไม่พบงานติดตามนี้ อาจถูกลบไปแล้ว' };
+    syncPriority([done[0].room_no]);
     logAccess(s, 'remove_record', done[0].serial || '', done[0].room_no + ' | item ' + id + ' | ' + reason);
     return { ok: true, removed: 1 };
   }
@@ -1648,6 +1692,7 @@ function restoreDeskRecord(b, s) {
     const gone = removedRows('OpenItems').find(o => o.item_id === id); if (!gone) return { ok: false, error: 'ไม่พบงานติดตามที่ลบไว้' };
     if (!unitMap()[gone.room_no]) return { ok: false, error: 'ห้อง ' + gone.room_no + ' ถูกลบอยู่ กู้คืนห้องก่อน' };
     setRemoved('OpenItems', o => o.item_id === id, s, '', true);
+    syncPriority([gone.room_no]);
     logAccess(s, 'restore_record', gone.serial || '', gone.room_no + ' | item ' + id);
     return { ok: true, restored: 1 };
   }
@@ -1828,7 +1873,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 13; // test copy: 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 14; // test copy: 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
