@@ -304,6 +304,7 @@ function updateTag(b, s) {
   const row = i + 3, written = [], changes = [];
   b.fields = Object.assign({}, b.fields || {});
   const fieldErr = checkTagFields(b.fields); if (fieldErr) return { ok: false, error: fieldErr };
+  const retErr = tagReturn(sh, col, row, b.fields, s); if (retErr) return { ok: false, error: retErr };
   if ('plate_letters' in b.fields || 'plate_number' in b.fields) b.fields.plate = [b.fields.plate_letters, b.fields.plate_number].filter(x => String(x || '').trim()).join(' ');
   const ruleErr = checkTagRules(sh, col, row, String(b.serial).trim(), b.fields);
   if (ruleErr) { logAccess(s, 'edit_refused', b.serial, ruleErr); return { ok: false, error: ruleErr }; }
@@ -320,7 +321,43 @@ function updateTag(b, s) {
   if (col.updated_at) sh.getRange(row, col.updated_at).setValue(thaiNow());
   if (col.updated_by) sh.getRange(row, col.updated_by).setValue(s.name + ' (' + s.user_id + ')');
   logAccess(s, 'edit', b.serial, changes.join(' | '));
-  return { ok: true, row, written };
+  const closed = written.indexOf('returned_on') >= 0 && b.fields.returned_on ? closeChase(String(sh.getRange(row, col.room_no).getDisplayValue()).trim(), String(b.serial).trim(), b.fields.returned_on, s) : [];
+  return { ok: true, row, written, closed };
+}
+// Status list and the return mark (field clean-up step 4). Changes b.fields in place, returns an error or ''.
+//  - A status outside TAG_STATUS is refused, unless the row already holds it (an old หมดอายุ stays until changed).
+//  - คืนแล้ว from an older page becomes ยกเลิก with today as the return date.
+//  - returned_on goes only on a ยกเลิก ป้าย. returned_by is set here, never sent. A ป้าย that leaves ยกเลิก loses both.
+function tagReturn(sh, col, row, f, s) {
+  const cur = k => col[k] ? String(sh.getRange(row, col[k]).getDisplayValue()).trim() : '';
+  delete f.returned_by;
+  if ('tag_status' in f) {
+    let st = String(f.tag_status == null ? '' : f.tag_status).trim();
+    if (st === 'คืนแล้ว') { st = RETURNED_STATUS; if (!String(f.returned_on || '').trim()) f.returned_on = thaiDay(); }
+    if (st && TAG_STATUS.indexOf(st) < 0 && st !== cur('tag_status')) return 'สถานะป้ายต้องเลือกจากรายการ (' + TAG_STATUS.join(', ') + ')';
+    f.tag_status = st;
+  }
+  const st = 'tag_status' in f ? f.tag_status : cur('tag_status');
+  if ('returned_on' in f) f.returned_on = String(f.returned_on == null ? '' : f.returned_on).trim();
+  const ret = 'returned_on' in f ? f.returned_on : cur('returned_on');
+  if (ret && st !== RETURNED_STATUS) {
+    if (!('returned_on' in f)) { f.returned_on = ''; f.returned_by = ''; return ''; } // the ป้าย left ยกเลิก
+    return 'บันทึกวันที่คืนป้ายได้เฉพาะป้ายที่ยกเลิกแล้ว';
+  }
+  if ('returned_on' in f && f.returned_on !== cur('returned_on')) f.returned_by = f.returned_on ? s.name + ' (' + s.user_id + ')' : '';
+  return '';
+}
+// A returned ป้าย closes the unit's open ตามคืนป้าย follow-ups for it (blank ป้าย or this one). Returns their numbers.
+function closeChase(room, serial, day, s) {
+  if (!room) return [];
+  const sh = ensureTab('OpenItems'), done = [];
+  readRows('OpenItems', 'item_id').filter(i => i.room_no === room && i.item_state !== 'ปิด' && issueGroup(i.issue_type) === 'ตามคืนป้าย' && (!i.serial || i.serial === serial)).forEach(i => {
+    writeFields(sh, i._row, { item_state: 'ปิด', answer: [i.answer, 'คืนป้าย ' + serial + ' แล้ว ' + day].filter(Boolean).join(' · '), closed_on: thaiNow(), closed_by: s.name + ' (' + s.user_id + ')' }, '', TAB_DEFS.OpenItems.map(d => d[0]));
+    logAccess(s, 'edit_item', serial, i.item_id + ' | ปิดเพราะคืนป้ายแล้ว');
+    done.push(i.item_id);
+  });
+  if (done.length) syncPriority([room]);
+  return done;
 }
 // Old name, phone, LINE and lease end typed on a ป้าย (3 rows from the first registry, 4 lease ends) move to the
 // room (field clean-up step 3). Nothing on the room is replaced:
@@ -638,8 +675,24 @@ const MIN_VIOLATION_PHOTOS = 1, MAX_VIOLATION_PHOTOS = 6; // P, 11 Dec 2026: 1 p
 const ARREARS = 'ค้างชำระค่าส่วนกลาง', OWNER = 'เจ้าของร่วม', TENANT = 'ผู้เช่า';
 const TITLES = ['นาย', 'นาง', 'นางสาว', 'Mr.', 'Mrs.', 'Ms.'];
 // Ordered from most to least urgent. A unit shows the most urgent one; every case also has an OpenItems row.
-const PRIORITIES = ['ตรวจสอบป้ายซ้ำ', 'ออกป้ายคันแรก', 'แจ้งเจ้าของเรื่องกติกา', 'ยืนยันผู้ครอบครอง', 'แจ้งมารับป้ายใหม่', 'ยืนยันรถและป้ายส้ม', 'ยืนยันชื่อและเบอร์', 'หาวันเริ่มเช่า', 'ตามคืนป้าย', 'รอป้ายทะเบียนถาวร', 'ตรวจทะเบียนกับใบเซ็นรับ', 'นิติตรวจทานการจดทะเบียน'];
-const PLATE_STATES = ['เกินสิทธิ์', 'ถอดออกแล้ว', 'สติ๊กเกอร์เก่า'];
+// Follow-up types (field clean-up step 4, 18 Dec 2026): 6 types for daily work, in order of urgency for the unit.
+// The 12 old types stay on old rows. OLD_ISSUE says which new type each one counts as.
+const PRIORITIES = ['แจ้งมารับป้ายใหม่', 'ตามคืนป้าย', 'แจ้งเจ้าของเรื่องกติกา', 'ยืนยันข้อมูลผู้อยู่อาศัย', 'ตรวจสอบรถและป้าย', 'อื่น ๆ'];
+const OLD_ISSUE = { 'ออกป้ายคันแรก': 'แจ้งมารับป้ายใหม่', 'ยืนยันชื่อและเบอร์': 'ยืนยันข้อมูลผู้อยู่อาศัย', 'ยืนยันผู้ครอบครอง': 'ยืนยันข้อมูลผู้อยู่อาศัย',
+  'ตรวจสอบป้ายซ้ำ': 'ตรวจสอบรถและป้าย', 'ยืนยันรถและป้ายส้ม': 'ตรวจสอบรถและป้าย', 'หาวันเริ่มเช่า': 'ตรวจสอบรถและป้าย', 'ตรวจทะเบียนกับใบเซ็นรับ': 'ตรวจสอบรถและป้าย',
+  'รอป้ายทะเบียนถาวร': 'ตรวจสอบรถและป้าย', 'นิติตรวจทานการจดทะเบียน': 'อื่น ๆ' };
+const issueGroup = t => { t = String(t || '').trim(); return PRIORITIES.indexOf(t) >= 0 ? t : OLD_ISSUE[t] || (t ? 'อื่น ๆ' : ''); };
+// Plate history states in plain words (field clean-up step 4). Old values on old rows read as the new ones.
+const PLATE_STATES = ['รถคันอื่นของห้อง (ไม่มีสิทธิ์จอด)', 'ยังติดสติ๊กเกอร์เก่า', 'เลิกใช้แล้ว'];
+const OLD_PLATE_STATE = { 'เกินสิทธิ์': PLATE_STATES[0], 'สติ๊กเกอร์เก่า': PLATE_STATES[1], 'ถอดออกแล้ว': PLATE_STATES[2] };
+const plateState = v => { v = String(v || '').trim(); return OLD_PLATE_STATE[v] || v; };
+// ป้าย status (field clean-up step 4). หมดอายุ is gone (P: "mostly old stickers"), the date on the ป้าย says when it
+// ends. คืนแล้ว is not a status any more (P: "ยกเลิก is a status, คืนแล้ว is an action that may or may not follow
+// ยกเลิก"): the return is its own mark, returned_on with returned_by, on a ยกเลิก ป้าย. Old rows keep their old value
+// until someone changes it.
+const TAG_STATUS = ['ยังไม่ออก', 'รอรับ', 'ใช้งาน', 'สูญหาย', 'ยกเลิก'];
+const RETURNED_STATUS = 'ยกเลิก';
+const thaiDay = ms => thaiNow(ms).split(' ').slice(0, 3).join(' ');
 const TAB_DEFS = {
   Units: [
     ['room_no', 'ยูนิตที่ / Unit'], ['address_no', 'บ้านเลขที่ / House no.'], ['resident_type', 'ผู้อยู่อาศัย / Resident (เจ้าของร่วม·ผู้เช่า)'],
@@ -652,7 +705,7 @@ const TAB_DEFS = {
     ['notes', 'หมายเหตุ / Notes'], ['updated_by', 'แก้ไขโดย / Updated by'], ['updated_at', 'แก้ไขเมื่อ / Updated at']],
   Plates: [
     ['room_no', 'ยูนิตที่ / Unit'], ['plate_letters', 'หมวดอักษร / Letters'], ['plate_number', 'เลข / Number'], ['plate_province', 'จังหวัด / Province'],
-    ['vehicle_class', 'ประเภทรถ / Vehicle (รถยนต์·จักรยานยนต์)'], ['plate_state', 'สถานะ / State (เกินสิทธิ์·ถอดออกแล้ว·สติ๊กเกอร์เก่า)'],
+    ['vehicle_class', 'ประเภทรถ / Vehicle (รถยนต์·จักรยานยนต์)'], ['plate_state', 'สถานะ / State (รถคันอื่นของห้อง·ยังติดสติ๊กเกอร์เก่า·เลิกใช้แล้ว)'],
     ['source', 'ที่มา / Source'], ['removed_on', 'วันที่ถอดออก / Removed on'], ['recorded_by', 'บันทึกโดย / Recorded by'], ['recorded_at', 'บันทึกเมื่อ / Recorded at']],
   OpenItems: [
     ['item_id', 'เลขที่ / Item'], ['room_no', 'ยูนิตที่ / Unit'], ['serial', 'เลขป้าย / Tag'], ['issue_type', 'เรื่อง / Issue'],
@@ -664,7 +717,9 @@ const TAG_EXTRA = [['plate_letters', 'หมวดอักษร / Plate letter
   ['parking_rent_baht', 'ค่าเช่าจอด/เดือน (บาท) / Parking rent'], ['parking_rent_start', 'วันเริ่มสัญญาเช่าจอด / Rent start'],
   // The number painted on the orange ป้าย in use now (P, 18 Dec 2026: "all OR tags have their own two digit ID").
   // ORxxx stays the register's own number until the orange ป้าย move to QR.
-  ['or_tag_no', 'เลขบนป้ายส้ม / Orange tag no. (2 หลัก)']];
+  ['or_tag_no', 'เลขบนป้ายส้ม / Orange tag no. (2 หลัก)'],
+  // The ป้าย came back to the office (field clean-up step 4). Set only on a ยกเลิก ป้าย, the person comes from the session.
+  ['returned_on', 'วันที่คืนป้าย / Returned on'], ['returned_by', 'รับคืนโดย / Returned to']];
 const TYPE_INFO = { CO: ['รถยนต์', OWNER], MO: ['จักรยานยนต์', OWNER], CR: ['รถยนต์', TENANT], MR: ['จักรยานยนต์', TENANT], OR: ['จักรยานยนต์', OWNER] };
 const NOT_HELD = ['', 'ยังไม่ออก', 'ยกเลิก', 'คืนแล้ว', 'สูญหาย', 'หมดอายุ'];
 const isHeld = st => NOT_HELD.indexOf(String(st || '').trim()) < 0;
@@ -723,7 +778,7 @@ function checkUnitFields(u, heldSides) {
   const has = k => String(u[k] || '').trim() !== '';
   if (u.resident_type && [OWNER, TENANT].indexOf(u.resident_type) < 0) return 'ผู้อยู่อาศัยต้องเป็น ' + OWNER + ' หรือ ' + TENANT;
   if (u.common_fee_status && ['ชำระปกติ', ARREARS].indexOf(u.common_fee_status) < 0) return 'สถานะค่าส่วนกลางไม่ถูกต้อง';
-  if (u.juristic_priority && PRIORITIES.indexOf(u.juristic_priority) < 0) return 'งานด่วนนิติฯ ต้องเลือกจากรายการ';
+  if (u.juristic_priority && PRIORITIES.indexOf(u.juristic_priority) < 0 && !OLD_ISSUE[u.juristic_priority]) return 'งานด่วนนิติฯ ต้องเลือกจากรายการ';
   if (!has('owner_company') && !(has('owner_first_name') && has('owner_last_name'))) return 'ต้องมีชื่อและนามสกุลเจ้าของ หรือชื่อนิติบุคคล';
   const PH = { owner_phone: 'เจ้าของ', owner_phone_2: 'เจ้าของ 2', tenant_phone: 'ผู้เช่า', tenant_phone_2: 'ผู้เช่า 2' };
   for (const k of Object.keys(PH)) if (!phoneOk(u[k])) return 'โทรศัพท์' + PH[k] + ' ต้องเป็นตัวเลข 9 หรือ 10 หลัก ขึ้นต้นด้วย 0 (1 ช่องต่อ 1 เบอร์)';
@@ -775,7 +830,7 @@ function checkTagRules(sh, col, row, serial, f) {
 // open OpenItems issue of the unit, in PRIORITIES order, or blank when the unit has none open.
 function topPriorities(items) {
   const open = {};
-  items.forEach(i => { if (i.room_no && i.item_state !== 'ปิด') (open[i.room_no] = open[i.room_no] || []).push(i.issue_type); });
+  items.forEach(i => { if (i.room_no && i.item_state !== 'ปิด') (open[i.room_no] = open[i.room_no] || []).push(issueGroup(i.issue_type)); });
   const out = {}; Object.keys(open).forEach(r => { out[r] = PRIORITIES.find(x => open[r].indexOf(x) >= 0) || ''; });
   return out;
 }
@@ -789,12 +844,14 @@ function syncPriority(rooms) {
 // ── Desktop page actions ──
 function getDeskData(s) {
   const tags = readTab('Tags'), units = unitMap(), items = readRows('OpenItems', 'item_id'), top = topPriorities(items);
+  items.forEach(i => { i.issue_group = issueGroup(i.issue_type); });
+  const plates = readRows('Plates', 'room_no'); plates.forEach(p => { p.plate_state = plateState(p.plate_state); });
   Object.keys(units).forEach(k => { units[k].juristic_priority = top[k] || ''; });
   const tagPerson = tagPersonRows();
   tags.forEach(t => joinUnit(t, units[t.room_no]));
   logAccess(s, 'load_desk', '', tags.length + ' tags');
-  return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items,
-    lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
+  return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates, items,
+    lists: { priorities: PRIORITIES, old_issue: OLD_ISSUE, plate_states: PLATE_STATES, titles: TITLES, tag_status: TAG_STATUS },
     can_edit: s.role === 'office', tag_person: tagPerson, vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
 }
 // The newest scan of every ป้าย, for the office page (P, 17 Dec 2026: "should show last scanned date and time").
@@ -852,7 +909,13 @@ function savePlate(b, s) {
   const sh = ensureTab('Plates'); const f = Object.assign({}, b.fields || {});
   if (!/^\d+$/.test(String(f.room_no || ''))) return { ok: false, error: 'เลขห้องไม่ถูกต้อง' };
   const e = checkTagFields(f); if (e) return { ok: false, error: e };
+  if ('plate_state' in f) f.plate_state = plateState(f.plate_state);
   if (f.plate_state && PLATE_STATES.indexOf(f.plate_state) < 0) return { ok: false, error: 'สถานะทะเบียนต้องเลือกจากรายการ' };
+  // A plate marked เลิกใช้แล้ว gets today as its removed date when none is given.
+  if (f.plate_state === PLATE_STATES[2] && !String(f.removed_on || '').trim()) {
+    const was = +b.row ? (readRows('Plates', 'room_no').find(x => x._row === +b.row) || {}) : {};
+    if (!String(was.removed_on || '').trim()) f.removed_on = thaiDay();
+  }
   f.recorded_by = s.name + ' (' + s.user_id + ')'; f.recorded_at = thaiNow();
   let row = +b.row || 0;
   if (row && !readRows('Plates', 'room_no').some(x => x._row === row)) return { ok: false, error: 'ไม่พบทะเบียนนี้ อาจถูกลบไปแล้ว กรุณาโหลดใหม่' };
@@ -869,7 +932,8 @@ function saveOpenItem(b, s) {
   let it = f.item_id ? items.find(x => x.item_id === f.item_id) : null;
   if (f.item_id && !it) return { ok: false, error: 'item not found' };
   // Checked before a new row is added, so a refused follow-up leaves no blank row. A new one needs its issue.
-  if (f.issue_type && PRIORITIES.indexOf(f.issue_type) < 0) return { ok: false, error: 'เรื่องต้องเลือกจากรายการ' };
+  // New follow-ups use the 6 types. An old row may keep its old type (OLD_ISSUE), but cannot take another old one.
+  if (f.issue_type && PRIORITIES.indexOf(f.issue_type) < 0 && !(it && OLD_ISSUE[f.issue_type] && f.issue_type === it.issue_type)) return { ok: false, error: 'เรื่องต้องเลือกจากรายการ' };
   if (!it && !String(f.issue_type || '').trim()) return { ok: false, error: 'issue required' };
   if (!it && !/^\d+$/.test(String(f.room_no || '').trim())) return { ok: false, error: 'เลขห้องไม่ถูกต้อง' };
   if (!it) {
@@ -1013,7 +1077,7 @@ function planRegistry() {
     const flag = (issue, question) => { pri.push(issue); if (openIssues.indexOf(issue) < 0) item(issue, question); };
     if (openQ) {
       openIssues.filter(Boolean).forEach(x => pri.push(x));
-      const top = PRIORITIES.find(x => openIssues.indexOf(x) >= 0) || '';
+      const top = PRIORITIES.find(x => openIssues.map(issueGroup).indexOf(x) >= 0) || '';
       item(top, openQ);
       P.v8.open++;
       if (openIssues.indexOf('') >= 0) P.info.push([unitLabel(house, room), 'เรื่องที่ยังรอนิติฯ ตอบ (คอลัมน์ T) มีบางส่วนที่ไม่ตรงกับเรื่องในรายการ บันทึกเป็นเรื่องเปิดโดยเว้นช่องเรื่องไว้: "' + openQ + '"']);
@@ -1139,7 +1203,7 @@ function planRegistry() {
     // A listed extra plate that is the same as a plate now on this unit's tag is not kept twice.
     const current = [p1, orSerial || paysRent ? p2 : null].filter(x => x && !x.raw).map(x => x.plate_letters + x.plate_number);
     plates.filter(x => x.plate_state === 'สติ๊กเกอร์เก่า' || current.indexOf(x.plate_letters + x.plate_number) < 0).forEach(x => P.plates.push(x));
-    u.juristic_priority = PRIORITIES.find(x => pri.indexOf(x) >= 0) || '';
+    u.juristic_priority = PRIORITIES.find(x => pri.map(issueGroup).indexOf(x) >= 0) || '';
     u.notes = serial ? '' : notesLeft.join(' | ');
     if (notesLeft.length) P.info.push([house, 'หมายเหตุที่แยกเป็นช่องไม่ได้ เก็บไว้ใน notes: "' + notesLeft.join(' | ') + '"']);
     P.units.push(u); byRoom[room] = u;
@@ -1937,7 +2001,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 15; // test copy: 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 16; // test copy: 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

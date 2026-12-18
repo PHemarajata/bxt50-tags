@@ -5,7 +5,7 @@
 //     Common short forms are put right (กทม → กรุงเทพมหานคร).
 //   Format: หมวดอักษร is an optional digit and 1 to 3 Thai letters (1กข, กข), เลขทะเบียน is 1 to 4 digits.
 //     Thai digits are changed to 0-9 and spaces and dashes are dropped as you type.
-//   Duplicate: a plate already on a ป้าย in use, or in another unit's plate history (not one marked ถอดออกแล้ว), is
+//   Duplicate: a plate already on a ป้าย in use, or in another unit's plate history (not one marked เลิกใช้แล้ว), is
 //     named with its unit and room.
 // These are warnings. Saving still works, after one more "บันทึกทั้งที่มีคำเตือน" tap, because a car can really move
 // between units and the office knows more than the list does.
@@ -41,12 +41,14 @@ export function plateWarnings(f, data, here, unitLabel) {
   const k = key(l, n), units = {};
   (data.units || []).forEach(u => { units[u.room_no] = u; });
   const NOT_HELD = ['ยังไม่ออก', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว', ''];
+  // A plate no longer in use: เลิกใช้แล้ว, or ถอดออกแล้ว on rows from before field clean-up step 4 (18 Dec 2026).
+  const GONE = ['เลิกใช้แล้ว', 'ถอดออกแล้ว'];
   (data.tags || []).forEach(t => {
     if (!t.room_no || t.serial === here.serial || NOT_HELD.indexOf((t.tag_status || '').trim()) >= 0) return;
     if (key(t.plate_letters, t.plate_number) === k) out.push('ทะเบียนนี้อยู่บนป้าย ' + t.serial + ' ของ ' + unitLabel(units[t.room_no], t.room_no) + ' แล้ว');
   });
   (data.plates || []).forEach(x => {
-    if ((here.row && x._row === here.row) || x.plate_state === 'ถอดออกแล้ว' || key(x.plate_letters, x.plate_number) !== k) return;
+    if ((here.row && x._row === here.row) || GONE.indexOf(x.plate_state) >= 0 || key(x.plate_letters, x.plate_number) !== k) return;
     if (x.room_no === here.room_no) { if (!here.row && !here.serial) out.push('ทะเบียนนี้มีในประวัติทะเบียนของห้องนี้แล้ว (' + (x.plate_state || 'ไม่มีสถานะ') + ')'); return; }
     out.push('ทะเบียนนี้อยู่ในประวัติทะเบียนของ ' + unitLabel(units[x.room_no], x.room_no) + ' (' + (x.plate_state || 'ไม่มีสถานะ') + ')');
   });
