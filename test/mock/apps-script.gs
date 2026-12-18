@@ -249,7 +249,7 @@ function doPost(e) {
       return out(queuedAction(b, s));
     }
     // Registry changes (tag status, units, plates, follow-ups) come only from the desktop office page.
-    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials', 'backupNow', 'backupRestore', 'editLetters'];
+    const DESK = ['updateTag', 'updateUnit', 'savePlate', 'saveOpenItem', 'removeDeskRecord', 'restoreDeskRecord', 'addSerials', 'backupNow', 'backupRestore', 'editLetters', 'moveTagPerson'];
     if (DESK.indexOf(b.action) >= 0) {
       if (s.role !== 'office') return deny();
       if (b.client !== 'desk') { logAccess(s, 'denied', b.serial || b.room_no || '', b.action + ' from phone'); return out({ ok: false, error: 'desk only' }); }
@@ -269,6 +269,7 @@ function doPost(e) {
       if (b.action === 'restoreDeskRecord') return out(restoreDeskRecord(b, s));
       if (b.action === 'addSerials') return out(addSerials(b, s));
       if (b.action === 'editLetters') return out(editLetters(b, s));
+      if (b.action === 'moveTagPerson') return out(moveTagPerson(b, s));
       if (b.action === 'backupNow') { const r = runBackup('manual', s.name, { dataOnly: true, haveLock: true }); if (r.data) logAccess(s, 'backup', '', r.data.name); return out(r.data ? { ok: true, backup: r.data } : { ok: false, error: r.errors.join(' · ') }); }
       if (b.action === 'backupRestore') return out(restoreBackup(b.id, s));
     }
@@ -291,6 +292,10 @@ function doPost(e) {
 }
 
 const PROTECTED = ['serial', 'tag_type', 'vehicle_class', 'owner_type', 'violation_count'];
+// The person on a ป้าย comes from its room (Units), never from the ป้าย itself (field clean-up step 3, 18 Dec 2026).
+// These old Tags columns are not written any more. Rows that still hold values move to the room with moveTagPerson.
+// The columns stay in the Sheet for now (app/logic.js reads them, joinUnit fills them from the room).
+const TAG_PERSON = ['resident_name', 'phone', 'phone_2', 'line_id', 'lease_end'];
 function updateTag(b, s) {
   // New Tags columns (เลขบนป้ายส้ม, 18 Dec 2026) are added the first time a ป้าย is saved after a script update.
   const sh = ensureCols(SpreadsheetApp.getActive().getSheetByName('Tags'), TAG_EXTRA.map(d => d[0]), TAG_EXTRA.map(d => d[1])); const col = headerMap(sh);
@@ -308,7 +313,7 @@ function updateTag(b, s) {
     b.fields = Object.assign({}, b.fields, { vehicle_photo: file.getUrl() });
   }
   Object.keys(b.fields || {}).forEach(k => {
-    if (!col[k] || PROTECTED.indexOf(k) >= 0) return;
+    if (!col[k] || PROTECTED.indexOf(k) >= 0 || TAG_PERSON.indexOf(k) >= 0) return;
     const cell = sh.getRange(row, col[k]); const before = String(cell.getValue()); const after = b.fields[k] == null ? '' : String(b.fields[k]);
     if (before !== after) { cell.setValue(after); written.push(k); changes.push(k + ': "' + before + '" → "' + after + '"'); }
   });
@@ -316,6 +321,64 @@ function updateTag(b, s) {
   if (col.updated_by) sh.getRange(row, col.updated_by).setValue(s.name + ' (' + s.user_id + ')');
   logAccess(s, 'edit', b.serial, changes.join(' | '));
   return { ok: true, row, written };
+}
+// Old name, phone, LINE and lease end typed on a ป้าย (3 rows from the first registry, 4 lease ends) move to the
+// room (field clean-up step 3). Nothing on the room is replaced:
+//  - the same person (a phone or the name matches the room's person on that side): blank boxes of the room are filled
+//    (second phone, lease end), the rest goes into the room's หมายเหตุ;
+//  - another person, or a lease end that differs: one line in the room's หมายเหตุ keeps what the ป้าย said.
+// A lease end equal to the room's is just dropped. Then the person boxes on the ป้าย are cleared.
+const digitsOf = p => String(p || '').replace(/\D/g, '');
+function tagPersonRows() {
+  return readTab('Tags').filter(t => TAG_PERSON.some(k => String(t[k] || '').trim()))
+    .map(t => Object.assign({ serial: t.serial, room_no: t.room_no, tag_status: t.tag_status }, ...TAG_PERSON.map(k => ({ [k]: t[k] || '' }))));
+}
+function moveTagPerson(b, s) {
+  const serial = String(b.serial || '').trim(); const t = readTab('Tags').find(x => x.serial === serial);
+  if (!t) return { ok: false, error: 'serial not found' };
+  const vals = {}; TAG_PERSON.forEach(k => { vals[k] = String(t[k] || '').trim(); });
+  if (!TAG_PERSON.some(k => vals[k])) return { ok: true, serial, filled: [], noted: false };
+  const room = String(t.room_no || '').trim(); const u = room && unitMap()[room];
+  if (!u) return { ok: false, error: 'ป้าย ' + serial + ' ไม่มีห้อง ย้ายข้อมูลไม่ได้' };
+  const who = tagSide(serial) === TENANT ? 'tenant' : 'owner', whoTh = who === 'tenant' ? 'ผู้เช่า' : 'เจ้าของ';
+  const roomPhones = [u[who + '_phone'], u[who + '_phone_2']].map(digitsOf).filter(Boolean);
+  const tagPhones = [vals.phone, vals.phone_2].map(digitsOf).filter(Boolean);
+  const squash = x => String(x || '').replace(/\s+/g, '');
+  const roomName = personName(u, who);
+  const same = tagPhones.some(p => roomPhones.indexOf(p) >= 0) || (!!vals.resident_name && !!roomName && squash(vals.resident_name) === squash(roomName));
+  const noPerson = !roomName && !roomPhones.length;
+  const fill = {}, note = [];
+  if (same || noPerson) {
+    // Phones the room does not have yet go into its empty phone boxes, in order.
+    const free = [who + '_phone', who + '_phone_2'].filter(k => !digitsOf(u[k]));
+    [vals.phone, vals.phone_2].filter(p => digitsOf(p) && roomPhones.indexOf(digitsOf(p)) < 0).forEach(p => {
+      const k = free.shift(); if (k) fill[k] = normPhone(p); else note.push('โทร ' + p);
+    });
+    if (vals.resident_name && !roomName) note.push('ชื่อ ' + vals.resident_name);
+  } else {
+    if (vals.resident_name) note.push('ชื่อ ' + vals.resident_name);
+    [vals.phone, vals.phone_2].filter(Boolean).forEach(p => note.push('โทร ' + p));
+  }
+  if (vals.line_id) note.push('LINE ' + vals.line_id);
+  if (vals.lease_end && vals.lease_end !== String(u.lease_end || '').trim()) {
+    if (!String(u.lease_end || '').trim() && who === 'tenant' && u.resident_type === TENANT && (same || noPerson)) fill.lease_end = vals.lease_end;
+    else note.push('สิ้นสุดสัญญาเช่า ' + vals.lease_end);
+  }
+  const stamp = thaiNow().split(' ').slice(0, 3).join(' ');
+  if (note.length) {
+    const line = 'ข้อมูลเดิมบนป้าย ' + serial + ' (' + (same ? whoTh + 'คนเดียวกับในห้อง' : noPerson ? 'ห้องยังไม่มีชื่อ' + whoTh : 'ไม่ตรงกับ' + whoTh + 'ในห้อง') + ', ย้ายมา ' + stamp + '): ' + note.join(', ');
+    fill.notes = String(u.notes || '').trim() ? String(u.notes).trim() + '\n' + line : line;
+  }
+  const by = s.name + ' (' + s.user_id + ')';
+  const usheet = ensureTab('Units');
+  const uchanges = Object.keys(fill).length ? writeFields(usheet, u._row, fill, by, Object.keys(fill)) : [];
+  const tsh = SpreadsheetApp.getActive().getSheetByName('Tags'); const col = headerMap(tsh); const tchanges = [];
+  TAG_PERSON.forEach(k => { if (col[k] && vals[k]) { tsh.getRange(t._row, col[k]).setValue(''); tchanges.push(k + ': "' + vals[k] + '" → ""'); } });
+  if (col.updated_at) tsh.getRange(t._row, col.updated_at).setValue(thaiNow());
+  if (col.updated_by) tsh.getRange(t._row, col.updated_by).setValue(by);
+  if (uchanges.length) logAccess(s, 'edit_unit', '', room + ' | ' + uchanges.join(' | ') + ' (จากป้าย ' + serial + ')');
+  logAccess(s, 'edit', serial, tchanges.join(' | ') + ' (ย้ายไปห้อง ' + room + ')');
+  return { ok: true, serial, room_no: room, same, filled: Object.keys(fill).filter(k => k !== 'notes'), noted: !!fill.notes };
 }
 function addViolation(b, s) {
   const photos = (b.photos_b64 || []).filter(Boolean);
@@ -727,11 +790,12 @@ function syncPriority(rooms) {
 function getDeskData(s) {
   const tags = readTab('Tags'), units = unitMap(), items = readRows('OpenItems', 'item_id'), top = topPriorities(items);
   Object.keys(units).forEach(k => { units[k].juristic_priority = top[k] || ''; });
+  const tagPerson = tagPersonRows();
   tags.forEach(t => joinUnit(t, units[t.room_no]));
   logAccess(s, 'load_desk', '', tags.length + ' tags');
   return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates: readRows('Plates', 'room_no'), items,
     lists: { priorities: PRIORITIES, plate_states: PLATE_STATES, titles: TITLES, tag_status: ['ยังไม่ออก', 'ใช้งาน', 'รอรับ', 'หมดอายุ', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'] },
-    can_edit: s.role === 'office', vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
+    can_edit: s.role === 'office', tag_person: tagPerson, vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
 }
 // The newest scan of every ป้าย, for the office page (P, 17 Dec 2026: "should show last scanned date and time").
 // Scans are added in time order, so the last row for a serial is its newest scan. scan_id lets the page show its photos.
@@ -1873,7 +1937,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 14; // test copy: 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 15; // test copy: 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

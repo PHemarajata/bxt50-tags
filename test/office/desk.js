@@ -1226,6 +1226,7 @@ const FIX_KINDS = [
   ['item_closed_date', 'งานติดตามที่เปิดอยู่แต่มีวันปิดเรื่องค้างอยู่'],
   ['expired_status', 'ป้ายที่ตั้งสถานะเป็นหมดอายุ'],
   ['plate_on_tag', 'ทะเบียนในประวัติที่ตอนนี้อยู่บนป้าย'],
+  ['tag_person', 'ป้ายที่ยังเก็บชื่อ เบอร์ หรือวันสิ้นสุดสัญญาเช่าไว้เอง'],
 ];
 const DATE_TH = { lease_end: 'สิ้นสุดสัญญาเช่า', issue_date: 'วันที่ออกป้าย', expiry_date: 'วันหมดอายุป้าย', parking_rent_start: 'วันเริ่มสัญญาเช่าจอด', second_vehicle_fee_paid_through: 'ชำระค่าเช่าจอดถึง', removed_on: 'วันที่ถอดออก' };
 function fixList(data) {
@@ -1248,18 +1249,44 @@ function fixList(data) {
   });
   data.plates.forEach(p => { if (badDate(p.removed_on)) add('bad_date', 'ทะเบียน ' + plateText(p) + ': ' + DATE_TH.removed_on + ' "' + p.removed_on + '" อ่านไม่ได้', p.room_no, ''); });
   data.items.forEach(i => { if (i.item_state !== 'ปิด' && String(i.closed_on || '').trim()) add('item_closed_date', 'งานติดตาม ' + i.item_id + ' (' + i.issue_type + ') เปิดอยู่ แต่มีวันปิดเรื่อง ' + i.closed_on, i.room_no, i.serial); });
+  // Field clean-up step 3 (18 Dec 2026): the person on a ป้าย comes from its room. Old rows that still hold their own
+  // name, phone, LINE or lease end are listed with what the room holds, and ย้ายไปที่ห้อง moves them (test script v15).
+  (data.tag_person || []).forEach(t => {
+    const u = unitOf[t.room_no], tenant = /^(CR|MR)/.test(t.serial), who = tenant ? 'ผู้เช่า' : 'เจ้าของ';
+    const onTag = [t.resident_name && 'ชื่อ ' + t.resident_name, [t.phone, t.phone_2].filter(Boolean).length && 'โทร ' + [t.phone, t.phone_2].filter(Boolean).join(', '), t.line_id && 'LINE ' + t.line_id, t.lease_end && 'สิ้นสุดสัญญาเช่า ' + t.lease_end].filter(Boolean).join(' · ');
+    const inRoom = !u ? 'ป้ายนี้ไม่มีห้อง' : [(tenant ? tenantName(u) : ownerName(u)) || 'ยังไม่มีชื่อ' + who, [u[(tenant ? 'tenant' : 'owner') + '_phone'], u[(tenant ? 'tenant' : 'owner') + '_phone_2']].filter(Boolean).join(', '), tenant && u.lease_end && 'สิ้นสุดสัญญาเช่า ' + u.lease_end].filter(Boolean).join(' · ');
+    out.push({ kind: 'tag_person', text: 'บนป้าย: ' + onTag, room: t.room_no || '', serial: t.serial, move: !!u, inRoom: (u ? who + 'ในห้อง: ' : '') + inRoom });
+  });
   plateRows(data).forEach(r => { if (r.kind === 'hist' && r.now) add('plate_on_tag', 'ทะเบียน ' + plateText(r) + ' ในประวัติ (' + r.plate_state + ') ตอนนี้อยู่บนป้าย ' + r.now.serial, r.room_no, r.now.serial); });
   return out;
 }
-function FixTab({ rows, openUnit, unitOf }) {
+// ย้ายไปที่ห้อง (field clean-up step 3): one ป้าย at a time, or all of them. The script fills only empty boxes of the
+// room and keeps anything else in the room's หมายเหตุ, so nothing on the room is replaced.
+async function moveTagPeople(list, reload, setMsg) {
+  const many = list.length > 1;
+  const a = await ask({ title: many ? 'ย้ายข้อมูลบนป้าย ' + list.length + ' ใบไปที่ห้อง?' : 'ย้ายข้อมูลบนป้าย ' + list[0].serial + ' ไปที่ห้อง?', ok: many ? 'ย้ายทั้งหมด' : 'ย้ายไปที่ห้อง',
+    body: html`<p>ข้อมูลในห้องที่มีอยู่แล้วจะไม่ถูกแทนที่ ถ้าเป็นคนเดียวกับในห้อง ระบบเติมเฉพาะช่องที่ว่าง ถ้าเป็นคนละคน หรือวันที่ไม่ตรงกัน ระบบเก็บสิ่งที่อยู่บนป้ายไว้ในหมายเหตุของห้อง</p>
+      <p>จากนั้นช่องชื่อ เบอร์ LINE และวันสิ้นสุดสัญญาเช่าบนป้ายจะว่าง ทั้งหน้านี้และโทรศัพท์ รปภ. ใช้ข้อมูลของห้องอยู่แล้ว</p>` });
+  if (!a.ok) return;
+  const done = [], bad = [];
+  for (const r of list) { const j = await call({ action: 'moveTagPerson', serial: r.serial }); (j.ok ? done : bad).push(j.ok ? r.serial : r.serial + ' ' + errText(j.error, j)); }
+  setMsg(bad.length ? { bad: true, text: 'ย้ายไม่สำเร็จ: ' + bad.join(', ') + (done.length ? ' (ย้ายแล้ว ' + done.join(', ') + ')' : '') } : { text: 'ย้ายข้อมูลบนป้าย ' + done.join(', ') + ' ไปที่ห้องแล้ว' });
+  reload();
+}
+function FixTab({ rows, openUnit, unitOf, ro, reload }) {
+  const [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
+  const move = async list => { setBusy(true); try { await moveTagPeople(list, reload, setMsg); } finally { setBusy(false); } };
   return html`<div class="card" data-fix-list>
-    <p class="small">รายการนี้แสดงเท่านั้น แก้ได้โดยเปิดห้องแล้วแก้ข้อมูลห้องหรือป้าย เมื่อแก้แล้วรายการจะหายไปเอง</p>
+    <p class="small">แก้ได้โดยเปิดห้องแล้วแก้ข้อมูลห้องหรือป้าย เมื่อแก้แล้วรายการจะหายไปเอง</p>
+    ${msg && html`<div class=${'msg ' + (msg.bad ? 'bad' : 'ok')} data-fix-msg>${msg.text}</div>`}
     ${!rows.length && html`<p>ไม่มีข้อมูลที่ต้องแก้</p>`}
-    ${FIX_KINDS.map(([k, title]) => { const list = rows.filter(r => r.kind === k); return list.length ? html`<div key=${k} data-fix-group=${k}>
+    ${FIX_KINDS.map(([k, title]) => { const list = rows.filter(r => r.kind === k), movable = list.filter(r => r.move); return list.length ? html`<div key=${k} data-fix-group=${k}>
       <h3 style="margin:14px 0 6px"><span class="pill warn">${list.length}</span> ${title}</h3>
+      ${k === 'tag_person' && html`<p class="small">ชื่อและเบอร์ของผู้ใช้ป้ายมาจากข้อมูลห้องเท่านั้น ข้อมูลที่ยังอยู่บนป้ายเหล่านี้เป็นของเดิม ย้ายไปเก็บที่ห้องได้ ข้อมูลในห้องจะไม่ถูกแทนที่</p>
+        ${!ro && movable.length > 1 && html`<p><button class="primary" disabled=${busy} data-move-all onClick=${() => move(movable)}>ย้ายทั้งหมดไปที่ห้อง (${movable.length})</button></p>`}`}
       <div class="list"><table><tr><th>ต้องแก้อะไร</th><th>ห้อง</th><th>ป้าย</th><th></th></tr>
-        ${list.map((r, i) => html`<tr key=${i} data-fix=${k}><td>${r.text}</td><td class="nowrap">${r.room ? unitLabel(unitOf[r.room], r.room) : '—'}</td><td class="mono">${r.serial || ''}</td>
-          <td>${r.room && unitOf[r.room] ? html`<button onClick=${() => openUnit(r.room)}>เปิดห้อง</button>` : ''}</td></tr>`)}
+        ${list.map((r, i) => html`<tr key=${i} data-fix=${k}><td>${r.text}${r.inRoom ? html`<div class="small">${r.inRoom}</div>` : ''}</td><td class="nowrap">${r.room ? unitLabel(unitOf[r.room], r.room) : '—'}</td><td class="mono">${r.serial || ''}</td>
+          <td class="nowrap">${r.move && !ro ? html`<button disabled=${busy} data-move-person=${r.serial} onClick=${() => move([r])}>ย้ายไปที่ห้อง</button> ` : ''}${r.room && unitOf[r.room] ? html`<button onClick=${() => openUnit(r.room)}>เปิดห้อง</button>` : ''}</td></tr>`)}
       </table></div></div>` : ''; })}
   </div>`;
 }
@@ -2055,7 +2082,7 @@ function Desk({ user, onOut, scriptV }) {
         counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length, money: arrearsUnits }} />`
     : tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} key=${'tags' + jumpN} init=${tagInit} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} issueOr=${ro ? null : () => setOr(true)} />`
-    : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} ro=${ro || !portal} reload=${load} />`
     : tab === 'day' ? html`<${DayTab} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
     : tab === 'ending' ? html`<${EndingTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
