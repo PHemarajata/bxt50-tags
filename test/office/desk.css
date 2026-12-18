@@ -167,3 +167,49 @@ button.link-btn { background: transparent; border-color: transparent; color: #5B
 .date-th { display: block; margin-top: 2px; }
 label.f input[type="date"] { min-width: 150px; }
 .add-item-tab { margin-bottom: 10px; }
+/* Home page (test build 65, P, 18 Dec 2026): one big search, the งานวันนี้ figures, big job buttons in five groups,
+   and the step forms for the four common jobs. */
+.nav-top { padding-bottom: 2px; }
+.nav-item.nav-home { font-weight: 700; }
+.home { max-width: 1180px; }
+.home-search input[data-home-search] { font-size: 20px; padding: 12px 16px; border-width: 2px; border-color: #0C2340; border-radius: 8px; }
+.home-h { font-size: 13px; font-weight: 700; letter-spacing: .06em; color: #8A6A4A; margin: 18px 0 8px; }
+.home .overview { margin-bottom: 4px; }
+.home-btns { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.home-group.office .home-btns { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.home-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 12px 14px; min-height: 74px; border-radius: 8px; border: 1px solid rgba(12,35,64,.22); background: #fff; box-shadow: 0 1px 2px rgba(12,35,64,.06); }
+.home-btn b { font-size: 16px; color: #0C2340; }
+.home-btn span { font-size: 12px; color: #5B6B85; font-weight: 400; }
+.home-btn .count { font-size: 13px; color: #B5541A; font-weight: 800; margin-left: 4px; }
+.home-btn:hover:not(:disabled) { border-color: #E8762B; box-shadow: 0 2px 6px rgba(12,35,64,.12); }
+.home-group.office .home-btn { min-height: 86px; }
+.home-group.office .home-btn b { font-size: 17px; }
+.home-btn.big { grid-column: span 2; min-height: 104px; border-left: 5px solid var(--color-orange-500, #E8762B); }
+.home-btn.big b { font-size: 21px; }
+.unit-hits { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 420px; overflow: auto; }
+.unit-hit { display: grid; grid-template-columns: 170px minmax(120px, auto) 1fr; gap: 8px; align-items: center; text-align: left; padding: 8px 12px; border-radius: 6px; }
+.unit-hit b { font-size: 15px; } .unit-hit.on { border-color: #E8762B; background: #FFF6EE; }
+.unit-hit:hover { background: #F2F5FA; }
+.wiz { max-width: 900px; }
+.wiz-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.wiz-head h2 { font-size: 19px; margin: 0; }
+.wiz-steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 0; counter-reset: st; }
+.wiz-steps li { counter-increment: st; font-size: 12px; color: #8592A6; padding: 2px 8px; border-radius: 99px; background: #F0F2F6; }
+.wiz-steps li::before { content: counter(st) ". "; }
+.wiz-steps li.on { background: #0C2340; color: #fff; font-weight: 700; } .wiz-steps li.past { color: #145A2B; background: #E4F4E8; }
+.wiz-body, .wiz-done { min-height: 160px; padding: 6px 0; }
+.wiz-actions button { font-size: 15px; padding: 8px 16px; }
+.wiz-sentence { font-size: 17px; line-height: 1.6; background: #F8F9FB; border-left: 4px solid #E8762B; padding: 12px 14px; border-radius: 4px; }
+.choice { display: flex; flex-wrap: wrap; gap: 10px; }
+.choice-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 200px; padding: 12px 16px; border-radius: 8px; text-align: left; }
+.choice-btn b { font-size: 16px; } .choice-btn.on { border: 2px solid #E8762B; background: #FFF6EE; }
+.big-serial { font-size: 34px; font-weight: 800; color: #0C2340; margin: 8px 0 2px; letter-spacing: .04em; }
+.unit-sum { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; padding: 10px 12px; border: 1px solid rgba(12,35,64,.14); border-radius: 6px; background: #FAFBFC; }
+.unit-sum > b { font-size: 16px; }
+.owner-fix { margin-top: 10px; padding: 10px 12px; border: 1px dashed #9A5B00; border-radius: 6px; background: #FFFBEF; }
+.plate-check { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid rgba(12,35,64,.18); border-radius: 6px; margin-bottom: 10px; width: max-content; }
+.plate-check b { font-size: 26px; font-family: var(--font-mono, 'JetBrains Mono'), monospace; }
+label.tick { font-size: 15px; margin: 8px 0; } label.tick input { width: 18px; height: 18px; }
+.job-hint { background: #FFF3DC; color: #5A3600; border-left: 4px solid #9A5B00; padding: 8px 12px; border-radius: 4px; margin-bottom: 10px; font-weight: 600; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.job-hint .link-btn { margin-left: auto; }
+.job-hint-text { font-weight: 600; color: #5A3600; }
