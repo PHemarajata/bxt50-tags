@@ -1,38 +1,41 @@
 // Home page of the office portal (P, 18 Dec 2026: "a home page with big buttons that lead to related workflows/tasks").
 // The portal opens here after sign-in. On it: one search box (room, house number, plate, ป้าย number or name), the
-// งานวันนี้ figures (the overview strip, moved here from the top of every page), and big buttons in five groups by
-// what starts the job (review section 5).
-// Four jobs have their own step forms: ออกป้ายใหม่ (P1), มอบป้ายที่รอรับ (P2), ผู้เช่าย้ายเข้า (P3) and
-// ค้างชำระ / ชำระแล้ว (P6). They save with the same script actions and keep every check the unit page has
-// (plate needed unless ป้ายแดง, plate warnings, tenant ป้าย end with the lease, the confirm on ค่าส่วนกลาง).
-// The other buttons open the page that does the job, some through a unit picker and a one-line hint over the unit.
-// desk.js passes in its own helpers, as with office/photos.js, so the sign-in, the PIN and the confirm box stay there.
-// The committee sees the page, the search and the figures. The step forms and the other office jobs are office only.
-const { useState, useMemo } = React;
+// big buttons for the jobs of people who come to the office, the งานวันนี้ figures that ask for action, then the other
+// pages as small buttons.
+// Every job is a step form (P, 18 Dec 2026, after build 65: "no save button, we don't have province info, forms are
+// confusing with the one line, what do we put in the box?"). One question per screen, each box says what to type
+// with an example under it, and the last screen says in one sentence what will be saved and what the guard will see,
+// with one big save button. No province anywhere in the step forms, the office does not have it.
+// The forms save with the same script actions as the unit page (updateUnit, updateTag, savePlate, saveOpenItem) and
+// keep every check it has: plate needed unless ป้ายแดง (A6), plate warnings, tenant ป้าย end with the lease (A8),
+// the ค่าส่วนกลาง step said in plain words (A10), and the script's own order (a ป้าย out of use before the unit changes).
+// desk.js passes in its own helpers, as with office/photos.js, and owns the navigation (Back, history, the PIN box).
+// The committee sees the page, the search and the figures. The job buttons are office only.
+const { useState, useMemo, useEffect } = React;
 
 const norm = s => String(s || '').toLowerCase().replace(/[\s·\-.]/g, '');
 const phoneOk = p => /^0\d{8,9}$/.test(String(p || '').replace(/\D/g, ''));
 const lettersOk = s => /^\d?[ก-ฮ]{1,3}$/.test(String(s || '').replace(/\s/g, ''));
 const numberOk = s => /^\d{1,4}$/.test(String(s || '').trim());
+const filled = v => String(v || '').trim() !== '';
 // Statuses the guard phone treats as off the car (app/registry.js), the rest of a unit in arrears read ระงับสิทธิ์จอด.
 const ON_CAR_OFF = ['', 'ยังไม่ออก', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'];
+const onCar = t => ON_CAR_OFF.indexOf(String(t.tag_status || '').trim()) < 0;
 const PAID = 'ชำระปกติ';
+const CHASE = 'ตามคืนป้าย';
+const addNote = (old, line, sep) => [String(old || '').trim(), line].filter(Boolean).join(sep);
 
-// One-line hints over the unit for the jobs that have no step form yet. Each names the box to change.
-export const JOB_HINTS = {
-  renew: ['ต่อสัญญาเช่า', 'แก้วันสิ้นสุดสัญญาเช่า แล้วกดบันทึกข้อมูลห้อง ระบบจะถามเรื่องวันหมดอายุป้ายผู้เช่า'],
-  moveout: ['ผู้เช่าย้ายออก', 'เปลี่ยนสถานะป้ายผู้เช่า (CR หรือ MR) เป็น "คืนแล้ว" แล้วกดบันทึกป้าย จากนั้นเปลี่ยนผู้อยู่อาศัยเป็นเจ้าของร่วม แล้วกดบันทึกข้อมูลห้อง'],
-  car: ['เปลี่ยนรถ', 'แก้หมวดอักษร เลขทะเบียน จังหวัด และสี ในกรอบป้าย แล้วกดบันทึกป้าย ทะเบียนเดิมจะเก็บไว้ในประวัติให้เอง'],
-  lost: ['ป้ายหาย', 'เปลี่ยนสถานะป้ายที่หายเป็น "สูญหาย" แล้วกดบันทึกป้าย ถ้าจะออกป้ายใหม่ ใช้ "+ ออกป้ายใหม่ให้ห้องนี้" ด้านล่าง'],
-  return: ['คืนป้าย', 'เปลี่ยนสถานะป้ายเป็น "คืนแล้ว" (หรือ "ยกเลิก" ถ้าไม่ได้ป้ายคืน) แล้วกดบันทึกป้าย'],
-  sold: ['ขายห้อง', 'ป้ายของเจ้าของเดิมเปลี่ยนสถานะเป็น "คืนแล้ว" ก่อน แล้วแก้ชื่อและเบอร์เจ้าของร่วมเป็นเจ้าของใหม่ กดบันทึกข้อมูลห้อง'],
-  wrong: ['แก้รายการที่บันทึกผิด', 'ป้ายที่ลงผิดห้อง ใช้ "ย้ายไปห้อง…" ข้างปุ่มบันทึกป้าย ห้องที่บันทึกซ้ำหรือผิด ใช้ "ลบห้องนี้" ท้ายหน้าห้อง (กู้คืนได้จากรายการที่ลบ)'],
-};
+// Job names, for the buttons and the breadcrumb.
+export const JOB_TITLES = { issue: 'ออกป้ายใหม่', handover: 'มอบป้ายที่รอรับ', movein: 'ผู้เช่าย้ายเข้า', renew: 'ต่อสัญญาเช่า', moveout: 'ผู้เช่าย้ายออก',
+  car: 'เปลี่ยนรถ', lost: 'ป้ายหาย', return: 'คืนป้าย', sold: 'ขายห้อง', arrears: 'ค้างชำระ', paid: 'ชำระแล้ว' };
 
 export function makeHome(h) {
-  const { html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
-    phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear } = h;
+  const { html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, held, type, TYPE_TH, pillCls,
+    phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear, cleanLetters, cleanNumber } = h;
   const yearEnd = () => '31 ธ.ค. ' + String(+(tagYear || 2570)).slice(2);
+  const tagsOf = (data, room) => room ? data.tags.filter(x => x.room_no === room).sort((a, b) => (held(b) - held(a)) || a.serial.localeCompare(b.serial)) : [];
+  const plateOf = t => [t.plate_letters, t.plate_number].filter(Boolean).join(' ') || (t.plate_temporary === 'ใช่' ? 'ป้ายแดง' : 'ยังไม่มีทะเบียน');
+  const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 
   // What the guard phone shows for a ป้าย, the same order as app/registry.js and app/logic.js (status()).
   function guardSees(t, u, st) {
@@ -43,9 +46,8 @@ export function makeHome(h) {
     if (st === 'สูญหาย') return 'แจ้งหาย';
     if (st === 'ยกเลิก') return 'ยกเลิกแล้ว';
     if (st === 'คืนแล้ว') return 'คืนป้ายแล้ว';
-    const now = new Date(); now.setHours(0, 0, 0, 0);
     const exp = phoneDate(t.expiry_date) || new Date(+(tagYear || 2570) - 543, 11, 31);
-    const days = Math.round((exp - now) / 86400000);
+    const days = Math.round((exp - midnight()) / 86400000);
     return days < 0 ? 'ป้ายหมดอายุ' : days <= 30 ? 'ป้ายใกล้หมดอายุ' : 'ป้ายใช้ได้';
   }
 
@@ -78,33 +80,52 @@ export function makeHome(h) {
         <span class="small">${ownerName(u) || 'ไม่มีชื่อเจ้าของ'}${u.resident_type === TENANT ? ' · ผู้เช่า ' + (tenantName(u) || '—') : ''}${u.common_fee_status === ARREARS ? ' · ค้างชำระค่าส่วนกลาง' : ''}</span></button>`)}
       ${rows.length > max ? html`<div class="small">และอีก ${rows.length - max} ห้อง พิมพ์ให้ละเอียดขึ้น</div>` : ''}</div>`;
   }
-  // Unit picker used by the step forms and the hint jobs.
-  function UnitPick({ data, room, onPick, keep, note }) {
+
+  // ── Pieces of a step screen ──
+  // A box with a label that says what to type, and an example under it.
+  const Box = ({ label, eg, k, f, set, mono, clean, w, attr }) => html`<label class=${'f box ' + (w || '')}>${label}<input class=${mono ? 'mono' : ''} value=${f[k] ?? ''} ...${attr ? { [attr]: '' } : {}}
+      onChange=${e => set({ ...f, [k]: clean ? clean(e.target.value) : e.target.value })} />${eg ? html`<span class="eg">${eg}</span>` : ''}</label>`;
+  const Eg = ({ children }) => html`<p class="eg">${children}</p>`;
+  // The unit search in every step form: "ห้องไหน?" with the example line, then the results.
+  function UnitPick({ data, room, onPick, keep, none }) {
     const [q, setQ] = useState('');
     const rows = useMemo(() => searchUnits(data, q, keep), [data, q]);
     return html`<div class="unit-pick">
-      <label class="f">ค้นหาห้อง (เลขห้อง บ้านเลขที่ ทะเบียนรถ เลขป้าย หรือชื่อ)<input data-unit-pick-q value=${q} autofocus onChange=${e => setQ(e.target.value)} placeholder="เช่น 303 หรือ 3/34" /></label>
-      ${note ? html`<p class="small">${note}</p>` : ''}
-      ${q.trim() ? rows.length ? html`<${UnitHits} rows=${rows} sel=${room} attr="data-unit-pick" onPick=${onPick} />` : html`<p class="small">ไม่พบห้องที่ตรงกับ "${q}"</p>` : ''}
+      <label class="f box ask-label">ห้องไหน?<input data-unit-pick-q value=${q} autofocus onChange=${e => setQ(e.target.value)} />
+        <span class="eg">พิมพ์เลขห้อง เช่น 303 หรือบ้านเลขที่ เช่น 3/34</span></label>
+      ${q.trim() ? rows.length ? html`<${UnitHits} rows=${rows} sel=${room} attr="data-unit-pick" onPick=${r => { setQ(''); onPick(r); }} />`
+        : html`<p class="small" data-unit-pick-none>${none || 'ไม่พบห้องที่ตรงกับ'} "${q}"</p>` : ''}
     </div>`;
   }
+  const UnitCard = ({ u, tags, children }) => html`<div class="unit-sum" data-unit-sum=${u.room_no}><b>${unitLabel(u)}</b>
+    <span class="small">${ownerName(u) || 'ไม่มีชื่อเจ้าของ'} · ${u.resident_type || 'ยังไม่ระบุผู้อยู่อาศัย'}${u.resident_type === TENANT && tenantName(u) ? ' (' + tenantName(u) + ')' : ''}</span>
+    <span>${tags.filter(held).map(t => html`<span class=${pillCls(t)}>${t.serial} ${t.tag_status}</span>`)}${!tags.some(held) ? html`<span class="small">ไม่มีป้ายที่ใช้อยู่</span>` : ''}</span>${children}</div>`;
+  const Choice = ({ value, set, opts, attr }) => html`<div class="choice">${opts.map(([v, label, sub, off]) => html`<button type="button" key=${v} class=${'choice-btn' + (value === v ? ' on' : '')} ...${{ [attr]: v }}
+    aria-pressed=${value === v ? 'true' : 'false'} disabled=${!!off} onClick=${() => set(v)}><b>${label}</b>${sub ? html`<span class="small">${sub}</span>` : ''}</button>`)}</div>`;
+  const Sentence = ({ children }) => html`<p class="wiz-sentence" data-wiz-sentence>${children}</p>`;
+  const TagPick = ({ tags, serial, set }) => html`<${Choice} value=${serial} set=${set} attr="data-wiz-tag"
+    opts=${tags.map(t => [t.serial, t.serial, plateOf(t) + ' · ' + t.tag_status])} />`;
 
-  // ── Step form shell: step names on top, Back and Next, the last step is the confirm screen with one save button. ──
-  function Steps({ id, title, labels, at, setAt, canNext, why, body, save, saveLabel, busy, msg, close, done, danger }) {
-    const last = at === labels.length - 1;
+  // ── Step form shell: title, step dots, the one question, Back and Next. The last step has the one big save button. ──
+  // list: [{ id, label, q, body, why }]. why says in a light grey line why Next waits, and keeps Next off.
+  function Steps({ id, title, list, nav, save, saveLabel, busy, msg, done, danger }) {
+    const at = Math.max(0, Math.min(nav.at, list.length - 1)), s = list[at], last = at === list.length - 1;
+    useEffect(() => { if (done && nav.finished) nav.finished(); }, [!!done]);
     return html`<div class="card wiz" data-wizard=${id}>
       <div class="wiz-head"><h2>${title}</h2>
-        <ol class="wiz-steps">${labels.map((l, i) => html`<li key=${i} class=${i === at ? 'on' : i < at ? 'past' : ''}>${l}</li>`)}</ol></div>
-      ${done ? html`<div class="wiz-done" data-wiz-done>${done}</div>` : html`<div class="wiz-body" data-wiz-step=${at}>${body}</div>`}
+        ${done ? '' : html`<ol class="wiz-dots" aria-label=${'ขั้นที่ ' + (at + 1) + ' จาก ' + list.length}>${list.map((x, i) => html`<li key=${i} class=${i === at ? 'on' : i < at ? 'past' : ''} title=${x.label}></li>`)}</ol>
+          <span class="small wiz-count">ขั้นที่ ${at + 1} จาก ${list.length}</span>`}</div>
+      ${done ? html`<div class="wiz-done" data-wiz-done>${done}</div>` : html`<div class="wiz-body" data-wiz-step=${at} data-wiz-id=${s.id}>
+        ${s.q ? html`<h3 class="ask-q" data-ask-q>${s.q}</h3>` : ''}${s.body}</div>`}
+      ${!done && s.why ? html`<p class="wiz-why" data-wiz-why>${s.why}</p>` : ''}
       <${Msg} m=${msg} />
       <div class="actions wiz-actions">
-        ${done ? html`<button class="primary" data-wiz-home onClick=${() => close(true)}>กลับหน้าแรก</button>` : html`
-          <button data-wiz-cancel disabled=${busy} onClick=${() => close(false)}>ยกเลิก</button><span class="sp"></span>
-          ${at > 0 ? html`<button data-wiz-back disabled=${busy} onClick=${() => setAt(at - 1)}>ย้อนกลับ</button>` : ''}
-          ${last ? html`<button class=${danger ? 'danger' : 'accent'} data-wiz-save disabled=${busy || !canNext} onClick=${save}>${busy ? 'กำลังบันทึก…' : saveLabel}</button>`
-            : html`<button class="primary" data-wiz-next disabled=${!canNext} onClick=${() => setAt(at + 1)}>ถัดไป</button>`}`}
+        ${done ? html`<button class="primary" data-wiz-home onClick=${() => nav.close(true)}>กลับหน้าแรก</button>` : html`
+          <button data-wiz-back disabled=${busy} onClick=${() => nav.back()}>← ย้อนกลับ</button>
+          <button class="link-btn" data-wiz-cancel disabled=${busy} onClick=${() => nav.close(false)}>ยกเลิก</button><span class="sp"></span>
+          ${last ? html`<button class=${'big-save ' + (danger ? 'danger' : 'accent')} data-wiz-save disabled=${busy || !!s.why} onClick=${save}>${busy ? 'กำลังบันทึก…' : saveLabel}</button>`
+            : html`<button class="primary" data-wiz-next disabled=${!!s.why} onClick=${() => nav.next(at + 1)}>ถัดไป →</button>`}`}
       </div>
-      ${!done && why ? html`<div class="small warn-text" data-wiz-why>${why}</div>` : ''}
     </div>`;
   }
   // Runs saves one after another and stops at the first refusal. Returns true when all went through.
@@ -115,162 +136,158 @@ export function makeHome(h) {
     }
     return true;
   }
-  const Choice = ({ value, set, opts, attr }) => html`<div class="choice">${opts.map(([v, label, sub]) => html`<button type="button" key=${v} class=${'choice-btn' + (value === v ? ' on' : '')} ...${{ [attr]: v }} aria-pressed=${value === v ? 'true' : 'false'} onClick=${() => set(v)}>
-    <b>${label}</b>${sub ? html`<span class="small">${sub}</span>` : ''}</button>`)}</div>`;
-  const Sentence = ({ children }) => html`<p class="wiz-sentence" data-wiz-sentence>${children}</p>`;
-
-  // Missing owner name or phone, filled in the step form (the script refuses a unit save without the owner's name).
-  const ownerNeeds = (u, phone) => {
-    const has = k => String(u[k] || '').trim() !== '';
-    return { name: !has('owner_company') && !(has('owner_first_name') && has('owner_last_name')), phone: phone && !has('owner_phone') };
-  };
-  function OwnerFix({ need, f, setF }) {
-    if (!need.name && !need.phone) return null;
-    const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${f} set=${setF} ...${o} />`;
-    return html`<div class="owner-fix" data-owner-fix><b>เติมข้อมูลเจ้าของร่วมที่ยังขาด</b>
-      <div class="grid">${need.name ? html`${F('ชื่อเจ้าของ', 'owner_first_name')} ${F('นามสกุลเจ้าของ', 'owner_last_name')}` : ''}
-        ${need.phone ? F('โทรศัพท์เจ้าของ', 'owner_phone', { mono: true, ph: '081-234-5678' }) : ''}</div></div>`;
+  // A save and its done screen, the same for every job.
+  function useJob(id, dirtyNow) {
+    const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null), [done, setDone] = useState(null);
+    useDirty('wiz:' + id, !!dirtyNow && !done);
+    const run = async (list, reload, doneBody) => {
+      setBusy(true); setMsg(null);
+      const ok = await runAll(list, setMsg);
+      await reload(); setBusy(false);
+      if (ok) setDone(doneBody);
+      return ok;
+    };
+    return { busy, msg, done, run, setMsg };
   }
-  const ownerFixOk = (need, f) => (!need.name || (String(f.owner_first_name || '').trim() && String(f.owner_last_name || '').trim())) && (!need.phone || phoneOk(f.owner_phone));
+  const Done = ({ say, room, u, openUnit, children }) => html`<${Sentence}>บันทึกแล้ว: ${say}</${Sentence}>${children}
+    <button data-wiz-open onClick=${() => openUnit(room)}>เปิด ${unitLabel(u, room)}</button>`;
+
+  // Missing owner name or phone, asked on its own screen (the script refuses a unit save without the owner's name,
+  // and a unit whose tenant has a car without the owner's phone).
+  const ownerNeeds = (u, phone) => ({ name: !filled(u.owner_company) && !(filled(u.owner_first_name) && filled(u.owner_last_name)), phone: !!phone && !filled(u.owner_phone) });
+  const ownerFixOk = (need, f) => (!need.name || (filled(f.owner_first_name) && filled(f.owner_last_name))) && (!need.phone || phoneOk(f.owner_phone));
   const ownerFixFields = (need, f) => Object.assign({}, need.name ? { owner_first_name: f.owner_first_name.trim(), owner_last_name: f.owner_last_name.trim() } : {}, need.phone ? { owner_phone: f.owner_phone } : {});
-  const UnitCard = ({ u, tags, children }) => html`<div class="unit-sum" data-unit-sum=${u.room_no}><b>${unitLabel(u)}</b>
-    <span class="small">${ownerName(u) || 'ไม่มีชื่อเจ้าของ'} · ${u.resident_type || 'ยังไม่ระบุผู้อยู่อาศัย'}${u.resident_type === TENANT && tenantName(u) ? ' (' + tenantName(u) + ')' : ''}</span>
-    <span>${tags.filter(held).map(t => html`<span class=${pillCls(t)}>${t.serial} ${t.tag_status}</span>`)}${!tags.some(held) ? html`<span class="small">ไม่มีป้ายที่ใช้อยู่</span>` : ''}</span>${children}</div>`;
+  const ownerStep = (need, f, setF) => ({ id: 'owner', label: 'เจ้าของร่วม',
+    q: need.name && need.phone ? 'ชื่อและเบอร์โทรของเจ้าของร่วม?' : need.name ? 'ชื่อเจ้าของร่วม?' : 'เบอร์โทรของเจ้าของร่วม?',
+    body: html`<div data-owner-fix><p class="small">ห้องนี้ยังไม่มีข้อมูลนี้ ต้องมีก่อนจึงบันทึกได้</p><div class="ask-row">
+      ${need.name ? html`<${Box} label="ชื่อเจ้าของ" eg="เช่น สมชาย" k="owner_first_name" f=${f} set=${setF} /><${Box} label="นามสกุลเจ้าของ" eg="เช่น ใจดี" k="owner_last_name" f=${f} set=${setF} />` : ''}
+      ${need.phone ? html`<${Box} label="โทรศัพท์เจ้าของ" eg="ตัวเลข 9 หรือ 10 หลัก เช่น 0812345678" k="owner_phone" f=${f} set=${setF} mono=${true} />` : ''}</div></div>`,
+    why: ownerFixOk(need, f) ? '' : need.phone && filled(f.owner_phone) && !phoneOk(f.owner_phone) ? 'เบอร์โทรต้องขึ้นต้นด้วย 0 และมี 9 หรือ 10 หลัก' : 'ใส่ให้ครบทุกช่อง' });
+  const blankOwner = { owner_first_name: '', owner_last_name: '', owner_phone: '' };
 
-  // Vehicle, ป้าย number, plate, colour and status, shared by ออกป้ายใหม่ and ผู้เช่าย้ายเข้า.
-  const blankTag = () => ({ kind: '', serial: '', plate_letters: '', plate_number: '', plate_province: 'กรุงเทพมหานคร', plate_temporary: '', colour: '', make: '', tag_status: '' });
+  // Vehicle, ป้าย number, plate, colour and status, shared by the jobs that issue a ป้าย.
+  const blankTag = () => ({ kind: '', serial: '', plate_letters: '', plate_number: '', plate_temporary: '', colour: '', tag_status: '' });
   const freeOf = (data, pfx) => data.tags.filter(t => !t.room_no && !held(t) && type(t) === pfx).map(t => t.serial).sort();
-  function KindStep({ data, side, t, setT }) {
-    const pfx = k => k + (side === OWNER ? 'O' : 'R');
-    const pick = k => { const free = freeOf(data, pfx(k)); setT({ ...t, kind: k, serial: free[0] || '' }); };
-    const free = t.kind ? freeOf(data, pfx(t.kind)) : [];
-    return html`<div>
-      <${Choice} value=${t.kind} set=${pick} attr="data-wiz-kind" opts=${[['C', 'รถยนต์', TYPE_TH[pfx('C')]], ['M', 'จักรยานยนต์', TYPE_TH[pfx('M')]]]} />
-      ${t.kind ? free.length ? html`<label class="f" style="margin-top:10px;max-width:320px">เลขป้ายที่จะให้ (หยิบป้ายที่พิมพ์เลขนี้)
-          <select data-wiz-serial value=${t.serial} onChange=${e => setT({ ...t, serial: e.target.value })}>${free.map(x => html`<option value=${x}>${x}</option>`)}</select></label>
-          <div class="big-serial mono" data-wiz-serial-big>${t.serial}</div>`
-        : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${pfx(t.kind)} ว่าง เพิ่มเลขป้ายว่างได้ที่หน้าแรก ปุ่ม "เพิ่มเลขป้าย"</p>` : ''}
-    </div>`;
-  }
-  const plateIn = t => !!(String(t.plate_letters).trim() && String(t.plate_number).trim());
+  const SerialBig = ({ data, pfx, t, setT }) => {
+    const free = freeOf(data, pfx);
+    return free.length ? html`<div class="serial-box"><span class="small">หยิบป้ายที่พิมพ์เลขนี้</span><div class="big-serial mono" data-wiz-serial-big>${t.serial}</div>
+        ${free.length > 1 ? html`<label class="f serial-pick">หรือเลือกเลขอื่น<select data-wiz-serial value=${t.serial} onChange=${e => setT({ ...t, serial: e.target.value })}>${free.map(x => html`<option value=${x}>${x}</option>`)}</select></label>`
+          : html`<input type="hidden" data-wiz-serial value=${t.serial} />`}</div>`
+      : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${pfx} ว่าง เพิ่มเลขป้ายได้ที่หน้าแรก ปุ่ม "เพิ่มเลขป้าย"</p>`;
+  };
+  const plateIn = t => filled(t.plate_letters) && filled(t.plate_number);
   const red = t => t.plate_temporary === 'ใช่';
   // A plate is needed unless the car still has a red plate (review A6). Format checked here so the script does not refuse late.
-  const plateWhy = t => red(t) && !String(t.plate_letters).trim() && !String(t.plate_number).trim() ? ''
-    : !plateIn(t) ? 'ใส่หมวดอักษรและเลขทะเบียน ถ้ารถยังใช้ป้ายแดง ให้ติ๊ก "รถยังใช้ป้ายแดง"'
-    : !lettersOk(t.plate_letters) ? 'หมวดอักษรไม่ถูกต้อง (เช่น 1กข หรือ กข)' : !numberOk(t.plate_number) ? 'เลขทะเบียนต้องเป็นตัวเลข 1 ถึง 4 หลัก' : '';
-  function PlateStep({ t, setT, warn }) {
-    const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${t} set=${setT} ...${o} />`;
-    return html`<div><div class="grid">
-      ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })} ${F('จังหวัด', 'plate_province', { w: 'w2' })}
-      <label class="f"><span>ป้ายแดง (ยังไม่มีทะเบียน)</span><span><input type="checkbox" data-wiz-red checked=${red(t)} onChange=${e => setT({ ...t, plate_temporary: e.target.checked ? 'ใช่' : '' })} style="width:auto" /> รถยังใช้ป้ายแดง</span></label>
-    </div><${PlateWarn} w=${warn} /></div>`;
+  const plateWhy = t => red(t) && !filled(t.plate_letters) && !filled(t.plate_number) ? ''
+    : !plateIn(t) ? 'ใส่หมวดอักษรและเลขทะเบียน ถ้ารถยังไม่มีทะเบียน ให้ติ๊ก "รถยังใช้ป้ายแดง"'
+    : !lettersOk(t.plate_letters) ? 'หมวดอักษรไม่ถูกต้อง ใส่ตัวเลขได้ 1 ตัว ตามด้วยอักษรไทย 1 ถึง 3 ตัว เช่น 1กข' : !numberOk(t.plate_number) ? 'เลขทะเบียนต้องเป็นตัวเลข 1 ถึง 4 หลัก' : '';
+  function PlateBoxes({ t, setT, warn }) {
+    return html`<div><div class="ask-row">
+      <${Box} label="หมวดอักษร" eg="เช่น 1กข หรือ กข" k="plate_letters" f=${t} set=${setT} mono=${true} clean=${cleanLetters} />
+      <${Box} label="เลขทะเบียน" eg="ตัวเลข 1 ถึง 4 หลัก เช่น 1234" k="plate_number" f=${t} set=${setT} mono=${true} clean=${cleanNumber} /></div>
+      <label class="inline tick"><input type="checkbox" data-wiz-red checked=${red(t)} onChange=${e => setT({ ...t, plate_temporary: e.target.checked ? 'ใช่' : '' })} /> รถยังใช้ป้ายแดง (ยังไม่มีทะเบียน)</label>
+      <${PlateWarn} w=${warn} /></div>`;
   }
-  function StatusStep({ t, setT, u }) {
-    const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${t} set=${setT} ...${o} />`;
-    return html`<div><div class="grid">${F('สีรถ', 'colour', { ph: 'เช่น ขาว' })} ${F('ยี่ห้อ (ถ้ามี)', 'make')}</div>
-      <h3>มอบป้ายแล้วหรือยัง</h3>
-      <${Choice} value=${t.tag_status} set=${v => setT({ ...t, tag_status: v })} attr="data-wiz-status" opts=${[
-        ['ใช้งาน', 'มอบป้ายให้แล้ววันนี้', 'รปภ. สแกนแล้วจะเห็น: ' + guardSees({ expiry_date: '' }, u, 'ใช้งาน')],
-        ['รอรับ', 'ยังไม่ได้มารับ', 'รปภ. สแกนแล้วจะเห็น: รอรับป้าย (ยังจอดไม่ได้)']]} /></div>`;
-  }
+  const plateStep = (t, setT, warn, q) => ({ id: 'plate', label: 'ทะเบียนรถ', q: q || 'ทะเบียนรถคันนี้?', body: html`<${PlateBoxes} t=${t} setT=${setT} warn=${warn} />`, why: plateWhy(t) });
+  const colourStep = (t, setT) => ({ id: 'colour', label: 'สีรถ', q: 'รถสีอะไร?',
+    body: html`<div class="ask-row"><${Box} label="สีรถ" eg="เช่น ขาว ดำ เทา ถ้าไม่ทราบ เว้นว่างได้" k="colour" f=${t} set=${setT} /></div>`, why: '' });
+  const statusStep = (t, setT, u, expiry) => ({ id: 'status', label: 'มอบป้าย', q: 'มอบป้ายให้แล้วหรือยัง?',
+    body: html`<${Choice} value=${t.tag_status} set=${v => setT({ ...t, tag_status: v })} attr="data-wiz-status" opts=${[
+      ['ใช้งาน', 'มอบป้ายให้แล้ววันนี้', 'รปภ. สแกนแล้วจะเห็น: ' + guardSees({ expiry_date: expiry || '' }, u, 'ใช้งาน')],
+      ['รอรับ', 'ยังไม่ได้มารับ', 'รปภ. สแกนแล้วจะเห็น: รอรับป้าย (ยังจอดไม่ได้)']]} />`,
+    why: !t.tag_status ? 'เลือกข้อใดข้อหนึ่ง' : '' });
+  const okStep = (body, extra) => ({ id: 'ok', label: 'ยืนยัน', q: 'ถูกต้องไหม?', body: html`${body}${extra || ''}`, why: '' });
   const tagFields = (u, t, expiry) => {
-    const f = { room_no: u.room_no, address_no: u.address_no, tag_status: t.tag_status, plate_letters: t.plate_letters, plate_number: t.plate_number, plate_province: t.plate_province,
-      make: t.make, model: '', colour: t.colour, issue_date: today(), vehicle_no: '1' };
+    const f = { room_no: u.room_no, address_no: u.address_no, tag_status: t.tag_status, plate_letters: t.plate_letters, plate_number: t.plate_number,
+      colour: t.colour, issue_date: today(), vehicle_no: '1' };
     if (red(t)) f.plate_temporary = 'ใช่';
     if (expiry) f.expiry_date = expiry;
     return f;
   };
-  const plateSay = t => plateIn(t) ? 'ทะเบียน ' + t.plate_letters + ' ' + t.plate_number + (t.plate_province ? ' ' + t.plate_province : '') : 'รถป้ายแดง (ยังไม่มีทะเบียน)';
+  const plateSay = t => plateIn(t) ? 'ทะเบียน ' + t.plate_letters + ' ' + t.plate_number : 'รถป้ายแดง (ยังไม่มีทะเบียน)';
+  const sees = s => html` รปภ. สแกนแล้วจะเห็น: <b>${s}</b>`;
 
-  // ── 1. ออกป้ายใหม่ (P1): owner CO or MO. ──
-  function IssueWiz({ data, unitOf, reload, close, openUnit }) {
-    const [at, setAt] = useState(0), [room, setRoom] = useState(''), [o, setO] = useState({ owner_first_name: '', owner_last_name: '', owner_phone: '' });
-    const [t, setT] = useState(blankTag), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null), [done, setDone] = useState(null);
-    const u = unitOf[room], tags = u ? data.tags.filter(x => x.room_no === room) : [];
+  // ── ออกป้ายใหม่ (P1): owner CO or MO. ──
+  function IssueWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [o, setO] = useState(blankOwner), [t, setT] = useState(blankTag);
+    const u = unitOf[room], tags = tagsOf(data, room);
     const heldOwn = tags.filter(x => held(x) && /^(CO|MO)/.test(x.serial)), heldTen = tags.filter(x => held(x) && /^(CR|MR)/.test(x.serial));
     const need = u ? ownerNeeds(u, true) : {};
     const block = !u ? '' : u.common_fee_status === ARREARS ? 'ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ (หน้าแรก ปุ่ม "ชำระแล้ว")'
       : u.resident_type === TENANT || heldTen.length ? 'ห้องนี้ผู้อยู่อาศัยคือผู้เช่า ป้าย CO และ MO เป็นของเจ้าของร่วม ถ้าผู้เช่ามีรถ ใช้ "ผู้เช่าย้ายเข้า" ถ้าผู้เช่าย้ายออกแล้ว ทำ "ผู้เช่าย้ายออก" ก่อน'
       : heldOwn.length ? 'ห้องนี้มีป้าย ' + heldOwn.map(x => x.serial).join(', ') + ' อยู่แล้ว ห้องหนึ่งลงทะเบียนรถได้ 1 คัน มอเตอร์ไซค์คันที่ 2 ใช้ป้ายส้ม' : '';
-    useDirty('wiz:issue', !!room && !done && !block);
+    const job = useJob('issue', !!room && !block);
     const warn = t.serial ? plateWarnings(t, data, { room_no: room, serial: t.serial }, unitLabel) : [];
     const expiry = yearEnd();
-    const labels = ['ห้อง', 'ประเภทรถและเลขป้าย', 'ทะเบียนรถ', 'สีและการมอบป้าย', 'ยืนยัน'];
-    const why = [!u ? 'เลือกห้องก่อน' : block || (!ownerFixOk(need, o) ? 'เติมชื่อและเบอร์เจ้าของร่วมให้ครบ (เบอร์ขึ้นต้นด้วย 0 มี 9 หรือ 10 หลัก)' : ''),
-      !t.kind ? 'เลือกประเภทรถ' : !t.serial ? 'ไม่มีเลขป้ายว่าง' : '', plateWhy(t), !t.tag_status ? 'เลือกว่ามอบป้ายแล้วหรือยัง' : '', ''][at];
-    const sees = guardSees({ expiry_date: expiry }, u, t.tag_status);
-    const say = u && html`ออกป้าย <b>${t.serial}</b> (${TYPE_TH[type(t)] || ''}) ให้ <b>${unitLabel(u)}</b> ${plateSay(t)} หมดอายุ ${expiry} รปภ. สแกนแล้วจะเห็น: <b>${sees}</b>`;
+    const pfx = t.kind ? t.kind + 'O' : '';
+    const say = u && html`ออกป้าย <b>${t.serial}</b> (${TYPE_TH[pfx] || ''}) ให้ <b>${unitLabel(u)}</b> ${plateSay(t)}${t.colour ? ' สี' + t.colour : ''} หมดอายุ ${expiry}${sees(guardSees({ expiry_date: expiry }, u, t.tag_status))}`;
     const save = async () => {
       if (!(await plateOk(warn))) return;
-      setBusy(true); setMsg(null);
       const fix = Object.assign(ownerFixFields(need, o), u.resident_type ? {} : { resident_type: OWNER });
       const list = [];
       if (Object.keys(fix).length) list.push([{ action: 'updateUnit', room_no: room, fields: fix }, 'บันทึกข้อมูลเจ้าของไม่สำเร็จ ยังไม่ได้ออกป้าย: ']);
       list.push([{ action: 'updateTag', serial: t.serial, fields: tagFields(u, t, expiry) }, 'ออกป้ายไม่สำเร็จ: ']);
-      const ok = await runAll(list, setMsg);
-      await reload(); setBusy(false);
-      if (ok) setDone(html`<${Sentence}>บันทึกแล้ว: ${say}</${Sentence}><button data-wiz-open onClick=${() => openUnit(room)}>เปิด ${unitLabel(u)}</button>`);
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
     };
-    const body = [
-      html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); setMsg(null); }} />
-        ${u && html`<${UnitCard} u=${u} tags=${tags}>${missing(u, tags).length ? html`<span class="pill warn" data-wiz-missing>ยังขาด: ${missing(u, tags).join(', ')}</span>` : ''}<//>
-          ${block ? html`<div class="msg bad" data-wiz-block>${block}</div>` : html`<${OwnerFix} need=${need} f=${o} setF=${setO} />`}`}`,
-      u && html`<${KindStep} data=${data} side=${OWNER} t=${t} setT=${setT} />`,
-      html`<${PlateStep} t=${t} setT=${setT} warn=${warn} />`,
-      html`<${StatusStep} t=${t} setT=${setT} u=${u} />`,
-      u && html`<${Sentence}>${say}</${Sentence}>${Object.keys(ownerFixFields(need, o)).length ? html`<p class="small">บันทึกข้อมูลเจ้าของที่เติมไว้ให้ห้องนี้ด้วย</p>` : ''}`];
-    return html`<${Steps} id="issue" title="ออกป้ายใหม่ (เจ้าของร่วม)" labels=${labels} at=${at} setAt=${setAt} canNext=${!why} why=${why} body=${body[at]} save=${save} saveLabel="ออกป้าย"
-      busy=${busy} msg=${msg} close=${close} done=${done} />`;
+    const pickKind = k => { const free = freeOf(data, k + 'O'); setT({ ...t, kind: k, serial: free[0] || '' }); };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); job.setMsg(null); }} />
+          ${u && html`<${UnitCard} u=${u} tags=${tags} />${block ? html`<div class="msg bad" data-wiz-block>${block}</div>` : ''}`}`,
+        why: !u ? 'เลือกห้องก่อน' : block ? 'ห้องนี้ออกป้ายใหม่ไม่ได้' : '' },
+      ...(u && !block && (need.name || need.phone) ? [ownerStep(need, o, setO)] : []),
+      { id: 'kind', label: 'ประเภทรถ', q: 'รถยนต์หรือจักรยานยนต์?', body: html`<${Choice} value=${t.kind} set=${pickKind} attr="data-wiz-kind" opts=${[['C', 'รถยนต์', 'ป้าย CO'], ['M', 'จักรยานยนต์', 'ป้าย MO']]} />
+          ${t.kind ? html`<${SerialBig} data=${data} pfx=${pfx} t=${t} setT=${setT} />` : ''}`,
+        why: !t.kind ? 'เลือกประเภทรถ' : !t.serial ? 'ไม่มีเลขป้ายว่าง' : '' },
+      plateStep(t, setT, warn), colourStep(t, setT), statusStep(t, setT, u, expiry),
+      okStep(html`<${Sentence}>${say}</${Sentence}>`, Object.keys(ownerFixFields(need, o)).length ? html`<p class="small">บันทึกข้อมูลเจ้าของที่ใส่ไว้ให้ห้องนี้ด้วย</p>` : '')];
+    return html`<${Steps} id="issue" title="ออกป้ายใหม่" list=${list} nav=${nav} save=${save} saveLabel="บันทึก ออกป้าย" ...${job} />`;
   }
 
-  // ── 2. มอบป้ายที่รอรับ (P2): pick the ป้าย, check the plate against the car, set ใช้งาน. ──
-  function HandoverWiz({ data, unitOf, reload, close, openUnit }) {
-    const [at, setAt] = useState(0), [q, setQ] = useState(''), [serial, setSerial] = useState(''), [checked, setChecked] = useState(false);
-    const [t, setT] = useState(blankTag), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null), [done, setDone] = useState(null);
-    useDirty('wiz:handover', !!serial && !done);
+  // ── มอบป้ายที่รอรับ (P2): pick the ป้าย, check the plate against the car, set ใช้งาน. ──
+  function HandoverWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [q, setQ] = useState(''), [serial, setSerial] = useState(''), [checked, setChecked] = useState(false), [t, setT] = useState(blankTag);
+    const job = useJob('handover', !!serial);
     const qn = norm(q).replace(/^ห้อง/, '');
     const waiting = data.tags.filter(x => x.room_no && x.tag_status === 'รอรับ')
       .filter(x => !qn || norm([x.serial, x.plate_letters, x.plate_number, unitLabel(unitOf[x.room_no], x.room_no), x.room_no, ownerName(unitOf[x.room_no] || {}), tenantName(unitOf[x.room_no] || {})].join(' ')).includes(qn))
       .sort((a, b) => a.serial.localeCompare(b.serial));
     const tag = data.tags.find(x => x.serial === serial), u = tag && unitOf[tag.room_no];
-    const noPlate = tag && !(String(tag.plate_letters || '').trim() && String(tag.plate_number || '').trim()) && tag.plate_temporary !== 'ใช่';
+    const noPlate = tag && !(filled(tag.plate_letters) && filled(tag.plate_number)) && tag.plate_temporary !== 'ใช่';
     const warn = noPlate && plateIn(t) ? plateWarnings(t, data, { room_no: tag.room_no, serial }, unitLabel) : [];
-    const why = at === 0 ? 'เลือกป้าย' : noPlate ? plateWhy(t) : !checked ? 'ติ๊กว่าตรวจทะเบียนรถกับป้ายแล้ว' : '';
-    const sees = tag && guardSees(tag, u, 'ใช้งาน');
-    const say = tag && html`มอบป้าย <b>${serial}</b> ให้ <b>${unitLabel(u, tag.room_no)}</b> ${noPlate ? plateSay(t) : 'ทะเบียน ' + [tag.plate_letters, tag.plate_number, tag.plate_province].filter(Boolean).join(' ')} สถานะเปลี่ยนจากรอรับเป็นใช้งาน รปภ. สแกนแล้วจะเห็น: <b>${sees}</b>`;
+    const say = tag && html`มอบป้าย <b>${serial}</b> ให้ <b>${unitLabel(u, tag.room_no)}</b> ${noPlate ? plateSay(t) : 'ทะเบียน ' + plateOf(tag)} สถานะเปลี่ยนจากรอรับเป็นใช้งาน${sees(guardSees(tag, u, 'ใช้งาน'))}`;
     const save = async () => {
       if (!(await plateOk(warn))) return;
-      setBusy(true); setMsg(null);
       const fields = { tag_status: 'ใช้งาน' };
-      if (noPlate) { Object.assign(fields, { plate_letters: t.plate_letters, plate_number: t.plate_number, plate_province: t.plate_province }); if (red(t)) fields.plate_temporary = 'ใช่'; }
-      const ok = await runAll([[{ action: 'updateTag', serial, fields }, 'มอบป้ายไม่สำเร็จ: ']], setMsg);
-      await reload(); setBusy(false);
-      if (ok) setDone(html`<${Sentence}>บันทึกแล้ว: ${say}</${Sentence}><button data-wiz-open onClick=${() => openUnit(tag.room_no)}>เปิด ${unitLabel(u, tag.room_no)}</button>`);
+      if (noPlate) { Object.assign(fields, { plate_letters: t.plate_letters, plate_number: t.plate_number }); if (red(t)) fields.plate_temporary = 'ใช่'; }
+      await job.run([[{ action: 'updateTag', serial, fields }, 'มอบป้ายไม่สำเร็จ: ']], reload, html`<${Done} say=${say} room=${tag.room_no} u=${u} openUnit=${openUnit} />`);
     };
-    const body = at === 0 ? html`<div>
-      <label class="f">ค้นหาป้ายที่รอรับ (เลขป้าย ห้อง บ้านเลขที่ ทะเบียน ชื่อ)<input data-handover-q value=${q} onChange=${e => setQ(e.target.value)} /></label>
-      ${waiting.length ? html`<div class="unit-hits">${waiting.slice(0, 30).map(x => html`<button type="button" key=${x.serial} class="unit-hit" data-handover=${x.serial}
-          onClick=${() => { setSerial(x.serial); setChecked(false); setT(blankTag()); setAt(1); }}>
-          <b class="mono">${x.serial}</b><span>${unitLabel(unitOf[x.room_no], x.room_no)}</span><span class="small">${[x.plate_letters, x.plate_number].filter(Boolean).join(' ') || (x.plate_temporary === 'ใช่' ? 'ป้ายแดง' : 'ยังไม่มีทะเบียน')}${x.colour ? ' · ' + x.colour : ''}</span></button>`)}</div>`
-        : html`<p class="small" data-handover-none>${q ? 'ไม่พบป้ายรอรับที่ตรงกับ "' + q + '"' : 'ไม่มีป้ายที่รอรับ'}</p>`}</div>`
-      : html`<div>
-        ${noPlate ? html`<p class="msg warn" data-handover-noplate>ป้ายนี้ยังไม่มีทะเบียนรถ ใส่ทะเบียนจากรถที่มารับก่อน</p><${PlateStep} t=${t} setT=${setT} warn=${warn} />`
-          : html`<div class="plate-check" data-handover-plate><span class="small">ทะเบียนที่ลงไว้</span><b>${[tag.plate_letters, tag.plate_number].filter(Boolean).join(' ') || 'ป้ายแดง'}</b><span>${[tag.plate_province, tag.colour, tag.make].filter(Boolean).join(' · ')}</span></div>`}
-        <label class="inline tick"><input type="checkbox" data-handover-check checked=${checked} onChange=${e => setChecked(e.target.checked)} /> ตรวจแล้ว ทะเบียนรถที่มารับตรงกับป้ายนี้</label>
-        <${Sentence}>${say}</${Sentence}>
-        ${u && u.common_fee_status === ARREARS ? html`<p class="small warn-text">ห้องนี้ค้างชำระค่าส่วนกลาง ป้ายจะยังขึ้นว่าระงับสิทธิ์จอดจนกว่าจะชำระ</p>` : ''}</div>`;
-    return html`<${Steps} id="handover" title="มอบป้ายที่รอรับ" labels=${['เลือกป้าย', 'ตรวจทะเบียนและยืนยัน']} at=${at} setAt=${setAt} canNext=${!why} why=${at === 0 ? '' : why} body=${body}
-      save=${save} saveLabel="มอบป้ายแล้ว" busy=${busy} msg=${msg} close=${close} done=${done} />`;
+    const list = [
+      { id: 'tag', label: 'ป้าย', body: html`<div>
+        <label class="f box ask-label">ป้ายไหน?<input data-handover-q value=${q} onChange=${e => setQ(e.target.value)} />
+          <span class="eg">พิมพ์เลขป้าย ห้อง หรือทะเบียน เช่น CO012 หรือ 303 หรือกดเลือกจากรายการ</span></label>
+        ${waiting.length ? html`<div class="unit-hits">${waiting.slice(0, 30).map(x => html`<button type="button" key=${x.serial} class=${'unit-hit' + (x.serial === serial ? ' on' : '')} data-handover=${x.serial}
+            onClick=${() => { if (x.serial !== serial) { setSerial(x.serial); setChecked(false); setT(blankTag()); } nav.next(1); }}>
+            <b class="mono">${x.serial}</b><span>${unitLabel(unitOf[x.room_no], x.room_no)}</span><span class="small">${plateOf(x)}${x.colour ? ' · ' + x.colour : ''}</span></button>`)}</div>`
+          : html`<p class="small" data-handover-none>${q ? 'ไม่พบป้ายรอรับที่ตรงกับ "' + q + '"' : 'ไม่มีป้ายที่รอรับ'}</p>`}</div>`,
+        why: !tag ? 'เลือกป้าย' : '' },
+      ...(noPlate ? [plateStep(t, setT, warn, 'ป้ายนี้ยังไม่มีทะเบียนรถ ทะเบียนรถที่มารับ?')] : []),
+      { id: 'check', label: 'ตรวจทะเบียน', q: 'ทะเบียนรถที่มารับตรงกับป้ายนี้ไหม?', body: tag && html`<div>
+          <div class="plate-check" data-handover-plate><span class="small">ทะเบียนที่ลงไว้กับป้าย ${serial}</span><b>${noPlate ? plateOf(t) : plateOf(tag)}</b><span>${[tag.colour, tag.make].filter(Boolean).join(' · ')}</span></div>
+          <label class="inline tick"><input type="checkbox" data-handover-check checked=${checked} onChange=${e => setChecked(e.target.checked)} /> ตรวจแล้ว ตรงกัน</label>
+          ${noPlate ? '' : html`<${Eg}>ถ้าไม่ตรง กด "ยกเลิก" แล้วใช้ "เปลี่ยนรถ"</${Eg}>`}</div>`,
+        why: !checked ? 'ติ๊กเมื่อตรวจแล้วว่าตรงกัน' : '' },
+      okStep(html`<${Sentence}>${say}</${Sentence}>`, u && u.common_fee_status === ARREARS ? html`<p class="small warn-text">ห้องนี้ค้างชำระค่าส่วนกลาง ป้ายจะยังขึ้นว่าระงับสิทธิ์จอดจนกว่าจะชำระ</p>` : '')];
+    return html`<${Steps} id="handover" title="มอบป้ายที่รอรับ" list=${list} nav=${nav} save=${save} saveLabel="บันทึก มอบป้ายแล้ว" ...${job} />`;
   }
 
-  // ── 3. ผู้เช่าย้ายเข้า (P3): tenant on the unit, then optionally a CR or MR ending on the lease end. ──
-  function MoveInWiz({ data, unitOf, reload, close, openUnit }) {
-    const [at, setAt] = useState(0), [room, setRoom] = useState(''), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null), [done, setDone] = useState(null);
-    const blankTen = { tenant_title: '', tenant_first_name: '', tenant_last_name: '', tenant_phone: '', lease_end: '', owner_first_name: '', owner_last_name: '', owner_phone: '' };
+  // ── ผู้เช่าย้ายเข้า (P3): tenant on the unit, then optionally a CR or MR ending on the lease end. ──
+  function MoveInWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState('');
+    const blankTen = { tenant_title: '', tenant_first_name: '', tenant_last_name: '', tenant_phone: '', lease_end: '', ...blankOwner };
     const [f, setF] = useState(blankTen), [give, setGive] = useState(''), [t, setT] = useState(blankTag);
-    const u = unitOf[room], tags = u ? data.tags.filter(x => x.room_no === room) : [];
+    const u = unitOf[room], tags = tagsOf(data, room);
     const pick = r => {
-      setRoom(r); setMsg(null); setGive(''); setT(blankTag());
+      setRoom(r); job.setMsg(null); setGive(''); setT(blankTag());
       const x = unitOf[r];
       // A unit already set to ผู้เช่า keeps what was typed before, so a half done move-in can be finished.
       setF(x && x.resident_type === TENANT ? { ...blankTen, ...Object.fromEntries(['tenant_title', 'tenant_first_name', 'tenant_last_name', 'tenant_phone', 'lease_end'].map(k => [k, x[k] || ''])) } : blankTen);
@@ -279,164 +296,342 @@ export function makeHome(h) {
     const need = u ? ownerNeeds(u, true) : {};
     // The script refuses ผู้เช่า while an owner ป้าย is held. Say what to do first instead.
     const block = !u ? '' : heldOwn.length ? html`ห้องนี้ยังมีป้ายเจ้าของร่วม ${heldOwn.map(x => x.serial + ' (' + x.tag_status + ')').join(', ')} ห้องหนึ่งใช้สิทธิ์จอดได้ฝ่ายเดียว
-        ต้องเปลี่ยนสถานะป้ายนี้เป็น "คืนแล้ว" (หรือ "ยกเลิก") ก่อน: เปิดห้องนี้ แก้สถานะป้าย แล้วกดบันทึกป้าย จากนั้นกลับมาทำ "ผู้เช่าย้ายเข้า" อีกครั้ง
-        <div style="margin-top:6px"><button data-wiz-open-block onClick=${() => openUnit(room, 'return')}>เปิด ${unitLabel(u)} เพื่อคืนป้าย</button></div>`
+        ทำ "คืนป้าย" ให้ป้ายนี้ก่อน แล้วกลับมาทำ "ผู้เช่าย้ายเข้า"
+        <div style="margin-top:6px"><button data-wiz-open-block onClick=${() => nav.open('return')}>ไปที่ คืนป้าย</button></div>`
       : heldTen.length ? 'ห้องนี้มีป้ายผู้เช่า ' + heldTen.map(x => x.serial).join(', ') + ' อยู่แล้ว ถ้าเป็นผู้เช่าคนเดิม ใช้ "ต่อสัญญาเช่า" ถ้าเปลี่ยนผู้เช่า ทำ "ผู้เช่าย้ายออก" ก่อน' : '';
     // A blocked unit has nothing typed to lose, so its buttons leave without asking.
-    useDirty('wiz:movein', !!room && !done && !block);
+    const job = useJob('movein', !!room && !block);
     const arrears = u && u.common_fee_status === ARREARS;
     const lease = phoneDate(f.lease_end), expiry = lease ? thaiShort(lease) : '';
-    const tenWhy = !String(f.tenant_first_name).trim() || !String(f.tenant_last_name).trim() ? 'ใส่ชื่อและนามสกุลผู้เช่า' : !phoneOk(f.tenant_phone) ? 'ใส่เบอร์ผู้เช่า ขึ้นต้นด้วย 0 มี 9 หรือ 10 หลัก'
-      : !lease ? 'เลือกวันสิ้นสุดสัญญาเช่า' : !ownerFixOk(need, f) ? 'เติมชื่อและเบอร์เจ้าของร่วมให้ครบ' : '';
-    const labels = give === 'C' || give === 'M' ? ['ห้อง', 'ผู้เช่า', 'ป้ายผู้เช่า', 'ทะเบียนรถ', 'สีและการมอบป้าย', 'ยืนยัน'] : ['ห้อง', 'ผู้เช่า', 'ป้ายผู้เช่า', 'ยืนยัน'];
-    const steps = labels.length === 6 ? ['unit', 'ten', 'give', 'plate', 'status', 'ok'] : ['unit', 'ten', 'give', 'ok'];
-    const s = steps[at];
-    const why = s === 'unit' ? (!u ? 'เลือกห้องก่อน' : block ? 'ทำตามข้อความสีแดงก่อน' : '') : s === 'ten' ? tenWhy
-      : s === 'give' ? (!give ? 'เลือกว่าจะออกป้ายให้รถผู้เช่าตอนนี้หรือไม่' : give !== 'no' && !t.serial ? 'ไม่มีเลขป้ายว่าง' : '')
-      : s === 'plate' ? plateWhy(t) : s === 'status' ? (!t.tag_status ? 'เลือกว่ามอบป้ายแล้วหรือยัง' : '') : '';
-    const warn = s !== 'unit' && give && give !== 'no' && t.serial ? plateWarnings(t, data, { room_no: room, serial: t.serial }, unitLabel) : [];
+    const issuing = give === 'C' || give === 'M';
+    const warn = issuing && t.serial ? plateWarnings(t, data, { room_no: room, serial: t.serial }, unitLabel) : [];
     const name = [f.tenant_title, f.tenant_first_name, f.tenant_last_name].filter(Boolean).join(' ');
     const say = u && html`บันทึกผู้เช่า <b>${name}</b> ที่ <b>${unitLabel(u)}</b> สัญญาเช่าสิ้นสุด ${expiry}
-      ${give === 'no' ? html` ยังไม่ออกป้าย รถของผู้เช่ายังไม่มีสิทธิ์จอด` : html` และออกป้าย <b>${t.serial}</b> ${plateSay(t)} หมดอายุ ${expiry} (ตามวันสิ้นสุดสัญญาเช่า) รปภ. สแกนแล้วจะเห็น: <b>${guardSees({ expiry_date: expiry }, u, t.tag_status)}</b>`}`;
+      ${!issuing ? html` ยังไม่ออกป้าย รถของผู้เช่ายังไม่มีสิทธิ์จอด` : html` และออกป้าย <b>${t.serial}</b> ${plateSay(t)} หมดอายุ ${expiry} (ตามวันสิ้นสุดสัญญาเช่า)${sees(guardSees({ expiry_date: expiry }, u, t.tag_status))}`}`;
     const save = async () => {
-      if (give !== 'no' && !(await plateOk(warn))) return;
-      setBusy(true); setMsg(null);
+      if (issuing && !(await plateOk(warn))) return;
       const fields = Object.assign({ resident_type: TENANT, tenant_title: f.tenant_title, tenant_first_name: f.tenant_first_name.trim(), tenant_last_name: f.tenant_last_name.trim(), tenant_phone: f.tenant_phone, lease_end: expiry }, ownerFixFields(need, f));
       const list = [[{ action: 'updateUnit', room_no: room, fields }, 'บันทึกผู้เช่าไม่สำเร็จ ยังไม่ได้ออกป้าย: ']];
-      if (give !== 'no') list.push([{ action: 'updateTag', serial: t.serial, fields: tagFields(u, t, expiry) }, 'บันทึกผู้เช่าแล้ว แต่ออกป้ายไม่สำเร็จ: ']);
-      const ok = await runAll(list, setMsg);
-      await reload(); setBusy(false);
-      if (ok) setDone(html`<${Sentence}>บันทึกแล้ว: ${say}</${Sentence}><button data-wiz-open onClick=${() => openUnit(room)}>เปิด ${unitLabel(u)}</button>`);
+      if (issuing) list.push([{ action: 'updateTag', serial: t.serial, fields: tagFields(u, t, expiry) }, 'บันทึกผู้เช่าแล้ว แต่ออกป้ายไม่สำเร็จ: ']);
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
     };
-    const F = (label, k, o = {}) => html`<${Field} label=${label} k=${k} form=${f} set=${setF} ...${o} />`;
-    const body = {
-      unit: html`<${UnitPick} data=${data} room=${room} onPick=${pick} />
-        ${u && html`<${UnitCard} u=${u} tags=${tags} />${block ? html`<div class="msg bad" data-wiz-block>${block}</div>` : ''}`}`,
-      ten: html`<div><div class="grid">
-          ${F('คำนำหน้า', 'tenant_title', { list: (data.lists && data.lists.titles) || [] })} ${F('ชื่อผู้เช่า', 'tenant_first_name')} ${F('นามสกุลผู้เช่า', 'tenant_last_name', { w: 'w2' })}
-          ${F('โทรศัพท์ผู้เช่า', 'tenant_phone', { mono: true, ph: '081-234-5678' })} ${F('สิ้นสุดสัญญาเช่า', 'lease_end', { w: 'w2' })}</div>
-        <${OwnerFix} need=${need} f=${f} setF=${setF} /></div>`,
-      give: html`<div>
-        <${Choice} value=${give} attr="data-wiz-give" set=${v => { setGive(v); if (v === 'no') setT(blankTag()); else { const free = freeOf(data, v + 'R'); setT({ ...blankTag(), kind: v, serial: free[0] || '' }); } }}
-          opts=${[['C', 'รถยนต์ (CR)', 'ออกป้ายผู้เช่า'], ['M', 'จักรยานยนต์ (MR)', 'ออกป้ายผู้เช่า'], ['no', 'ยังไม่ออกป้าย', 'บันทึกเฉพาะผู้เช่า']].filter(x => !(arrears && x[0] !== 'no'))} />
+    const setGiveTo = v => { setGive(v); if (v === 'no') setT(blankTag()); else { const free = freeOf(data, v + 'R'); setT({ ...blankTag(), kind: v, serial: free[0] || '' }); } };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${pick} />
+          ${u && html`<${UnitCard} u=${u} tags=${tags} />${block ? html`<div class="msg bad" data-wiz-block>${block}</div>` : ''}`}`,
+        why: !u ? 'เลือกห้องก่อน' : block ? 'ทำตามข้อความสีแดงก่อน' : '' },
+      { id: 'name', label: 'ชื่อผู้เช่า', q: 'ผู้เช่าชื่ออะไร?', body: html`<div class="ask-row">
+          <label class="f box">คำนำหน้า<select value=${f.tenant_title} onChange=${e => setF({ ...f, tenant_title: e.target.value })}>${['', ...((data.lists && data.lists.titles) || [])].map(x => html`<option value=${x}>${x || '—'}</option>`)}</select><span class="eg">ไม่ต้องเลือกก็ได้</span></label>
+          <${Box} label="ชื่อผู้เช่า" eg="เช่น สมใจ" k="tenant_first_name" f=${f} set=${setF} /><${Box} label="นามสกุลผู้เช่า" eg="เช่น ใจดี" k="tenant_last_name" f=${f} set=${setF} /></div>`,
+        why: !filled(f.tenant_first_name) || !filled(f.tenant_last_name) ? 'ใส่ชื่อและนามสกุลผู้เช่า' : '' },
+      { id: 'phone', label: 'เบอร์ผู้เช่า', q: 'เบอร์โทรของผู้เช่า?', body: html`<div class="ask-row"><${Box} label="โทรศัพท์ผู้เช่า" eg="ตัวเลข 9 หรือ 10 หลัก เช่น 0812345678" k="tenant_phone" f=${f} set=${setF} mono=${true} /></div>`,
+        why: !phoneOk(f.tenant_phone) ? 'เบอร์โทรต้องขึ้นต้นด้วย 0 และมี 9 หรือ 10 หลัก' : '' },
+      { id: 'lease', label: 'สัญญาเช่า', q: 'สัญญาเช่าสิ้นสุดวันไหน?', body: html`<div class="ask-row"><${Field} label="วันสิ้นสุดสัญญาเช่า" k="lease_end" form=${f} set=${setF} /></div>
+          <${Eg}>ดูจากสัญญาเช่า กดช่องแล้วเลือกวันจากปฏิทิน ป้ายผู้เช่าจะหมดอายุวันเดียวกัน</${Eg}>`,
+        why: !lease ? 'เลือกวันสิ้นสุดสัญญาเช่า' : '' },
+      ...(u && !block && (need.name || need.phone) ? [ownerStep(need, f, setF)] : []),
+      { id: 'give', label: 'ป้ายผู้เช่า', q: 'ออกป้ายให้รถของผู้เช่าเลยไหม?', body: html`<div>
+        <${Choice} value=${give} attr="data-wiz-give" set=${setGiveTo}
+          opts=${[['C', 'รถยนต์', 'ออกป้าย CR', arrears], ['M', 'จักรยานยนต์', 'ออกป้าย MR', arrears], ['no', 'ยังไม่ออกป้าย', 'บันทึกเฉพาะผู้เช่า']]} />
         ${arrears ? html`<p class="small warn-text" data-wiz-arrears>ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ บันทึกเฉพาะผู้เช่าได้</p>` : ''}
-        ${give && give !== 'no' ? t.serial ? html`<label class="f" style="margin-top:10px;max-width:320px">เลขป้ายที่จะให้ (หยิบป้ายที่พิมพ์เลขนี้)
-            <select data-wiz-serial value=${t.serial} onChange=${e => setT({ ...t, serial: e.target.value })}>${freeOf(data, give + 'R').map(x => html`<option value=${x}>${x}</option>`)}</select></label>
-            <div class="big-serial mono" data-wiz-serial-big>${t.serial}</div><p class="small">วันหมดอายุป้าย: ${expiry} (ตามวันสิ้นสุดสัญญาเช่า)</p>`
-          : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${give}R ว่าง เพิ่มเลขป้ายว่างได้ที่หน้าแรก ปุ่ม "เพิ่มเลขป้าย" หรือเลือก "ยังไม่ออกป้าย"</p>` : ''}</div>`,
-      plate: html`<${PlateStep} t=${t} setT=${setT} warn=${warn} />`,
-      status: html`<${StatusStep} t=${t} setT=${setT} u=${u} />`,
-      ok: html`<${Sentence}>${say}</${Sentence}>${Object.keys(ownerFixFields(need, f)).length ? html`<p class="small">บันทึกข้อมูลเจ้าของที่เติมไว้ให้ห้องนี้ด้วย</p>` : ''}`,
-    }[s];
-    return html`<${Steps} id="movein" title="ผู้เช่าย้ายเข้า" labels=${labels} at=${at} setAt=${setAt} canNext=${!why} why=${why} body=${body} save=${save} saveLabel="บันทึกผู้เช่า"
-      busy=${busy} msg=${msg} close=${close} done=${done} />`;
+        ${issuing ? html`<${SerialBig} data=${data} pfx=${give + 'R'} t=${t} setT=${setT} /><p class="small">ป้ายหมดอายุ ${expiry} (ตามวันสิ้นสุดสัญญาเช่า)</p>` : ''}</div>`,
+        why: !give ? 'เลือกข้อใดข้อหนึ่ง' : issuing && !t.serial ? 'ไม่มีเลขป้ายว่าง' : '' },
+      ...(issuing ? [plateStep(t, setT, warn), colourStep(t, setT), statusStep(t, setT, u, expiry)] : []),
+      okStep(html`<${Sentence}>${say}</${Sentence}>`, Object.keys(ownerFixFields(need, f)).length ? html`<p class="small">บันทึกข้อมูลเจ้าของที่ใส่ไว้ให้ห้องนี้ด้วย</p>` : '')];
+    return html`<${Steps} id="movein" title="ผู้เช่าย้ายเข้า" list=${list} nav=${nav} save=${save} saveLabel="บันทึก ผู้เช่าย้ายเข้า" ...${job} />`;
   }
 
-  // ── 4. ค้างชำระ / ชำระแล้ว (P6): one box on the unit, said in plain words first (review A10). ──
-  function FeeWiz({ data, unitOf, reload, close, openUnit, to: to0 }) {
-    const [at, setAt] = useState(0), [room, setRoom] = useState(''), [to, setTo] = useState(to0 || ''), [o, setO] = useState({ owner_first_name: '', owner_last_name: '' });
-    const [busy, setBusy] = useState(false), [msg, setMsg] = useState(null), [done, setDone] = useState(null);
-    const u = unitOf[room], tags = u ? data.tags.filter(x => x.room_no === room) : [];
-    useDirty('wiz:fee', !!room && !done);
+  // ── ต่อสัญญาเช่า (P4): one date, written to the unit's lease end and to the expiry of its tenant ป้าย in use (A8). ──
+  function RenewWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [f, setF] = useState({ lease_end: '' });
+    const u = unitOf[room], tags = tagsOf(data, room);
+    const ten = tags.filter(x => held(x) && /^(CR|MR)/.test(x.serial));
+    // What the script asks of a unit whose tenant has a car (checkUnitFields), other than the date asked here.
+    const lack = !u ? [] : [[!filled(u.owner_company) && !(filled(u.owner_first_name) && filled(u.owner_last_name)), 'ชื่อเจ้าของ'],
+      [ten.length && !(filled(u.tenant_first_name) && filled(u.tenant_last_name)), 'ชื่อผู้เช่า'], [ten.length && !filled(u.tenant_phone), 'เบอร์ผู้เช่า'],
+      [ten.length && !filled(u.owner_phone), 'เบอร์เจ้าของ']].filter(x => x[0]).map(x => x[1]);
+    const job = useJob('renew', !!room && !lack.length);
+    const d = phoneDate(f.lease_end), ends = d ? thaiShort(d) : '';
+    const same = d && phoneDate(u && u.lease_end) && +phoneDate(u.lease_end) === +d && ten.every(x => phoneDate(x.expiry_date) && +phoneDate(x.expiry_date) === +d);
+    const say = u && html`ต่อสัญญาเช่า <b>${unitLabel(u)}</b>${tenantName(u) ? ' (ผู้เช่า ' + tenantName(u) + ')' : ''} ถึง <b>${ends}</b>
+      ${ten.length ? ten.map(x => html` ป้าย <b>${x.serial}</b> หมดอายุ ${ends}${sees(guardSees({ ...x, expiry_date: ends }, u))}`) : ' ห้องนี้ไม่มีป้ายผู้เช่าที่ใช้อยู่ บันทึกเฉพาะวันสิ้นสุดสัญญาเช่า'}`;
+    const save = async () => {
+      const list = [[{ action: 'updateUnit', room_no: room, fields: { lease_end: ends } }, 'บันทึกวันสิ้นสุดสัญญาเช่าไม่สำเร็จ: ']];
+      ten.forEach(x => list.push([{ action: 'updateTag', serial: x.serial, fields: { expiry_date: ends } }, 'บันทึกสัญญาเช่าแล้ว แต่ปรับวันหมดอายุป้าย ' + x.serial + ' ไม่สำเร็จ: ']));
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
+    };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); setF({ lease_end: '' }); job.setMsg(null); }} keep=${x => x.resident_type === TENANT} none="ไม่พบห้องผู้เช่าที่ตรงกับ" />
+          ${u && html`<${UnitCard} u=${u} tags=${tags}><span class="small">สัญญาเช่าตอนนี้สิ้นสุด ${u.lease_end || '—'}</span><//>
+            ${lack.length ? html`<div class="msg bad" data-wiz-block>ข้อมูลห้องยังขาด: ${lack.join(', ')} ระบบจะไม่ยอมบันทึก เปิดห้องแล้วเติมก่อน
+              <div style="margin-top:6px"><button data-wiz-open-block onClick=${() => openUnit(room)}>เปิด ${unitLabel(u)}</button></div></div>` : ''}`}`,
+        why: !u ? 'เลือกห้องก่อน' : lack.length ? 'เติมข้อมูลห้องก่อน' : '' },
+      { id: 'date', label: 'วันสิ้นสุดใหม่', q: 'สัญญาเช่าใหม่สิ้นสุดวันไหน?', body: html`<div class="ask-row"><${Field} label="วันสิ้นสุดสัญญาเช่าใหม่" k="lease_end" form=${f} set=${setF} /></div>
+          <${Eg}>ดูจากสัญญาเช่าฉบับใหม่ กดช่องแล้วเลือกวันจากปฏิทิน${u && u.lease_end ? ' (ตอนนี้ ' + u.lease_end + ')' : ''}</${Eg}>`,
+        why: !d ? 'เลือกวันสิ้นสุดสัญญาเช่าใหม่' : d < midnight() ? 'วันที่เลือกผ่านไปแล้ว เลือกวันสิ้นสุดของสัญญาใหม่' : same ? 'เป็นวันเดิมอยู่แล้ว' : '' },
+      okStep(html`<${Sentence}>${say}</${Sentence}>`)];
+    return html`<${Steps} id="renew" title="ต่อสัญญาเช่า" list=${list} nav=${nav} save=${save} saveLabel="บันทึก ต่อสัญญาเช่า" ...${job} />`;
+  }
+
+  // A follow-up asking the office to collect a ป้าย that did not come back (saveOpenItem, issue ตามคืนป้าย).
+  const chase = (data, room, t, who) => (data.lists && (data.lists.priorities || []).indexOf(CHASE) >= 0) ? [[{ action: 'saveOpenItem', fields: { room_no: room, serial: t.serial, issue_type: CHASE,
+    question: 'ยังไม่ได้คืนป้าย ' + t.serial + (who ? ' ' + who : '') + ' (' + today() + ')', requested_action: 'ตามคืนป้าย ' + t.serial } }, 'เปลี่ยนสถานะป้ายแล้ว แต่เพิ่มงานติดตามตามคืนป้ายไม่สำเร็จ: ']] : [];
+
+  // ── ผู้เช่าย้ายออก (P5): tenant ป้าย out of use first (the script refuses the unit change while one is held), then
+  // the unit goes back to เจ้าของร่วม. The tenant boxes are cleared, so the unit does not show up under ข้อมูลที่ต้องแก้,
+  // and the past tenant is kept as one line in the unit's หมายเหตุ (review P5 and section 3, there is no Residents tab yet).
+  // A ป้าย not returned is set ยกเลิก and gets a ตามคืนป้าย follow-up with the tenant's name and phone. ──
+  function MoveOutWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [back, setBack] = useState(''), [o, setO] = useState(blankOwner);
+    const u = unitOf[room], tags = tagsOf(data, room);
+    // Tenant ป้าย still on a car, also one marked หมดอายุ (guard phones do not read that status).
+    const ten = tags.filter(x => onCar(x) && /^(CR|MR)/.test(x.serial));
+    const need = u ? ownerNeeds(u, false) : {};
+    const job = useJob('moveout', !!room);
+    const st = back === 'คืนแล้ว' ? 'คืนแล้ว' : 'ยกเลิก';
+    const who = u ? [tenantName(u), u.tenant_phone && 'โทร ' + u.tenant_phone].filter(Boolean).join(' ') : '';
+    const say = u && html`ผู้เช่า${tenantName(u) ? ' ' + tenantName(u) : ''} ย้ายออกจาก <b>${unitLabel(u)}</b>
+      ${ten.map(x => html` ป้าย <b>${x.serial}</b> ${back === 'คืนแล้ว' ? 'ได้คืนแล้ว' : 'ยังไม่ได้คืน ยกเลิกป้าย'}${sees(guardSees(x, u, st))}`)}
+      ห้องนี้กลับเป็นเจ้าของร่วม ชื่อและเบอร์ผู้เช่าย้ายไปเก็บไว้ในหมายเหตุของห้อง${ten.length && back !== 'คืนแล้ว' ? ' และเพิ่มงานติดตาม "ตามคืนป้าย"' : ''}`;
+    const save = async () => {
+      const list = ten.map(x => [{ action: 'updateTag', serial: x.serial, fields: { tag_status: st, notes: addNote(x.notes, 'ผู้เช่าย้ายออก ' + today() + (st === 'ยกเลิก' ? ' ไม่ได้คืนป้าย' : ''), ' · ') } }, 'เปลี่ยนสถานะป้าย ' + x.serial + ' ไม่สำเร็จ ยังไม่ได้เปลี่ยนห้อง: ']);
+      if (st === 'ยกเลิก') ten.forEach(x => list.push(...chase(data, room, x, who && '(ผู้เช่าเดิม ' + who + ')')));
+      const past = 'ผู้เช่าเดิม: ' + [tenantName(u), u.tenant_phone && 'โทร ' + u.tenant_phone, u.lease_end && 'สัญญาถึง ' + u.lease_end].filter(Boolean).join(' ') + ' ย้ายออก ' + today();
+      list.push([{ action: 'updateUnit', room_no: room, fields: Object.assign({ resident_type: OWNER, tenant_title: '', tenant_first_name: '', tenant_last_name: '', tenant_phone: '', tenant_phone_2: '', lease_end: '',
+        notes: addNote(u.notes, past, '\n') }, ownerFixFields(need, o)) }, ten.length ? 'เปลี่ยนสถานะป้ายแล้ว แต่เปลี่ยนห้องเป็นเจ้าของร่วมไม่สำเร็จ: ' : 'บันทึกไม่สำเร็จ: ']);
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
+    };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); setBack(''); job.setMsg(null); }} keep=${x => x.resident_type === TENANT} none="ไม่พบห้องผู้เช่าที่ตรงกับ" />
+          ${u && html`<${UnitCard} u=${u} tags=${tags} />`}`, why: !u ? 'เลือกห้องก่อน' : '' },
+      ...(u && need.name ? [ownerStep(need, o, setO)] : []),
+      ...(ten.length ? [{ id: 'back', label: 'คืนป้าย', q: 'ได้ป้ายคืนหรือยัง?', body: html`<div>
+          <div class="tag-list">${ten.map(x => html`<span class=${pillCls(x)}>${x.serial} · ${plateOf(x)}</span>`)}</div>
+          <${Choice} value=${back} set=${setBack} attr="data-wiz-returned" opts=${[['คืนแล้ว', 'คืนแล้ว', 'ได้ป้ายคืนมาที่สำนักงาน'], ['ยังไม่คืน', 'ยังไม่คืน', 'ยกเลิกป้าย และเพิ่มงานติดตาม "ตามคืนป้าย"']]} /></div>`,
+        why: !back ? 'เลือกข้อใดข้อหนึ่ง' : '' }] : []),
+      okStep(html`<${Sentence}>${say}</${Sentence}>`)];
+    return html`<${Steps} id="moveout" title="ผู้เช่าย้ายออก" list=${list} nav=${nav} save=${save} saveLabel="บันทึก ผู้เช่าย้ายออก" ...${job} />`;
+  }
+
+  // ── เปลี่ยนรถ (P7): a new car keeps the old plate in the plate history (as the ป้าย form does, keepOldPlate), a typo fix
+  // does not. A new car also clears the old car's province, make and model, which belonged to the old car. ──
+  function CarWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [serial, setSerial] = useState(''), [why, setWhy] = useState(''), [t, setT] = useState(blankTag);
+    const u = unitOf[room], tags = tagsOf(data, room), mine = tags.filter(held);
+    const tag = mine.find(x => x.serial === serial);
+    const job = useJob('car', !!room && mine.length > 0);
+    const pickTag = s => { setSerial(s); setWhy(''); setT(blankTag()); };
+    const pickWhy = w => { setWhy(w); const x = mine.find(y => y.serial === serial) || {}; setT(w === 'typo' ? { ...blankTag(), plate_letters: x.plate_letters || '', plate_number: x.plate_number || '', plate_temporary: x.plate_temporary === 'ใช่' ? 'ใช่' : '', colour: x.colour || '' } : blankTag()); };
+    const warn = tag && plateIn(t) ? plateWarnings(t, data, { room_no: room, serial }, unitLabel) : [];
+    const same = tag && (t.plate_letters || '') === (tag.plate_letters || '') && (t.plate_number || '') === (tag.plate_number || '') && red(t) === (tag.plate_temporary === 'ใช่');
+    const keep = why === 'new' && tag && filled(tag.plate_number);
+    const say = tag && html`${why === 'new' ? 'เปลี่ยนรถ' : 'แก้ทะเบียน'}ของป้าย <b>${serial}</b> ห้อง <b>${unitLabel(u)}</b> จาก ${plateOf(tag)} เป็น <b>${plateSay(t).replace('ทะเบียน ', '')}</b>${t.colour ? ' สี' + t.colour : ''}
+      ${keep ? ' ทะเบียนเดิมเก็บไว้ในประวัติทะเบียนของห้อง' : why === 'typo' ? ' ไม่เก็บทะเบียนที่พิมพ์ผิดไว้ในประวัติ' : ''}${sees(guardSees(tag, u))}`;
+    const save = async () => {
+      if (!(await plateOk(warn))) return;
+      const fields = { plate_letters: t.plate_letters, plate_number: t.plate_number, plate_temporary: red(t) ? 'ใช่' : '', colour: t.colour };
+      if (why === 'new') Object.assign(fields, { plate_province: '', make: '', model: '' });
+      const list = [[{ action: 'updateTag', serial, fields }, 'บันทึกทะเบียนใหม่ไม่สำเร็จ: ']];
+      if (keep) list.push([{ action: 'savePlate', fields: { room_no: room, plate_letters: tag.plate_letters || '', plate_number: tag.plate_number || '', plate_province: tag.plate_province || '',
+        vehicle_class: type(tag)[0] === 'C' ? 'รถยนต์' : 'จักรยานยนต์', plate_state: 'ถอดออกแล้ว', source: 'ทะเบียนเดิมของป้าย ' + serial, removed_on: today() } },
+        'บันทึกทะเบียนใหม่แล้ว แต่เก็บทะเบียนเดิมไว้ในประวัติไม่สำเร็จ เพิ่มเองได้ที่ทะเบียนรถที่มีในประวัติของห้องนี้: ']);
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
+    };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); const m = tagsOf(data, r).filter(held); pickTag(m.length === 1 ? m[0].serial : ''); job.setMsg(null); }} />
+          ${u && html`<${UnitCard} u=${u} tags=${tags} />${!mine.length ? html`<div class="msg bad" data-wiz-block>ห้องนี้ไม่มีป้ายที่ใช้อยู่ ใช้ "ออกป้ายใหม่" แทน</div>` : ''}`}`,
+        why: !u ? 'เลือกห้องก่อน' : !mine.length ? 'ห้องนี้ไม่มีป้ายที่ใช้อยู่' : '' },
+      { id: 'tag', label: 'ป้าย', q: 'ป้ายใบไหน?', body: html`<${TagPick} tags=${mine} serial=${serial} set=${pickTag} />`, why: !tag ? 'เลือกป้าย' : '' },
+      { id: 'why', label: 'เปลี่ยนอะไร', q: 'เปลี่ยนรถคันใหม่ หรือแก้ทะเบียนที่พิมพ์ผิด?', body: html`<${Choice} value=${why} set=${pickWhy} attr="data-wiz-car" opts=${[
+          ['new', 'เปลี่ยนรถคันใหม่', 'ทะเบียนเดิมเก็บไว้ในประวัติ'], ['typo', 'แก้ทะเบียนที่พิมพ์ผิด', 'ไม่เก็บทะเบียนเดิม']]} />`, why: !why ? 'เลือกข้อใดข้อหนึ่ง' : '' },
+      { ...plateStep(t, setT, warn, why === 'typo' ? 'ทะเบียนที่ถูกต้อง?' : 'ทะเบียนรถคันใหม่?'), why: plateWhy(t) || (same ? 'ทะเบียนนี้เหมือนเดิม' : '') },
+      colourStep(t, setT),
+      okStep(html`<${Sentence}>${say}</${Sentence}>`)];
+    return html`<${Steps} id="car" title="เปลี่ยนรถ" list=${list} nav=${nav} save=${save} saveLabel="บันทึก ทะเบียนใหม่" ...${job} />`;
+  }
+
+  // ── ป้ายหาย (P8): the lost ป้าย goes สูญหาย first (one vehicle per unit), then, if asked, the next free number of the
+  // same type is issued with the same vehicle data and เลขป้ายเดิม filled. ──
+  function LostWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [serial, setSerial] = useState(''), [reason, setReason] = useState(''), [again, setAgain] = useState('');
+    const [t, setT] = useState(blankTag);
+    const u = unitOf[room], tags = tagsOf(data, room), mine = tags.filter(held);
+    const old = mine.find(x => x.serial === serial);
+    const job = useJob('lost', !!room && mine.length > 0);
+    const ty = old ? type(old) : '', free = ty ? freeOf(data, ty) : [];
+    const arrears = u && u.common_fee_status === ARREARS;
+    const issuing = again === 'yes';
+    const oldNoPlate = old && !(filled(old.plate_letters) && filled(old.plate_number)) && old.plate_temporary !== 'ใช่';
+    // Expiry as when issuing: CO and MO the end of the ป้าย year, CR and MR the lease end, else what the old one had.
+    const lease = u && phoneDate(u.lease_end);
+    const expiry = !old ? '' : /^(CO|MO)/.test(ty) ? yearEnd() : /^(CR|MR)/.test(ty) && lease ? thaiShort(lease) : (old.expiry_date || '');
+    const plate = old ? (oldNoPlate ? t : { plate_letters: old.plate_letters || '', plate_number: old.plate_number || '', plate_temporary: old.plate_temporary === 'ใช่' ? 'ใช่' : '' }) : t;
+    // The old ป้าย will be สูญหาย when the new one is saved, so it is left out of the duplicate check.
+    const data2 = old ? { ...data, tags: data.tags.map(x => x.serial === old.serial ? { ...x, tag_status: 'สูญหาย' } : x) } : data;
+    const warn = issuing && t.serial && plateIn(plate) ? plateWarnings(plate, data2, { room_no: room, serial: t.serial }, unitLabel) : [];
+    const pickTag = s => { setSerial(s); setAgain(''); setT(blankTag()); };
+    const pickAgain = v => { setAgain(v); const f = old ? freeOf(data, type(old)) : []; setT(v === 'yes' ? { ...blankTag(), serial: f[0] || '' } : blankTag()); };
+    const say = old && html`แจ้งป้าย <b>${serial}</b> ของ <b>${unitLabel(u)}</b> ${reason === 'ชำรุด' ? 'ชำรุด' : 'หาย'}${sees('แจ้งหาย')} (ป้ายเดิม)
+      ${issuing ? html` และออกป้าย <b>${t.serial}</b> แทน ${plateSay(plate)}${old.colour ? ' สี' + old.colour : ''}${expiry ? ' หมดอายุ ' + expiry : ''}${sees(guardSees({ expiry_date: expiry }, u, t.tag_status))} (ป้ายใหม่)` : ' ยังไม่ออกป้ายใหม่ รถคันนี้ยังไม่มีสิทธิ์จอด'}`;
+    const save = async () => {
+      if (issuing && !(await plateOk(warn))) return;
+      const list = [[{ action: 'updateTag', serial, fields: { tag_status: 'สูญหาย', notes: addNote(old.notes, (reason === 'ชำรุด' ? 'ป้ายชำรุด ' : 'แจ้งหาย ') + today() + (issuing ? ' ออกป้าย ' + t.serial + ' แทน' : ''), ' · ') } }, 'แจ้งป้ายหายไม่สำเร็จ: ']];
+      if (issuing) {
+        const f = { room_no: room, address_no: u.address_no, tag_status: t.tag_status, plate_letters: plate.plate_letters, plate_number: plate.plate_number, plate_province: old.plate_province || '',
+          make: old.make || '', model: old.model || '', colour: old.colour || '', fuel: old.fuel || '', issue_date: today(), previous_serial: serial, vehicle_no: old.vehicle_no || (ty === 'OR' ? '2' : '1') };
+        if (red(plate)) f.plate_temporary = 'ใช่';
+        if (expiry) f.expiry_date = expiry;
+        if (ty === 'OR') Object.assign(f, { parking_rent_baht: old.parking_rent_baht || '', parking_rent_start: old.parking_rent_start || '', second_vehicle_fee_paid_through: old.second_vehicle_fee_paid_through || '' });
+        list.push([{ action: 'updateTag', serial: t.serial, fields: f }, 'แจ้งป้าย ' + serial + ' หายแล้ว แต่ออกป้ายใหม่ไม่สำเร็จ ออกป้ายใหม่ได้ที่ "ออกป้ายใหม่": ']);
+      }
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
+    };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); const m = tagsOf(data, r).filter(held); pickTag(m.length === 1 ? m[0].serial : ''); setReason(''); job.setMsg(null); }} />
+          ${u && html`<${UnitCard} u=${u} tags=${tags} />${!mine.length ? html`<div class="msg bad" data-wiz-block>ห้องนี้ไม่มีป้ายที่ใช้อยู่</div>` : ''}`}`,
+        why: !u ? 'เลือกห้องก่อน' : !mine.length ? 'ห้องนี้ไม่มีป้ายที่ใช้อยู่' : '' },
+      { id: 'tag', label: 'ป้าย', q: 'ป้ายใบไหนหายหรือชำรุด?', body: html`<${TagPick} tags=${mine} serial=${serial} set=${pickTag} />`, why: !old ? 'เลือกป้าย' : '' },
+      { id: 'reason', label: 'หายหรือชำรุด', q: 'ป้ายหายหรือชำรุด?', body: html`<${Choice} value=${reason} set=${setReason} attr="data-wiz-reason" opts=${[['หาย', 'หาย', 'หาป้ายไม่เจอ'], ['ชำรุด', 'ชำรุด', 'ป้ายเสียหาย ใช้ต่อไม่ได้']]} />
+          <${Eg}>ป้ายเดิมจะใช้ไม่ได้อีก รปภ. สแกนแล้วจะเห็น "แจ้งหาย"</${Eg}>`, why: !reason ? 'เลือกข้อใดข้อหนึ่ง' : '' },
+      { id: 'again', label: 'ป้ายใหม่', q: 'ออกป้ายใหม่แทนเลยไหม?', body: html`<div>
+          <${Choice} value=${again} set=${pickAgain} attr="data-wiz-again" opts=${[['yes', 'ออกป้ายใหม่แทน', 'ข้อมูลรถเหมือนป้ายเดิม', arrears || !free.length], ['no', 'ยังไม่ออก', 'บันทึกเฉพาะป้ายหาย']]} />
+          ${arrears ? html`<p class="small warn-text" data-wiz-arrears>ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ</p>` : !free.length && ty ? html`<p class="small warn-text" data-wiz-no-free>ไม่มีเลขป้าย ${ty} ว่าง เพิ่มเลขป้ายได้ที่หน้าแรก ปุ่ม "เพิ่มเลขป้าย"</p>` : ''}
+          ${issuing && ty ? html`<${SerialBig} data=${data} pfx=${ty} t=${t} setT=${setT} />` : ''}</div>`,
+        why: !again ? 'เลือกข้อใดข้อหนึ่ง' : issuing && !t.serial ? 'ไม่มีเลขป้ายว่าง' : '' },
+      ...(issuing && oldNoPlate ? [plateStep(t, setT, warn, 'ป้ายเดิมไม่มีทะเบียนรถ ทะเบียนรถคันนี้?')] : []),
+      ...(issuing ? [{ ...statusStep(t, setT, u, expiry), q: 'มอบป้ายใหม่ให้แล้วหรือยัง?' }] : []),
+      okStep(html`<${Sentence}>${say}</${Sentence}>`, issuing && warn.length ? html`<${PlateWarn} w=${warn} />` : '')];
+    return html`<${Steps} id="lost" title="ป้ายหาย" list=${list} nav=${nav} save=${save} saveLabel=${issuing ? 'บันทึก ป้ายหายและออกป้ายใหม่' : 'บันทึก ป้ายหาย'} danger=${!issuing} ...${job} />`;
+  }
+
+  // ── คืนป้าย (P9): a reason list mapped to คืนแล้ว or ยกเลิก. The reason goes in the ป้าย's หมายเหตุ, which guards do not see. ──
+  const RETURN = [['คืนป้ายแล้ว', 'คืนแล้ว', 'ได้ป้ายคืนมาที่สำนักงาน'], ['ขายรถ', 'ยกเลิก', 'ป้ายไปกับรถ ยกเลิกป้าย'], ['ไม่ได้คืนป้าย', 'ยกเลิก', 'ยกเลิกป้าย และเพิ่มงานติดตาม "ตามคืนป้าย"'], ['ออกผิด', 'ยกเลิก', 'ออกป้ายให้ผิดคันหรือผิดห้อง']];
+  function ReturnWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [serial, setSerial] = useState(''), [reason, setReason] = useState('');
+    const u = unitOf[room], tags = tagsOf(data, room), mine = tags.filter(onCar);
+    const tag = mine.find(x => x.serial === serial);
+    const job = useJob('return', !!room && mine.length > 0);
+    const r = RETURN.find(x => x[0] === reason), st = r ? r[1] : '';
+    // An orange ป้าย goes with a CO or MO (committee rule). Retiring the last one leaves the OR on its own.
+    const orLeft = tag && /^(CO|MO)/.test(tag.serial) && !mine.some(x => x.serial !== serial && /^(CO|MO)/.test(x.serial)) ? mine.filter(x => /^OR/.test(x.serial) && held(x)) : [];
+    const say = tag && html`เลิกใช้ป้าย <b>${serial}</b> ของ <b>${unitLabel(u)}</b> (${plateOf(tag)}) เหตุผล: ${reason} สถานะเป็น "${st}"${sees(guardSees(tag, u, st))}
+      ${reason === 'ไม่ได้คืนป้าย' ? ' และเพิ่มงานติดตาม "ตามคืนป้าย"' : ''}`;
+    const save = async () => {
+      const list = [[{ action: 'updateTag', serial, fields: { tag_status: st, notes: addNote(tag.notes, 'เลิกใช้ป้าย: ' + reason + ' ' + today(), ' · ') } }, 'บันทึกไม่สำเร็จ: ']];
+      if (reason === 'ไม่ได้คืนป้าย') list.push(...chase(data, room, tag, ''));
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
+    };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${x => { setRoom(x); const m = tagsOf(data, x).filter(onCar); setSerial(m.length === 1 ? m[0].serial : ''); setReason(''); job.setMsg(null); }} />
+          ${u && html`<${UnitCard} u=${u} tags=${tags} />${!mine.length ? html`<div class="msg bad" data-wiz-block>ห้องนี้ไม่มีป้ายที่ใช้อยู่</div>` : ''}`}`,
+        why: !u ? 'เลือกห้องก่อน' : !mine.length ? 'ห้องนี้ไม่มีป้ายที่ใช้อยู่' : '' },
+      { id: 'tag', label: 'ป้าย', q: 'คืนป้ายใบไหน?', body: html`<${TagPick} tags=${mine} serial=${serial} set=${setSerial} />`, why: !tag ? 'เลือกป้าย' : '' },
+      { id: 'reason', label: 'เหตุผล', q: 'ทำไมเลิกใช้ป้าย?', body: html`<${Choice} value=${reason} set=${setReason} attr="data-wiz-reason" opts=${RETURN.map(([k, s2, sub]) => [k, k, sub + ' (' + s2 + ')'])} />
+          ${orLeft.length ? html`<p class="small warn-text" data-wiz-or-left>ป้ายส้ม ${orLeft.map(x => x.serial).join(', ')} ของห้องนี้ใช้คู่กับป้ายนี้ ควรคืนป้ายส้มด้วย</p>` : ''}`,
+        why: !reason ? 'เลือกเหตุผล' : '' },
+      okStep(html`<${Sentence}>${say}</${Sentence}>`)];
+    return html`<${Steps} id="return" title="คืนป้าย" list=${list} nav=${nav} save=${save} saveLabel="บันทึก เลิกใช้ป้าย" danger=${true} ...${job} />`;
+  }
+
+  // ── ขายห้อง (P17): new owner, and for each ป้าย in use a forced choice. Retired ป้าย go ยกเลิก before the owner changes.
+  // The old owner is kept as one line in the unit's หมายเหตุ. ──
+  function SoldWiz({ data, unitOf, reload, nav, openUnit }) {
+    const [room, setRoom] = useState(''), [f, setF] = useState({ owner_title: '', ...blankOwner }), [keep, setKeep] = useState({});
+    const u = unitOf[room], tags = tagsOf(data, room), mine = tags.filter(held);
+    const job = useJob('sold', !!room);
+    const allSet = mine.every(x => keep[x.serial]);
+    const kept = mine.filter(x => keep[x.serial] === 'keep');
+    const orAlone = kept.some(x => /^OR/.test(x.serial)) && !kept.some(x => /^(CO|MO)/.test(x.serial));
+    const name = [f.owner_title, f.owner_first_name, f.owner_last_name].filter(Boolean).join(' ');
+    const after = u ? { ...u, owner_company: '' } : null;
+    const say = u && html`<b>${unitLabel(u)}</b> เปลี่ยนเจ้าของร่วมเป็น <b>${name}</b> โทร ${f.owner_phone}
+      ${mine.map(x => keep[x.serial] === 'keep' ? html` ป้าย <b>${x.serial}</b> ให้เจ้าของใหม่ใช้ต่อ${sees(guardSees(x, after))}` : html` ป้าย <b>${x.serial}</b> เลิกใช้${sees(guardSees(x, after, 'ยกเลิก'))}`)}
+      ชื่อเจ้าของเดิมเก็บไว้ในหมายเหตุของห้อง`;
+    const save = async () => {
+      const list = mine.filter(x => keep[x.serial] === 'stop').map(x => [{ action: 'updateTag', serial: x.serial, fields: { tag_status: 'ยกเลิก', notes: addNote(x.notes, 'ขายห้อง เจ้าของใหม่ไม่ใช้ป้ายนี้ ' + today(), ' · ') } }, 'เลิกใช้ป้าย ' + x.serial + ' ไม่สำเร็จ ยังไม่ได้เปลี่ยนเจ้าของ: ']);
+      const past = 'เจ้าของเดิม: ' + [ownerName(u), u.owner_phone && 'โทร ' + u.owner_phone].filter(Boolean).join(' ') + ' ขายห้อง ' + today();
+      list.push([{ action: 'updateUnit', room_no: room, fields: { owner_title: f.owner_title, owner_first_name: f.owner_first_name.trim(), owner_last_name: f.owner_last_name.trim(), owner_company: '',
+        owner_phone: f.owner_phone, owner_phone_2: '', notes: addNote(u.notes, past, '\n') } }, 'บันทึกเจ้าของใหม่ไม่สำเร็จ: ']);
+      await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
+    };
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); setKeep({}); job.setMsg(null); }} />${u && html`<${UnitCard} u=${u} tags=${tags} />`}`, why: !u ? 'เลือกห้องก่อน' : '' },
+      { id: 'name', label: 'ชื่อเจ้าของใหม่', q: 'เจ้าของใหม่ชื่ออะไร?', body: html`<div class="ask-row">
+          <label class="f box">คำนำหน้า<select value=${f.owner_title} onChange=${e => setF({ ...f, owner_title: e.target.value })}>${['', ...((data.lists && data.lists.titles) || [])].map(x => html`<option value=${x}>${x || '—'}</option>`)}</select><span class="eg">ไม่ต้องเลือกก็ได้</span></label>
+          <${Box} label="ชื่อเจ้าของใหม่" eg="เช่น สมชาย" k="owner_first_name" f=${f} set=${setF} /><${Box} label="นามสกุลเจ้าของใหม่" eg="เช่น ใจดี" k="owner_last_name" f=${f} set=${setF} /></div>`,
+        why: !filled(f.owner_first_name) || !filled(f.owner_last_name) ? 'ใส่ชื่อและนามสกุลเจ้าของใหม่' : '' },
+      { id: 'phone', label: 'เบอร์เจ้าของใหม่', q: 'เบอร์โทรของเจ้าของใหม่?', body: html`<div class="ask-row"><${Box} label="โทรศัพท์เจ้าของใหม่" eg="ตัวเลข 9 หรือ 10 หลัก เช่น 0812345678" k="owner_phone" f=${f} set=${setF} mono=${true} /></div>`,
+        why: !phoneOk(f.owner_phone) ? 'เบอร์โทรต้องขึ้นต้นด้วย 0 และมี 9 หรือ 10 หลัก' : '' },
+      ...(mine.length ? [{ id: 'tags', label: 'ป้ายของห้อง', q: 'ป้ายของห้องนี้ ให้เจ้าของใหม่ใช้ต่อไหม?', body: html`<div>${mine.map(x => html`<div class="tag-choice" key=${x.serial} data-sold-tag=${x.serial}>
+          <b class="mono">${x.serial}</b> <span class="small">${plateOf(x)} · ${x.tag_status}</span>
+          <${Choice} value=${keep[x.serial] || ''} set=${v => setKeep({ ...keep, [x.serial]: v })} attr="data-wiz-keep" opts=${[['keep', 'ให้เจ้าของใหม่ใช้ต่อ'], ['stop', 'เลิกใช้ป้ายนี้']]} /></div>`)}</div>`,
+        why: !allSet ? 'เลือกให้ครบทุกป้าย' : orAlone ? 'ป้ายส้มต้องใช้คู่กับป้าย CO หรือ MO ถ้าเลิกใช้ CO หรือ MO ต้องเลิกใช้ป้ายส้มด้วย' : '' }] : []),
+      okStep(html`<${Sentence}>${say}</${Sentence}>`)];
+    return html`<${Steps} id="sold" title="ขายห้อง" list=${list} nav=${nav} save=${save} saveLabel="บันทึก เจ้าของใหม่" ...${job} />`;
+  }
+
+  // ── ค้างชำระ / ชำระแล้ว (P6): one box on the unit, said in plain words first (review A10). ──
+  function FeeWiz({ data, unitOf, reload, nav, openUnit, to: to0 }) {
+    const [room, setRoom] = useState(''), [to, setTo] = useState(to0 || ''), [o, setO] = useState(blankOwner);
+    const u = unitOf[room], tags = tagsOf(data, room);
+    const job = useJob('fee', !!room);
     const cur = u ? (u.common_fee_status || PAID) : '';
     const need = u ? ownerNeeds(u, false) : {};
-    const onCar = tags.filter(x => ON_CAR_OFF.indexOf(String(x.tag_status || '').trim()) < 0);
+    const car = tags.filter(onCar);
     const expired = tags.filter(x => String(x.tag_status || '').trim() === 'หมดอายุ');
     const toArrears = to === ARREARS;
-    const why = at === 0 ? (!u ? 'เลือกห้องก่อน' : !ownerFixOk(need, o) ? 'ห้องนี้ไม่มีชื่อเจ้าของ ระบบไม่ยอมบันทึก เติมชื่อและนามสกุลเจ้าของก่อน' : '')
-      : at === 1 ? (!to ? 'เลือกสถานะ' : to === cur ? 'ห้องนี้เป็น "' + cur + '" อยู่แล้ว' : '') : '';
-    const list = onCar.map(x => x.serial).join(', ');
+    const list0 = car.map(x => x.serial).join(', ');
     const say = u && (toArrears
-      ? html`ตั้ง <b>${unitLabel(u)}</b> เป็นค้างชำระค่าส่วนกลาง ป้ายทุกใบของห้องนี้${list ? ' (' + list + ')' : ''} จะถูกระงับทันที รปภ. สแกนแล้วจะเห็น: <b>ระงับสิทธิ์จอด</b> (รปภ. ไม่เห็นเหตุผล) และห้องนี้ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ`
-      : html`ตั้ง <b>${unitLabel(u)}</b> เป็นชำระปกติ ยกเลิกการระงับ${list ? ' ป้าย ' + onCar.map(x => x.serial + ' รปภ. สแกนแล้วจะเห็น: ' + guardSees(x, { ...u, common_fee_status: PAID })).join(', ') : ' ห้องนี้ไม่มีป้ายที่ใช้อยู่'}`);
-    const save = async () => {
-      setBusy(true); setMsg(null);
-      const ok = await runAll([[{ action: 'updateUnit', room_no: room, fields: Object.assign({ common_fee_status: to }, ownerFixFields(need, o)) }, 'บันทึกไม่สำเร็จ: ']], setMsg);
-      await reload(); setBusy(false);
-      if (ok) setDone(html`<${Sentence}>บันทึกแล้ว: ${say}</${Sentence}>
-        ${!toArrears && expired.length ? html`<p class="msg warn" data-fee-expired-done>ป้าย ${expired.map(x => x.serial).join(', ')} ตั้งสถานะเป็นหมดอายุไว้ ต้องเปลี่ยนสถานะป้ายเองด้วย</p>` : ''}
-        <button data-wiz-open onClick=${() => openUnit(room)}>เปิด ${unitLabel(u)}</button>`);
-    };
-    const body = [
-      html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); setMsg(null); }} />
-        ${u && html`<${UnitCard} u=${u} tags=${tags}><span class=${'pill ' + (cur === ARREARS ? 'bad' : 'ok')} data-fee-now>ค่าส่วนกลาง: ${cur}</span><//>
-          <${OwnerFix} need=${need} f=${o} setF=${setO} />`}`,
-      html`<${Choice} value=${to} set=${setTo} attr="data-wiz-fee" opts=${[[ARREARS, 'ค้างชำระค่าส่วนกลาง', 'ป้ายทุกใบของห้องถูกระงับ'], [PAID, 'ชำระปกติ', 'ยกเลิกการระงับ']]} />
-        ${u ? html`<p class="small">ตอนนี้: ${cur}</p>` : ''}`,
-      u && html`<${Sentence}>${say}</${Sentence}>
-        ${!toArrears && expired.length ? html`<p class="msg warn" data-fee-expired>ป้าย ${expired.map(x => x.serial).join(', ')} ตั้งสถานะเป็นหมดอายุไว้ การชำระไม่ได้แก้สถานะป้าย ต้องเปลี่ยนสถานะป้ายเองด้วย (เปิดห้องหลังบันทึก)</p>` : ''}`];
-    return html`<${Steps} id="fee" title="ค้างชำระ / ชำระแล้ว" labels=${['ห้อง', 'สถานะค่าส่วนกลาง', 'ยืนยัน']} at=${at} setAt=${setAt} canNext=${!why} why=${why} body=${body[at]} save=${save}
-      saveLabel=${toArrears ? 'ระงับสิทธิ์จอด' : 'บันทึกชำระแล้ว'} danger=${toArrears} busy=${busy} msg=${msg} close=${close} done=${done} />`;
-  }
-
-  // ── Hint jobs: pick the unit, then its panel opens with the one-line hint on top. ──
-  function PickJob({ data, id, openUnit, go, close }) {
-    const [title, text] = JOB_HINTS[id];
-    const tenantJob = id === 'renew' || id === 'moveout';
-    return html`<div class="card wiz" data-pick-job=${id}>
-      <div class="wiz-head"><h2>${title}: เลือกห้อง</h2></div>
-      <p class="job-hint-text">${text}</p>
-      <${UnitPick} data=${data} onPick=${r => openUnit(r, id)} keep=${tenantJob ? (u => u.resident_type === TENANT) : null} note=${tenantJob ? 'แสดงเฉพาะห้องที่ผู้อยู่อาศัยเป็นผู้เช่า' : ''} />
-      <div class="actions"><button data-wiz-cancel onClick=${() => close(true)}>กลับหน้าแรก</button>
-        ${id === 'renew' ? html`<button data-pick-ending onClick=${() => go('ending')}>ดูป้ายผู้เช่าใกล้หมด</button>` : ''}</div>
-    </div>`;
+      ? html`ตั้ง <b>${unitLabel(u)}</b> เป็นค้างชำระค่าส่วนกลาง ป้ายทุกใบของห้องนี้${list0 ? ' (' + list0 + ')' : ''} จะถูกระงับทันที${sees('ระงับสิทธิ์จอด')} (รปภ. ไม่เห็นเหตุผล) และห้องนี้ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ`
+      : html`ตั้ง <b>${unitLabel(u)}</b> เป็นชำระปกติ ยกเลิกการระงับ${list0 ? ' ป้าย ' + car.map(x => x.serial + ' รปภ. สแกนแล้วจะเห็น: ' + guardSees(x, { ...u, common_fee_status: PAID })).join(', ') : ' ห้องนี้ไม่มีป้ายที่ใช้อยู่'}`);
+    const save = () => job.run([[{ action: 'updateUnit', room_no: room, fields: Object.assign({ common_fee_status: to }, ownerFixFields(need, o)) }, 'บันทึกไม่สำเร็จ: ']], reload,
+      html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit}>${!toArrears && expired.length ? html`<p class="msg warn" data-fee-expired-done>ป้าย ${expired.map(x => x.serial).join(', ')} ตั้งสถานะเป็นหมดอายุไว้ ต้องเปลี่ยนสถานะป้ายเองด้วย</p>` : ''}<//>`);
+    const list = [
+      { id: 'unit', label: 'ห้อง', body: html`<${UnitPick} data=${data} room=${room} onPick=${r => { setRoom(r); job.setMsg(null); }} />
+          ${u && html`<${UnitCard} u=${u} tags=${tags}><span class=${'pill ' + (cur === ARREARS ? 'bad' : 'ok')} data-fee-now>ค่าส่วนกลาง: ${cur}</span><//>`}`, why: !u ? 'เลือกห้องก่อน' : '' },
+      ...(u && need.name ? [ownerStep(need, o, setO)] : []),
+      { id: 'fee', label: 'ค่าส่วนกลาง', q: 'ค่าส่วนกลางของห้องนี้?', body: html`<${Choice} value=${to} set=${setTo} attr="data-wiz-fee" opts=${[[ARREARS, 'ค้างชำระ', 'ป้ายทุกใบของห้องถูกระงับ'], [PAID, 'ชำระปกติ', 'ยกเลิกการระงับ']]} />
+          ${u ? html`<p class="small">ตอนนี้: ${cur}</p>` : ''}`,
+        why: !to ? 'เลือกข้อใดข้อหนึ่ง' : to === cur ? 'ห้องนี้เป็น "' + cur + '" อยู่แล้ว' : '' },
+      okStep(html`<${Sentence}>${say}</${Sentence}>`, !toArrears && expired.length ? html`<p class="msg warn" data-fee-expired>ป้าย ${expired.map(x => x.serial).join(', ')} ตั้งสถานะเป็นหมดอายุไว้ การชำระไม่ได้แก้สถานะป้าย ต้องเปลี่ยนสถานะป้ายเองด้วย (เปิดห้องหลังบันทึก)</p>` : '')];
+    return html`<${Steps} id="fee" title=${toArrears ? 'ค้างชำระ' : 'ชำระแล้ว'} list=${list} nav=${nav} save=${save}
+      saveLabel=${toArrears ? 'บันทึก ระงับสิทธิ์จอด' : 'บันทึก ชำระแล้ว'} danger=${toArrears} ...${job} />`;
   }
 
   // ── Home ──
-  const W = { issue: IssueWiz, handover: HandoverWiz, movein: MoveInWiz, fee: FeeWiz };
+  const JOBS = { issue: [IssueWiz], handover: [HandoverWiz], movein: [MoveInWiz], renew: [RenewWiz], moveout: [MoveOutWiz], car: [CarWiz], lost: [LostWiz],
+    return: [ReturnWiz], sold: [SoldWiz], arrears: [FeeWiz, { to: ARREARS }], paid: [FeeWiz, { to: PAID }] };
   const OFFICE = 'เฉพาะสำนักงาน';
-  function Home({ data, ro, unitOf, overview, counts, reload, openUnit, go, setOr, job, setJob, close }) {
+  // People who come to the office: large buttons with a two to four word line. The rest are small plain buttons.
+  const BIG = [['issue', 'รถเจ้าของร่วม'], ['handover', 'มารับป้าย'], ['movein', 'บันทึกผู้เช่า'], ['renew', 'เลื่อนวันสิ้นสุด'], ['moveout', 'คืนป้ายผู้เช่า'],
+    ['car', 'ทะเบียนใหม่'], ['lost', 'หายหรือชำรุด'], ['return', 'เลิกใช้ป้าย'], ['sold', 'เจ้าของใหม่'], ['or', 'มอเตอร์ไซค์คันที่ 2']];
+  const SMALL = [
+    ['money', 'เรื่องเงิน', [['arrears', 'ค้างชำระ', { job: true }], ['paid', 'ชำระแล้ว', { job: true }]]],
+    ['guard', 'รปภ. แจ้งมา', [['vios', 'ความผิด', { tab: 'vios' }], ['items', 'งานติดตาม', { tab: 'items' }], ['day', 'สรุปประจำวัน', { tab: 'day' }]]],
+    ['reg', 'ดูแลทะเบียน', [['fix', 'ข้อมูลที่ต้องแก้', { tab: 'fix' }], ['wrong', 'แก้รายการที่บันทึกผิด', { tab: 'units', blank: true, office: true }], ['serials', 'เพิ่มเลขป้าย', { tab: 'tags', office: true }]]],
+    ['sys', 'ระบบ', [['backup', 'สำรองข้อมูล', { tab: 'backup' }], ['letters', 'ตัวอักษรที่สอน', { tab: 'letters' }], ['photos', 'คลังรูป', { tab: 'photos' }]]]];
+  function Home({ data, ro, unitOf, overview, counts, reload, openUnit, go, setOr, job, jobN, nav }) {
     const [q, setQ] = useState('');
     const rows = useMemo(() => searchUnits(data, q), [data, q]);
-    if (job && !ro) {
-      if (job.k === 'pick') return html`<${PickJob} data=${data} id=${job.id} openUnit=${openUnit} go=${go} close=${close} />`;
-      const C = W[job.k];
-      if (C) return html`<${C} key=${job.k + (job.to || '')} data=${data} unitOf=${unitOf} reload=${reload} close=${close} openUnit=${openUnit} to=${job.to} />`;
+    if (job && !ro && JOBS[job]) {
+      const [C, extra] = JOBS[job];
+      return html`<${C} key=${job + ':' + jobN} data=${data} unitOf=${unitOf} reload=${reload} nav=${nav} openUnit=${openUnit} ...${extra || {}} />`;
     }
-    const wiz = { k: 'wiz' }, pick = { k: 'pick' }, office = { office: true };
-    const GROUPS = [
-      ['office', 'คนมาที่สำนักงาน', [
-        ['issue', 'ออกป้ายใหม่', 'เจ้าของร่วมนำรถมาลงทะเบียน (CO, MO)', wiz],
-        ['handover', 'มอบป้ายที่รอรับ', 'ป้ายออกไว้แล้ว เจ้าของรถมารับ', wiz],
-        ['movein', 'ผู้เช่าย้ายเข้า', 'บันทึกผู้เช่า แล้วออกป้าย CR หรือ MR', wiz],
-        ['renew', 'ต่อสัญญาเช่า', 'เลื่อนวันสิ้นสุดสัญญาและวันหมดอายุป้าย', pick],
-        ['moveout', 'ผู้เช่าย้ายออก', 'คืนป้ายผู้เช่า แล้วเปลี่ยนห้องเป็นเจ้าของร่วม', pick],
-        ['car', 'เปลี่ยนรถ', 'เปลี่ยนทะเบียนรถบนป้ายเดิม', pick],
-        ['lost', 'ป้ายหาย', 'แจ้งป้ายหาย แล้วออกป้ายใหม่', pick],
-        ['return', 'คืนป้าย', 'เลิกใช้ที่จอด ป้ายกลับมาที่สำนักงาน', pick],
-        ['or', 'ป้ายส้ม', 'มอเตอร์ไซค์คันที่ 2 ของเจ้าของร่วม เช่าจอดรายเดือน', { k: 'or', office: true }],
-        ['sold', 'ขายห้อง', 'เปลี่ยนเจ้าของร่วมของห้อง', pick]]],
-      ['money', 'เรื่องเงิน', [
-        ['arrears', 'ค้างชำระ', 'ระงับสิทธิ์จอดของทุกป้ายในห้อง', { k: 'fee', to: ARREARS }],
-        ['paid', 'ชำระแล้ว', 'ยกเลิกการระงับ ป้ายกลับมาใช้ได้', { k: 'fee', to: PAID }]]],
-      ['guard', 'รปภ. แจ้งมา', [
-        ['vios', 'ความผิด', 'เรื่องที่ รปภ. บันทึกไว้ ปิดเรื่องเมื่อจัดการแล้ว', { tab: 'vios' }],
-        ['items', 'งานติดตาม', 'งานที่ต้องตอบหรือติดตามต่อ', { tab: 'items' }],
-        ['day', 'สรุปประจำวัน', 'การสแกนและงานของวันนี้ พิมพ์รายงานได้', { tab: 'day' }]]],
-      ['reg', 'ดูแลทะเบียน', [
-        ['fix', 'ข้อมูลที่ต้องแก้', 'ข้อมูลที่ไม่ครบหรือขัดกัน เปิดห้องแล้วแก้', { tab: 'fix' }],
-        ['wrong', 'แก้รายการที่บันทึกผิด', 'ป้ายลงผิดห้อง หรือห้องที่บันทึกซ้ำ', { tab: 'units', hint: 'wrong', office: true }],
-        ['serials', 'เพิ่มเลขป้าย', 'เมื่อพิมพ์ป้ายชุดใหม่มาแล้ว', { tab: 'tags', office: true }]]],
-      ['sys', 'ระบบ', [
-        ['backup', 'สำรองข้อมูล', 'ดูและสร้างสำเนาสำรองของทะเบียน', { tab: 'backup' }],
-        ['letters', 'ตัวอักษรที่สอน', 'ตัวอักษรที่โทรศัพท์ รปภ. ใช้อ่านทะเบียน', { tab: 'letters' }],
-        ['photos', 'คลังรูป', 'รูปจากโทรศัพท์และจากสำนักงาน', { tab: 'photos' }]]],
-    ];
-    const act = (key, o) => o.k === 'wiz' ? setJob({ k: key }) : o.k === 'fee' ? setJob({ k: 'fee', to: o.to }) : o.k === 'pick' ? setJob({ k: 'pick', id: key })
-      : o.k === 'or' ? setOr(true) : go(o.tab, o.hint);
-    const offOnly = o => o.office || o.k === 'wiz' || o.k === 'fee' || o.k === 'pick';
+    const bigBtn = ([key, sub]) => { const off = ro; return html`<button key=${key} type="button" class="home-btn big" data-home-btn=${key} disabled=${off} title=${off ? OFFICE : ''}
+      onClick=${() => key === 'or' ? setOr(true) : nav.open(key)}><b>${key === 'or' ? 'ป้ายส้ม' : JOB_TITLES[key]}${counts[key] ? html` <span class="count">${counts[key]}</span>` : ''}</b><span>${off ? OFFICE : sub}</span></button>`; };
+    const smallBtn = ([key, label, o]) => { const off = ro && (o.job || o.office); return html`<button key=${key} type="button" class="home-btn small" data-home-btn=${key} disabled=${off} title=${off ? OFFICE : ''}
+      onClick=${() => o.job ? nav.open(key) : go(o.tab, o.blank)}>${label}${counts[key] ? html` <span class="count">${counts[key]}</span>` : ''}${off ? html` <span class="small">${OFFICE}</span>` : ''}</button>`; };
     return html`<div class="home" data-home>
       <div class="home-search">
-        <input data-home-search value=${q} onChange=${e => setQ(e.target.value)} placeholder="ค้นหา: เลขห้อง บ้านเลขที่ (3/34) ทะเบียนรถ เลขป้าย หรือชื่อ" aria-label="ค้นหาห้อง" />
+        <input data-home-search value=${q} onChange=${e => setQ(e.target.value)} placeholder="ค้นหาห้อง: เลขห้อง บ้านเลขที่ ทะเบียนรถ เลขป้าย หรือชื่อ" aria-label="ค้นหาห้อง" />
         ${q.trim() ? rows.length ? html`<${UnitHits} rows=${rows} attr="data-home-result" onPick=${r => openUnit(r)} max=${15} />` : html`<p class="small" data-home-none>ไม่พบห้องที่ตรงกับ "${q}"</p>` : ''}
       </div>
+      <section class="home-group office" data-home-group="office"><h2 class="home-h">คนมาที่สำนักงาน</h2><div class="home-btns">${BIG.map(bigBtn)}</div></section>
       <h2 class="home-h">งานวันนี้</h2>
       ${overview}
-      ${GROUPS.map(([g, title, items]) => html`<section key=${g} class=${'home-group ' + g} data-home-group=${g}><h2 class="home-h">${title}</h2><div class="home-btns">
-        ${items.map(([key, label, sub, o]) => { const off = ro && offOnly(o), big = o.k === 'wiz' || o.k === 'fee'; return html`<button key=${key} type="button" class=${'home-btn' + (big ? ' big' : '')} data-home-btn=${key}
-          disabled=${off} title=${off ? OFFICE : ''} onClick=${() => act(key, o)}><b>${label}${counts[key] ? html` <span class="count">${counts[key]}</span>` : ''}</b><span>${off ? OFFICE : sub}</span></button>`; })}
-      </div></section>`)}
+      <div class="home-small">${SMALL.map(([g, title, items]) => html`<section key=${g} class=${'home-group ' + g} data-home-group=${g}><h2 class="home-h">${title}</h2>
+        <div class="home-links">${items.map(smallBtn)}</div></section>`)}</div>
     </div>`;
   }
-  return { Home, searchUnits, guardSees };
+  return { Home, searchUnits, guardSees, JOBS };
 }
