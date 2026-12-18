@@ -1848,7 +1848,7 @@ function Desk({ user, onOut, scriptV }) {
     return () => window.removeEventListener('popstate', on);
   }, []);
   const nav = { at: step, next: n => { setStep(n); push({ job, step: n, group }); }, back, close: closeJob, open: openJob, finished: () => setJobDone(true),
-    homeLabel: group ? 'กลับหน้า' + GROUP_TITLES[group] : '' };
+    homeLabel: group ? 'กลับไปที่ ' + GROUP_TITLES[group] : '' };
   const ro = !(data && data.can_edit);
   const portal = +scriptV >= PORTAL_SCRIPT_V;
   const unitOf = useMemo(() => data ? Object.fromEntries(data.units.map(u => [u.room_no, u])) : {}, [data]);

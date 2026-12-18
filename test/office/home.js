@@ -34,22 +34,22 @@ export const JOB_TITLES = { issue: 'ออกป้ายใหม่', handover
 // form, tab a page (blank: with no unit chosen). office: greyed for the committee. portal: only with script v5, as the
 // menu. sub: a two to four word grey line. Icons are Lucide glyphs in app/icons.js.
 export const GROUPS = [
-  ['office', 'คนมาที่สำนักงาน', 'users', [
+  ['office', 'บริการหน้าเคาน์เตอร์', 'users', [
     ['issue', 'key-round', { job: 1, sub: 'รถเจ้าของร่วม' }], ['handover', 'hand-helping', { job: 1, sub: 'มารับป้าย' }],
     ['movein', 'user-round-plus', { job: 1, sub: 'บันทึกผู้เช่า' }], ['renew', 'calendar-clock', { job: 1, sub: 'เลื่อนวันสิ้นสุด' }],
     ['moveout', 'user-round-minus', { job: 1, sub: 'คืนป้ายผู้เช่า' }], ['car', 'car', { job: 1, sub: 'ทะเบียนใหม่' }],
     ['lost', 'search-x', { job: 1, sub: 'หายหรือชำรุด' }], ['return', 'undo-2', { job: 1, sub: 'เลิกใช้ป้าย' }],
     ['or', 'bike', { or: 1, office: 1, label: 'ป้ายส้ม', sub: 'มอเตอร์ไซค์คันที่ 2' }], ['sold', 'handshake', { job: 1, sub: 'เจ้าของใหม่' }]]],
-  ['money', 'เรื่องเงิน', 'wallet', [
+  ['money', 'การชำระเงิน', 'wallet', [
     ['arrears', 'badge-alert', { job: 1, sub: 'ระงับป้ายของห้อง' }], ['paid', 'badge-check', { job: 1, sub: 'ยกเลิกการระงับ' }]]],
-  ['guard', 'รปภ. แจ้งมา', 'cctv', [
+  ['guard', 'รายงาน รปภ.', 'cctv', [
     ['vios', 'triangle-alert', { tab: 'vios', label: 'ความผิด' }], ['items', 'list-todo', { tab: 'items', label: 'งานติดตาม' }],
     ['day', 'calendar-days', { tab: 'day', label: 'สรุปประจำวัน' }]]],
-  ['reg', 'ดูแลทะเบียน', 'clipboard-list', [
+  ['reg', 'จัดการข้อมูลทะเบียนและป้าย', 'clipboard-list', [
     ['units', 'building-2', { tab: 'units', label: 'ห้องและป้าย' }], ['fix', 'file-pen-line', { tab: 'fix', label: 'ข้อมูลที่ต้องแก้' }],
     ['wrong', 'pencil', { tab: 'units', blank: 1, office: 1, label: 'แก้รายการที่บันทึกผิด' }], ['serials', 'square-plus', { tab: 'tags', office: 1, label: 'เพิ่มเลขป้าย' }],
     ['tags', 'tags', { tab: 'tags', label: 'ป้ายทั้งหมด' }], ['plates', 'history', { tab: 'plates', label: 'ทะเบียนรถในประวัติ' }]]],
-  ['sys', 'ระบบ', 'settings', [
+  ['sys', 'ตั้งค่าระบบ', 'settings', [
     ['backup', 'database-backup', { tab: 'backup', label: 'สำรองข้อมูล' }], ['letters', 'type', { tab: 'letters', label: 'ตัวอักษรที่สอน' }],
     ['photos', 'images', { tab: 'photos', label: 'คลังรูป' }], ['scans', 'scan-line', { tab: 'scans', label: 'ประวัติการสแกน' }],
     ['log', 'file-clock', { tab: 'log', label: 'ประวัติการแก้ไข', portal: 1 }], ['removed', 'trash-2', { tab: 'removed', label: 'รายการที่ลบ', portal: 1 }]]]];
@@ -201,7 +201,7 @@ export function makeHome(h) {
     return free.length ? html`<div class="serial-box"><span class="small">หยิบป้ายที่พิมพ์เลขนี้</span><div class="big-serial mono" data-wiz-serial-big>${t.serial}</div>
         ${free.length > 1 ? html`<label class="f serial-pick">หรือเลือกเลขอื่น<select data-wiz-serial value=${t.serial} onChange=${e => setT({ ...t, serial: e.target.value })}>${free.map(x => html`<option value=${x}>${x}</option>`)}</select></label>`
           : html`<input type="hidden" data-wiz-serial value=${t.serial} />`}</div>`
-      : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${pfx} ว่าง เพิ่มเลขป้ายได้ที่ หน้าแรก › ดูแลทะเบียน › เพิ่มเลขป้าย</p>`;
+      : html`<p class="msg bad" data-wiz-no-free>ไม่มีเลขป้าย ${pfx} ว่าง เพิ่มเลขป้ายได้ที่ หน้าแรก › จัดการข้อมูลทะเบียนและป้าย › เพิ่มเลขป้าย</p>`;
   };
   const plateIn = t => filled(t.plate_letters) && filled(t.plate_number);
   const red = t => t.plate_temporary === 'ใช่';
@@ -241,7 +241,7 @@ export function makeHome(h) {
     const u = unitOf[room], tags = tagsOf(data, room);
     const heldOwn = tags.filter(x => held(x) && /^(CO|MO)/.test(x.serial)), heldTen = tags.filter(x => held(x) && /^(CR|MR)/.test(x.serial));
     const need = u ? ownerNeeds(u, true) : {};
-    const block = !u ? '' : u.common_fee_status === ARREARS ? 'ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ (หน้าแรก › เรื่องเงิน › ชำระแล้ว)'
+    const block = !u ? '' : u.common_fee_status === ARREARS ? 'ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ (หน้าแรก › การชำระเงิน › ชำระแล้ว)'
       : u.resident_type === TENANT || heldTen.length ? 'ห้องนี้ผู้อยู่อาศัยคือผู้เช่า ป้าย CO และ MO เป็นของเจ้าของร่วม ถ้าผู้เช่ามีรถ ใช้ "ผู้เช่าย้ายเข้า" ถ้าผู้เช่าย้ายออกแล้ว ทำ "ผู้เช่าย้ายออก" ก่อน'
       : heldOwn.length ? 'ห้องนี้มีป้าย ' + heldOwn.map(x => x.serial).join(', ') + ' อยู่แล้ว ห้องหนึ่งลงทะเบียนรถได้ 1 คัน มอเตอร์ไซค์คันที่ 2 ใช้ป้ายส้ม' : '';
     const job = useJob('issue', !!room && !block);
@@ -523,7 +523,7 @@ export function makeHome(h) {
           <${Eg}>ป้ายเดิมจะใช้ไม่ได้อีก รปภ. สแกนแล้วจะเห็น "แจ้งหาย"</${Eg}>`, why: !reason ? 'เลือกข้อใดข้อหนึ่ง' : '' },
       { id: 'again', label: 'ป้ายใหม่', q: 'ออกป้ายใหม่แทนเลยไหม?', body: html`<div>
           <${Choice} value=${again} set=${pickAgain} attr="data-wiz-again" opts=${[['yes', 'ออกป้ายใหม่แทน', 'ข้อมูลรถเหมือนป้ายเดิม', arrears || !free.length], ['no', 'ยังไม่ออก', 'บันทึกเฉพาะป้ายหาย']]} />
-          ${arrears ? html`<p class="small warn-text" data-wiz-arrears>ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ</p>` : !free.length && ty ? html`<p class="small warn-text" data-wiz-no-free>ไม่มีเลขป้าย ${ty} ว่าง เพิ่มเลขป้ายได้ที่ หน้าแรก › ดูแลทะเบียน › เพิ่มเลขป้าย</p>` : ''}
+          ${arrears ? html`<p class="small warn-text" data-wiz-arrears>ห้องนี้ค้างชำระค่าส่วนกลาง ออกป้ายใหม่ไม่ได้จนกว่าจะชำระ</p>` : !free.length && ty ? html`<p class="small warn-text" data-wiz-no-free>ไม่มีเลขป้าย ${ty} ว่าง เพิ่มเลขป้ายได้ที่ หน้าแรก › จัดการข้อมูลทะเบียนและป้าย › เพิ่มเลขป้าย</p>` : ''}
           ${issuing && ty ? html`<${SerialBig} data=${data} pfx=${ty} t=${t} setT=${setT} />` : ''}</div>`,
         why: !again ? 'เลือกข้อใดข้อหนึ่ง' : issuing && !t.serial ? 'ไม่มีเลขป้ายว่าง' : '' },
       ...(issuing && oldNoPlate ? [plateStep(t, setT, warn, 'ป้ายเดิมไม่มีทะเบียนรถ ทะเบียนรถคันนี้?')] : []),
