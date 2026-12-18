@@ -25,6 +25,7 @@ import { RecordTable, details, forget, buildSectionsWorkbook, reportStamp, repor
 import { glyphPath, glyphBox, THAI_LETTERS, DIGITS } from '../app/plate-core.js';
 import { makePhotoLib } from './photos.js';
 import { buildDayPdf } from './pdf.js';
+import { makeHome, JOB_HINTS } from './home.js';
 
 // Lets templates use plain CSS text in style="…", as app/view.js does.
 const css = t => Object.fromEntries(t.split(';').map(d => d.split(':')).filter(d => d[0] && d[0].trim() && d.length > 1).map(([k, ...v]) => [k.trim().replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v.join(':').trim()]));
@@ -1728,10 +1729,15 @@ function BackupTab({ ro, scriptV, reload }) {
 }
 
 // ── Page ──
+// Home page with the search, the figures and the job buttons (office/home.js, test build 65, P, 18 Dec 2026).
+const HOME = makeHome({ html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
+  phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear: CONFIG.tagYear || 2570 });
 function Desk({ user, onOut, scriptV }) {
-  const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('units'), [sel, setSelRaw] = useState(null), [orOpen, setOr] = useState(false);
+  const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('home'), [sel, setSelRaw] = useState(null), [orOpen, setOr] = useState(false);
   const [q, setQ] = useState(''), [pri, setPri] = useState(''), [res, setRes] = useState(''), [tagF, setTagF] = useState(''), [onlyArrears, setOnlyArrears] = useState(false), [onlyOpen, setOnlyOpen] = useState(false), [onlyMissing, setOnlyMissing] = useState(false);
   const [tagInit, setTagInit] = useState({}), [jumpN, setJumpN] = useState(0);
+  // job: a step form or unit picker open on the home page. hint: the one-line job hint over the unit panel.
+  const [job, setJob] = useState(null), [hint, setHint] = useState(null);
   const load = async () => {
     const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; }
     setErr(''); setData(j);
@@ -1748,8 +1754,13 @@ function Desk({ user, onOut, scriptV }) {
     return () => { clearInterval(t); ['pointerdown', 'keydown'].forEach(ev => window.removeEventListener(ev, bump, true)); };
   }, []);
   const setSel = async room => { if (room !== sel && !(await leaveOk())) return; dirty.clear(); setSelRaw(room); };
-  const setTab = async t => { if (t !== tab && !(await leaveOk())) return; dirty.clear(); setTagInit({}); setTabRaw(t); };
-  const openUnit = async room => { if (!(await leaveOk())) return; dirty.clear(); setSelRaw(room); setTabRaw('units'); };
+  const setTab = async t => { if ((t !== tab || job) && !(await leaveOk())) return; dirty.clear(); setTagInit({}); setJob(null); setHint(null); setTabRaw(t); };
+  // hintId (from the home page jobs) puts that job's one-line hint over the unit panel.
+  const openUnit = async (room, hintId) => { if (!(await leaveOk())) return; dirty.clear(); setJob(null); setHint(hintId && JOB_HINTS[hintId] ? hintId : null); setSelRaw(room); setTabRaw('units'); };
+  // A home button that opens a page, with an optional hint (แก้รายการที่บันทึกผิด opens the units page with no unit chosen).
+  const go = async (t, hintId) => { if (!(await leaveOk())) return; dirty.clear(); setJob(null); setTagInit({}); setHint(hintId || null); if (hintId) setSelRaw(null); setTabRaw(t); };
+  // Leaving a step form: Cancel asks first when something was filled in, the button after a save does not.
+  const closeJob = async saved => { if (!saved && !(await leaveOk())) return; dirty.clear(); setJob(null); };
   const ro = !(data && data.can_edit);
   const portal = +scriptV >= PORTAL_SCRIPT_V;
   const unitOf = useMemo(() => data ? Object.fromEntries(data.units.map(u => [u.room_no, u])) : {}, [data]);
@@ -1782,7 +1793,9 @@ function Desk({ user, onOut, scriptV }) {
     ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['photos', 'คลังรูป'], ['letters', 'ตัวอักษรที่สอน']]],
     ['ระบบ', [...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
-  const here = NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).find(x => x[1]) || NAV[0];
+  const JOB_TH = { issue: 'ออกป้ายใหม่', handover: 'มอบป้ายที่รอรับ', movein: 'ผู้เช่าย้ายเข้า', fee: 'ค้างชำระ / ชำระแล้ว' };
+  const here = tab === 'home' ? ['หน้าแรก', ['home', job ? (job.k === 'pick' ? JOB_HINTS[job.id][0] : JOB_TH[job.k]) : 'งานวันนี้']]
+    : NAV.map(([g, items]) => [g, items.find(([k]) => k === tab)]).find(x => x[1]) || NAV[0];
   // ป้ายถูกระงับ counts every ป้าย on a car whose unit is in arrears, also one marked หมดอายุ, which ป้ายที่ออกแล้ว leaves out.
   const suspended = data.tags.filter(t => t.room_no && suspendedTag(t)).length, waiting = heldTags.filter(t => t.tag_status === 'รอรับ').length;
   const arrearsUnits = data.units.filter(u => u.common_fee_status === ARREARS).length;
@@ -1790,15 +1803,14 @@ function Desk({ user, onOut, scriptV }) {
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   // Each figure in the overview opens the list it counts, with the matching filter (review A2, P, 18 Dec 2026).
   const jump = async (t, f = {}) => {
-    if (!(await leaveOk())) return; dirty.clear(); setTagInit(f); setJumpN(n => n + 1);
+    if (!(await leaveOk())) return; dirty.clear(); setJob(null); setHint(null); setTagInit(f); setJumpN(n => n + 1);
     if (t === 'units') { clear(); if (f.arrears) setOnlyArrears(true); }
     setTabRaw(t);
   };
   const fig = (k, label, value, go, o = {}) => html`<div class="ov-link" role="button" tabIndex="0" data-ov=${k} data-ending-stat=${o.stat === 'ending' ? '' : undefined} title=${'เปิดรายการ: ' + label} onClick=${go}
     onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }}><dt>${label}</dt><dd class=${o.hot ? 'hot' : ''}>${value}</dd>${o.note ? html`<dt class="ov-note">${o.note}</dt>` : ''}</div>`;
-  return html`<div class="wrap">
-    ${!portal && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} การลบ ประวัติการแก้ไข และการเพิ่มเลขป้ายจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${PORTAL_SCRIPT_V}</div>`}
-    <section class="overview" aria-label="ภาพรวมทะเบียน">
+  // The overview strip (งานวันนี้) sits on the home page only, so the other pages get their height back (P, 18 Dec 2026).
+  const overview = html`<section class="overview" aria-label="ภาพรวมทะเบียน">
       <div class="ov-group"><div class="ov-h">ทะเบียน</div><dl>
         ${fig('units', 'ห้อง', data.units.length, () => jump('units'))}
         ${fig('held', 'ป้ายที่ออกแล้ว', heldTags.length, () => jump('tags', { st: 'held' }), { note: 'ใช้งาน ' + (heldTags.length - waiting) + ' · รอรับ ' + waiting })}
@@ -1812,9 +1824,12 @@ function Desk({ user, onOut, scriptV }) {
         ${fig('ending', 'ป้ายผู้เช่าหมดหรือใกล้หมด (' + SOON_DAYS + ' วัน)', endingN, () => jump('ending'), { hot: endingN, stat: 'ending' })}
         ${fig('items', 'งานติดตามที่เปิดอยู่', openItems, () => jump('items'), { hot: openItems })}
         ${fig('vios', 'ความผิดที่ยังไม่ปิด', openVios, () => jump('vios'), { hot: openVios })}</dl></div>
-    </section>
+    </section>`;
+  return html`<div class="wrap">
+    ${!portal && html`<div class="msg warn">สคริปต์ฐานข้อมูลยังเป็นเวอร์ชัน ${scriptV || '?'} การลบ ประวัติการแก้ไข และการเพิ่มเลขป้ายจะใช้ได้เมื่อ deploy สคริปต์เวอร์ชัน ${PORTAL_SCRIPT_V}</div>`}
     <div class="desk">
     <nav class="side" aria-label="เมนูหน้าสำนักงาน">
+      <div class="nav-top"><button class=${'nav-item nav-home' + (tab === 'home' ? ' on' : '')} data-tab="home" aria-current=${tab === 'home' ? 'page' : null} onClick=${() => setTab('home')}><span>หน้าแรก</span></button></div>
       ${NAV.map(([g, items]) => html`<div class="nav-group"><div class="nav-h">${g}</div>
         ${items.map(([k, label, count]) => html`<button class=${'nav-item' + (tab === k ? ' on' : '')} data-tab=${k} aria-current=${tab === k ? 'page' : null} onClick=${() => setTab(k)}>
           <span>${label}</span>${count ? html`<span class="count">${count}</span>` : ''}</button>`)}</div>`)}
@@ -1825,7 +1840,9 @@ function Desk({ user, onOut, scriptV }) {
     <div class="crumb"><span>${here[0]}</span> › <b>${here[1] ? here[1][1] : ''}</b></div>
     ${err && html`<div class="msg bad">${err}</div>`}
     ${orOpen && html`<${OrIssue} data=${data} unitOf=${unitOf} reload=${load} room=${orOpen === true ? '' : orOpen} close=${() => setOr(false)} openUnit=${openUnit} />`}
-    ${tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
+    ${tab === 'home' ? html`<${HOME.Home} data=${data} ro=${ro} unitOf=${unitOf} overview=${overview} reload=${load} openUnit=${openUnit} go=${go} setOr=${setOr}
+        job=${job} setJob=${setJob} close=${closeJob} counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length }} />`
+    : tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} key=${'tags' + jumpN} init=${tagInit} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} issueOr=${ro ? null : () => setOr(true)} />`
     : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'day' ? html`<${DayTab} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
@@ -1860,7 +1877,8 @@ function Desk({ user, onOut, scriptV }) {
         ${!ro && html`<div class="list-foot small" data-add-unit-foot>ทะเบียนมีครบ ${data.units.length} ห้องแล้ว เพิ่มห้องใหม่เฉพาะห้องที่ไม่มีในรายการ
           <button class="link-btn" data-add-unit onClick=${() => setSel('new')}>+ เพิ่มห้องใหม่</button></div>`}
       </div>
-      <div>${sel === 'new' ? html`<${AddUnit} data=${data} reload=${load} done=${room => setSelRaw(room || null)} />`
+      <div>${hint && JOB_HINTS[hint] ? html`<div class="job-hint" data-job-hint=${hint}><b>${JOB_HINTS[hint][0]}:</b> ${JOB_HINTS[hint][1]}<button class="link-btn" onClick=${() => setHint(null)}>ปิด</button></div>` : ''}
+        ${sel === 'new' ? html`<${AddUnit} data=${data} reload=${load} done=${room => setSelRaw(room || null)} />`
         : unit ? html`<${UnitPanel} key=${unit.room_no} unit=${unit} data=${data} ro=${ro} reload=${load} portal=${portal} />` : html`<div class="card empty"><${Pet} p=${CAST.users} h=${120} /><div class="small">เลือกห้องจากรายการทางซ้าย</div></div>`}</div>
     </div>`}
     </main></div>
