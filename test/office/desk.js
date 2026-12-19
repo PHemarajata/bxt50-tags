@@ -372,6 +372,7 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
       <div class="head"><h2>${unitLabel(unit)}</h2>
         ${unit.common_fee_status === ARREARS && html`<span class="pill bad">ค้างชำระค่าส่วนกลาง · ป้ายถูกระงับ</span>`}
         ${missingNow.length ? html`<span class="pill warn">ยังขาด: ${missingNow.join(', ')}</span>` : ''}</div>
+      ${(data.reviews || []).filter(r => r.room === unit.room_no).map(r => html`<div class="msg warn" key=${r.key} data-unit-review=${r.kind}>ข้อมูลขัดกัน ควรตรวจ: ${r.text}</div>`)}
       <${UnitForm} form=${form} setForm=${setForm} lists=${lists} ro=${ro} unit=${unit} />
       <${PastTenants} list=${(data.residents || []).filter(r => r.room_no === unit.room_no)} />
       ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${saveUnit}>บันทึกข้อมูลห้อง</button>
@@ -1283,7 +1284,22 @@ function EndingTab({ data, openUnit, unitOf }) {
 }
 // ข้อมูลที่ต้องแก้ (review A9, P, 18 Dec 2026): records that break a rule or that guard phones read wrongly. Read
 // only. Each row says what is wrong and opens the unit, where the office fixes it by hand.
+// Records that contradict each other (test script v21, P, 19 Dec 2026). The script works them out, the office marks
+// each one ตรวจแล้ว with an outcome. Listed first under ข้อมูลที่ต้องแก้, on the room page, and in a pop-up when new.
+const REVIEW_KINDS = [
+  ['rv_seen_now_registered', 'ตรวจทาน: ทะเบียนที่เคยพบว่าไม่มีป้าย ตอนนี้ลงไว้กับป้ายแล้ว'],
+  ['rv_plate_two_tags', 'ตรวจทาน: ทะเบียนเดียวกันบนป้ายที่ใช้งานหลายใบ'],
+  ['rv_unit_two_primary', 'ตรวจทาน: ห้องเดียวมีรถคันหลักใช้งานมากกว่า 1 คัน'],
+  ['rv_check_plate_other_tag', 'ตรวจทาน: ตรวจป้ายแล้วรถเป็นของป้ายอื่น (ป้ายอาจสลับกัน)'],
+  ['rv_vio_plate_other_tag', 'ตรวจทาน: ความผิดบันทึกกับป้ายหนึ่ง แต่ทะเบียนที่พบเป็นของอีกห้อง'],
+  ['rv_dead_tag_scanned', 'ตรวจทาน: ป้ายที่ยกเลิก สูญหาย หรือยังไม่ออก แต่ยังถูกสแกน'],
+  ['rv_plate_many_rooms', 'ตรวจทาน: ทะเบียนเดียวกันอยู่ในประวัติของหลายห้อง'],
+  ['rv_or_without_primary', 'ตรวจทาน: ป้ายส้มใช้งาน แต่ห้องไม่มีป้าย CO หรือ MO'],
+  ['rv_owner_room_tenant_tag', 'ตรวจทาน: ห้องเจ้าของร่วมที่ยังมีป้ายผู้เช่าใช้งาน'],
+  ['rv_tag_no_room', 'ตรวจทาน: ป้ายที่ใช้งานหรือรอรับแต่ไม่มีห้อง'],
+];
 const FIX_KINDS = [
+  ...REVIEW_KINDS,
   ['tenant_no_expiry', 'ป้ายผู้เช่ายังไม่มีวันหมดอายุ ทั้งที่ห้องมีวันสิ้นสุดสัญญาเช่า'],
   ['bad_date', 'วันที่ที่โทรศัพท์ รปภ. อ่านไม่ได้'],
   ['no_plate', 'ป้ายที่ออกแล้วแต่ไม่มีทะเบียนรถ'],
@@ -1325,6 +1341,7 @@ function fixList(data) {
     const inRoom = !u ? 'ป้ายนี้ไม่มีห้อง' : [(tenant ? tenantName(u) : ownerName(u)) || 'ยังไม่มีชื่อ' + who, [u[(tenant ? 'tenant' : 'owner') + '_phone'], u[(tenant ? 'tenant' : 'owner') + '_phone_2']].filter(Boolean).join(', '), tenant && u.lease_end && 'สิ้นสุดสัญญาเช่า ' + u.lease_end].filter(Boolean).join(' · ');
     out.push({ kind: 'tag_person', text: 'บนป้าย: ' + onTag, room: t.room_no || '', serial: t.serial, move: !!u, inRoom: (u ? who + 'ในห้อง: ' : '') + inRoom });
   });
+  (data.reviews || []).forEach(r => out.push({ kind: 'rv_' + r.kind, text: r.text, room: r.room || '', serial: r.serial || '', review: r.key }));
   plateRows(data).forEach(r => { if (r.kind === 'hist' && r.now) add('plate_on_tag', 'ทะเบียน ' + plateText(r) + ' ในประวัติ (' + r.plate_state + ') ตอนนี้อยู่บนป้าย ' + r.now.serial, r.room_no, r.now.serial); });
   return out;
 }
@@ -1341,7 +1358,16 @@ async function moveTagPeople(list, reload, setMsg) {
   setMsg(bad.length ? { bad: true, text: 'ย้ายไม่สำเร็จ: ' + bad.join(', ') + (done.length ? ' (ย้ายแล้ว ' + done.join(', ') + ')' : '') } : { text: 'ย้ายข้อมูลบนป้าย ' + done.join(', ') + ' ไปที่ห้องแล้ว' });
   reload();
 }
-function FixTab({ rows, openUnit, unitOf, ro, reload }) {
+// ตรวจแล้ว on a record that contradicts another (test script v21): the outcome is picked from a set list.
+async function markReviewed(r, outcomes, reload, setMsg) {
+  const a = await ask({ title: 'บันทึกว่าตรวจแล้ว?', body: html`<p>${r.text}</p><p class="small">รายการนี้จะหายจากรายการตรวจทาน ถ้าข้อมูลเดียวกันยังขัดกันกับรายการอื่นอีก จะขึ้นเป็นรายการใหม่</p>`,
+    reasons: outcomes, ok: 'บันทึกว่าตรวจแล้ว' });
+  if (!a.ok) return;
+  const j = await call({ action: 'markReview', review_key: r.review, outcome: a.reason });
+  setMsg(j.ok ? { text: 'บันทึกว่าตรวจแล้ว: ' + a.reason } : { bad: true, text: 'บันทึกไม่สำเร็จ: ' + errText(j.error, j) });
+  if (j.ok) reload();
+}
+function FixTab({ rows, openUnit, unitOf, ro, reload, outcomes }) {
   const [msg, setMsg] = useState(null), [busy, setBusy] = useState(false);
   const move = async list => { setBusy(true); try { await moveTagPeople(list, reload, setMsg); } finally { setBusy(false); } };
   return html`<div class="card" data-fix-list>
@@ -1354,7 +1380,7 @@ function FixTab({ rows, openUnit, unitOf, ro, reload }) {
         ${!ro && movable.length > 1 && html`<p><button class="primary" disabled=${busy} data-move-all onClick=${() => move(movable)}>ย้ายทั้งหมดไปที่ห้อง (${movable.length})</button></p>`}`}
       <div class="list"><table><tr><th>ต้องแก้อะไร</th><th>ห้อง</th><th>ป้าย</th><th></th></tr>
         ${list.map((r, i) => html`<tr key=${i} data-fix=${k}><td>${r.text}${r.inRoom ? html`<div class="small">${r.inRoom}</div>` : ''}</td><td class="nowrap">${r.room ? unitLabel(unitOf[r.room], r.room) : '—'}</td><td class="mono">${r.serial || ''}</td>
-          <td class="nowrap">${r.move && !ro ? html`<button disabled=${busy} data-move-person=${r.serial} onClick=${() => move([r])}>ย้ายไปที่ห้อง</button> ` : ''}${r.room && unitOf[r.room] ? html`<button onClick=${() => openUnit(r.room)}>เปิดห้อง</button>` : ''}</td></tr>`)}
+          <td class="nowrap">${r.review && !ro ? html`<button disabled=${busy} data-review=${r.review} onClick=${() => markReviewed(r, outcomes || [], reload, setMsg)}>ตรวจแล้ว</button> ` : ''}${r.move && !ro ? html`<button disabled=${busy} data-move-person=${r.serial} onClick=${() => move([r])}>ย้ายไปที่ห้อง</button> ` : ''}${r.room && unitOf[r.room] ? html`<button onClick=${() => openUnit(r.room)}>เปิดห้อง</button>` : ''}</td></tr>`)}
       </table></div></div>` : ''; })}
   </div>`;
 }
@@ -1952,13 +1978,33 @@ function Desk({ user, onOut, scriptV }) {
   const [job, setJob] = useState(null), [step, setStep] = useState(0), [jobN, setJobN] = useState(0), [jobDone, setJobDone] = useState(false);
   // group: the group page open on the home page (office, money, guard, reg, sys), also kept while its step form is open.
   const [group, setGroup] = useState(null);
+  // Records that contradict each other and were not on this computer's last look (test script v21): a pop-up says so.
+  const [rvNew, setRvNew] = useState(null);
   const load = async () => {
     const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; }
     setErr(''); setData(j);
+    if (Array.isArray(j.reviews)) {
+      const sk = 'bxt-reviews-seen:' + ((session.user && session.user.user_id) || '');
+      let seen = []; try { seen = JSON.parse(localStorage.getItem(sk) || '[]'); } catch (e) {}
+      const fresh = j.reviews.filter(r => seen.indexOf(r.key) < 0);
+      try { localStorage.setItem(sk, JSON.stringify(j.reviews.map(r => r.key))); } catch (e) {}
+      if (fresh.length) setRvNew(fresh);
+    }
     // Older scripts send no last_scans: take the newest scan of each ป้าย from the scan list (latest 500 scans).
     if (!j.last_scans) { const k = await call({ action: 'scans' }); if (k.ok) { const m = {}; (k.scans || []).forEach(x => { if (x.serial && !m[x.serial]) m[x.serial] = { scan_id: x.scan_id, datetime: x.datetime, by: x.scanned_by, result: x.result }; }); setData(d => d === j ? { ...j, last_scans: m } : d); } }
   };
   useEffect(() => { load(); }, []);
+  const jumpRef = useRef(null);
+  useEffect(() => {
+    if (!rvNew || !rvNew.length) return;
+    (async () => {
+      const a = await ask({ title: 'พบข้อมูลที่ขัดกัน ' + rvNew.length + ' รายการที่ควรตรวจ', ok: 'ไปที่รายการตรวจทาน',
+        body: html`<div data-review-pop><ul>${rvNew.slice(0, 5).map(r => html`<li key=${r.key}>${r.text}</li>`)}</ul>${rvNew.length > 5 ? html`<p class="small">และอีก ${rvNew.length - 5} รายการ</p>` : ''}
+          <p class="small">ดูทั้งหมดได้ที่ ข้อมูลที่ต้องแก้ สำนักงานกด "ตรวจแล้ว" เมื่อตรวจเสร็จ</p></div>` });
+      setRvNew(null);
+      if (a.ok && jumpRef.current) jumpRef.current('fix');
+    })();
+  }, [rvNew]);
   // Sign out after idleMin() minutes without activity, and forget the PIN.
   const last = useRef(Date.now());
   useEffect(() => {
@@ -2102,6 +2148,7 @@ function Desk({ user, onOut, scriptV }) {
   const orRent = ors.reduce((s, t) => s + rentOf(t), 0);
   const clear = () => { setQ(''); setPri(''); setRes(''); setTagF(''); setOnlyArrears(false); setOnlyOpen(false); setOnlyMissing(false); };
   // Each figure in the overview opens the list it counts, with the matching filter (review A2, P, 18 Dec 2026).
+  jumpRef.current = (...a) => jump(...a);
   const jump = async (t, f = {}) => {
     if (!(await go2({ tab: t, room: sel, tagInit: f }))) return; setJumpN(n => n + 1);
     if (t === 'units') { clear(); if (f.arrears) setOnlyArrears(true); }
@@ -2150,7 +2197,7 @@ function Desk({ user, onOut, scriptV }) {
         counts=${{ handover: waiting, renew: endingN, vios: openVios, items: openItems, fix: fixRows.length, money: arrearsUnits }} />`
     : tab === 'items' ? html`<${Items} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'tags' ? html`<${TagsTab} key=${'tags' + jumpN} init=${tagInit} data=${data} ro=${ro || !portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} issueOr=${ro ? null : () => setOr(true)} />`
-    : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} ro=${ro || !portal} reload=${load} />`
+    : tab === 'fix' ? html`<${FixTab} rows=${fixRows} openUnit=${openUnit} unitOf=${unitOf} ro=${ro || !portal} reload=${load} outcomes=${data.review_outcomes} />`
     : tab === 'day' ? html`<${DayTab} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
     : tab === 'ending' ? html`<${EndingTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
