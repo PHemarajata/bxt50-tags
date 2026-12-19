@@ -12,7 +12,8 @@
 //
 // The check is required for guards: the next-scan button and the back button wait until the check is saved.
 // If there is no car to check, the guard picks a reason (ไม่มีรถจอดอยู่ / ถ่ายรูปไม่ได้) and that is saved instead.
-// The office gets the same card but may skip it. The committee sees none of it.
+// The office gets the same card but may skip it. The committee gets it too (P, 19 Dec 2026: committee scans "recorded
+// and photos saved like the office user's scan"), and saves a mismatch as a check, since it reports no violations.
 //
 // Reading happens on the phone (Tesseract OCR 5, Thai model, files in vendor/tesseract/, Apache-2.0). Photos are not
 // sent to any reading service. The first read downloads about 5 MB once; after that the phone keeps the files.
@@ -603,14 +604,15 @@ export function withPlateRead(Base) {
           importing: !!S.teachSaving && !t,
         };
       }
-      // The committee gets the plate check on a ป้าย to look at only: the plate on the car against the plate on file.
+      // The committee gets the plate check on a ป้าย like the office and the check is saved with its photo (P, 19 Dec
+      // 2026). Reporting a violation stays with guards and the office.
       const qc0 = v.quickCheck || (viewOnly && v.isRecord && rec.serial ? { showCheck: !NOT_ON_CAR.includes((rec.tag_status || '').trim()), others: [], viewOnly: true,
-        othersHead: 'กรรมการดูผลการเทียบได้อย่างเดียว ระบบไม่บันทึกการตรวจนี้' } : false);
+        othersHead: 'กรรมการบันทึกผลตรวจทะเบียนได้ ส่วนการแจ้งความผิดทำได้เฉพาะ รปภ. และสำนักงาน' } : false);
       if (qc0 && !v.quickCheck) out.quickCheck = qc0;
       if (!qc0 || !qc0.showCheck) return { ...out, plateRead: false };
 
       const registered = regOf(rec), pr = S.pr && S.pr.serial === rec.serial ? S.pr : null;
-      const done = viewOnly ? '' : S.prDone;
+      const done = S.prDone;
       const all = (S.tags || []).filter(t => P.normPlate(t.plate).length >= 3).map(t => ({ plate: t.plate, serial: t.serial, room_no: t.room_no }));
       const m = pr && pr.phase === 'done' ? P.matchRegistry(pr.read, rec.plate, all) : null;
       const look = !m ? null : {
@@ -623,7 +625,7 @@ export function withPlateRead(Base) {
         registered: registered || 'ไม่มีทะเบียนในระบบ',
         required: pending,
         block: pending && S.prBlock ? 'ต้องตรวจทะเบียนรถคันนี้ก่อน จึงจะสแกนป้ายถัดไปได้' : false,
-        doneText: done ? { 'ตรง': '✓ ทะเบียนตรง · บันทึกแล้ว', 'ไม่ตรง': '✗ ทะเบียนไม่ตรง · แจ้งแล้ว', 'ไม่ได้ตรวจ': 'ไม่ได้ตรวจทะเบียน · บันทึกเหตุผลแล้ว' }[done] : false,
+        doneText: done ? { 'ตรง': '✓ ทะเบียนตรง · บันทึกแล้ว', 'ไม่ตรง': viewOnly ? '✗ ทะเบียนไม่ตรง · บันทึกแล้ว' : '✗ ทะเบียนไม่ตรง · แจ้งแล้ว', 'ไม่ได้ตรวจ': 'ไม่ได้ตรวจทะเบียน · บันทึกเหตุผลแล้ว' }[done] : false,
         doneColor: done === 'ตรง' ? GREEN : done === 'ไม่ตรง' ? RED : GREY,
         canTake: !done && !(pr && pr.phase !== 'done'),
         takeLabel: pr ? 'ถ่ายใหม่' : 'ถ่ายรูปทะเบียนรถ',
@@ -640,11 +642,12 @@ export function withPlateRead(Base) {
           lookText: look.text, lookColor: look.color, lookBg: look.bg,
           // No list of near plates (P, 17 Dec 2026). The verdict still says when the read is close to the plate on file.
           closest: [], hasClosest: false,
-          canMatch: !viewOnly && (m.result === 'match' || m.result === 'near'),
+          canMatch: m.result === 'match' || m.result === 'near',
           matchLabel: m.result === 'near' ? '✓ ตรง (ดูแล้ว)' : '✓ ยืนยัน ทะเบียนตรง',
           onMatch: () => this.saveCheck('ตรง'),
-          canReport: !viewOnly && m.result !== 'match' && m.result !== 'none',
-          onReport: () => this.reportPlate(),
+          canReport: m.result !== 'match' && m.result !== 'none',
+          onReport: viewOnly ? () => this.saveCheck('ไม่ตรง') : () => this.reportPlate(),
+          reportLabel: viewOnly ? '✗ ไม่ตรง บันทึกผล' : '✗ ไม่ตรง แจ้งความผิด',
           saving: !!S.prSaving,
         } : false,
         canSkip: !viewOnly && pending && !(pr && pr.phase !== 'done'),

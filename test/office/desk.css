@@ -265,3 +265,6 @@ button.linkish:hover { text-decoration: underline; }
 details.past-tenants { margin-top: 10px; }
 details.past-tenants summary { cursor: pointer; font-size: 13px; color: #5B6B85; width: max-content; }
 details.past-tenants table { margin-top: 6px; }
+/* Last scan of each ป้าย in the home search (19 Dec 2026) */
+.unit-hit .hit-scans { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.unit-hit .hit-scan .pill { margin-left: 2px; }

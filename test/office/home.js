@@ -63,7 +63,7 @@ export const GROUP_TITLES = Object.fromEntries(GROUPS.map(([g, title]) => [g, ti
 export const groupOf = job => (GROUPS.find(([, , , tiles]) => tiles.some(([k, , o]) => k === job && o.job)) || [null])[0];
 
 export function makeHome(h) {
-  const { Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, held, type, TYPE_TH, pillCls,
+  const { Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, held, type, TYPE_TH, pillCls, scanWhen, scanResult, scanTone,
     phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear, cleanLetters, cleanNumber } = h;
   const yearEnd = () => '31 ธ.ค. ' + String(+(tagYear || 2570)).slice(2);
   const tagsOf = (data, room) => room ? data.tags.filter(x => x.room_no === room).sort((a, b) => (held(b) - held(a)) || a.serial.localeCompare(b.serial)) : [];
@@ -106,11 +106,14 @@ export function makeHome(h) {
     });
     return out.sort((a, b) => a.s - b.s || houseNo(a.u.address_no) - houseNo(b.u.address_no) || roomSort(a.u, b.u));
   }
-  function UnitHits({ rows, onPick, sel, attr, max = 12 }) {
+  // scans (the home search only): the last scan of each ป้าย in use, when and what came of it (P, 19 Dec 2026).
+  const ScanLine = ({ t, x }) => html`<span class="hit-scan small" data-hit-scan=${t.serial}>${t.serial}: ${x
+    ? html`สแกนล่าสุด ${scanWhen(x)} <span class=${'pill ' + scanTone(x)}>${scanResult(x) || '—'}</span>` : 'ยังไม่เคยสแกน'}</span>`;
+  function UnitHits({ rows, onPick, sel, attr, max = 12, scans }) {
     return html`<div class="unit-hits">
       ${rows.slice(0, max).map(({ u, tags }) => html`<button type="button" key=${u.room_no} class=${'unit-hit' + (sel === u.room_no ? ' on' : '')} ...${{ [attr]: u.room_no }} onClick=${() => onPick(u.room_no)}>
         <b>${unitLabel(u)}</b><span class="hit-tags">${tags.length ? tags.map(t => html`<span class=${pillCls(t)}>${t.serial}</span>`) : html`<span class="small">ยังไม่มีป้าย</span>`}</span>
-        <span class="small">${ownerName(u) || 'ไม่มีชื่อเจ้าของ'}${u.resident_type === TENANT ? ' · ผู้เช่า ' + (tenantName(u) || '—') : ''}${u.common_fee_status === ARREARS ? ' · ค้างชำระค่าส่วนกลาง' : ''}</span></button>`)}
+        <span class="small">${ownerName(u) || 'ไม่มีชื่อเจ้าของ'}${u.resident_type === TENANT ? ' · ผู้เช่า ' + (tenantName(u) || '—') : ''}${u.common_fee_status === ARREARS ? ' · ค้างชำระค่าส่วนกลาง' : ''}</span>${scans && tags.some(held) ? html`<span class="hit-scans">${tags.filter(held).map(t => html`<${ScanLine} t=${t} x=${scans[t.serial]} />`)}</span>` : ''}</button>`)}
       ${rows.length > max ? html`<div class="small">และอีก ${rows.length - max} ห้อง พิมพ์ให้ละเอียดขึ้น</div>` : ''}</div>`;
   }
 
@@ -666,7 +669,7 @@ export function makeHome(h) {
     return html`<div class="home" data-home>
       <div class="home-search">
         <input data-home-search value=${q} onChange=${e => setQ(e.target.value)} placeholder="ค้นหาห้อง เช่น 303 หรือ 3/34" aria-label="ค้นหาห้อง" />
-        ${q.trim() ? html`<div class="home-hits">${rows.length ? html`<${UnitHits} rows=${rows} attr="data-home-result" onPick=${r => openUnit(r)} max=${15} />` : html`<p class="small" data-home-none>ไม่พบห้องที่ตรงกับ "${q}"</p>`}</div>` : ''}
+        ${q.trim() ? html`<div class="home-hits">${rows.length ? html`<${UnitHits} rows=${rows} attr="data-home-result" onPick=${r => openUnit(r)} max=${15} scans=${data.last_scans || {}} />` : html`<p class="small" data-home-none>ไม่พบห้องที่ตรงกับ "${q}"</p>`}</div>` : ''}
       </div>
       ${overview}
       <div class="tiles groups" data-home-tiles>${GROUPS.map(([k, title, icon]) => html`<${Tile} key=${k} cls="group" attr=${{ 'data-home-group': k }} icon=${icon} size=${60}
