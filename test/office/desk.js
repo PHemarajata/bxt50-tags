@@ -134,7 +134,7 @@ async function call(body) {
   return j;
 }
 let signOut = null;
-const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: 'ใส่ PIN ผิดหลายครั้ง ระบบพักการเข้าสู่ระบบ 15 นาที', 'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้', 'desk only': 'แก้ไขได้จากหน้าสำนักงานบนคอมพิวเตอร์เท่านั้น', session: 'หมดเวลาใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'unknown action': 'สคริปต์ยังเป็นเวอร์ชันเก่า กรุณา deploy register/apps-script.gs เวอร์ชันล่าสุด', 'not found': 'ไม่พบรายการนี้ อาจถูกแก้หรือลบไปแล้ว กรุณาโหลดใหม่',
+const ERR = { pin: 'รหัส PIN ไม่ถูกต้อง', locked: 'ใส่ PIN ผิดหลายครั้ง ระบบพักการเข้าสู่ระบบ 15 นาที', 'office only': 'เฉพาะสำนักงานนิติฯ เท่านั้นที่แก้ไขได้', 'committee only': 'เฉพาะกรรมการเท่านั้นที่บันทึกค่าปรับนิติได้', 'desk only': 'แก้ไขได้จากหน้าสำนักงานบนคอมพิวเตอร์เท่านั้น', session: 'หมดเวลาใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง', 'unknown action': 'สคริปต์ยังเป็นเวอร์ชันเก่า กรุณา deploy register/apps-script.gs เวอร์ชันล่าสุด', 'not found': 'ไม่พบรายการนี้ อาจถูกแก้หรือลบไปแล้ว กรุณาโหลดใหม่',
   confirm_pin: 'PIN ที่ใส่เพื่อยืนยันไม่ถูกต้อง ไม่ได้ลบ', pin_signout: 'ใส่ PIN ยืนยันการลบผิด 3 ครั้ง ระบบออกจากระบบให้แล้ว กรุณาเข้าสู่ระบบอีกครั้ง' };
 // English errors that can come back from the script or the browser, in plain Thai (review A11, P, 18 Dec 2026).
 // Anything not in the table is shown as it came, most script errors are Thai already.
@@ -915,7 +915,7 @@ const FIELD_TH = { address_no: 'บ้านเลขที่', room_no: 'ห�
   disabled_parking_ok: 'ช่องผู้พิการ', big_bike_ok: 'ช่องบิ๊กไบค์', vehicle_class: 'ประเภทรถ', plate_state: 'สถานะทะเบียน', source: 'ที่มา', removed_on: 'วันที่ถอดออก', recorded_by: 'บันทึกโดย', recorded_at: 'บันทึกเมื่อ',
   serial: 'เลขป้าย', issue_type: 'เรื่อง', question: 'ประเด็น', requested_action: 'สิ่งที่ต้องทำ', answer: 'คำตอบ', item_state: 'สถานะ', opened_on: 'เปิดเมื่อ', closed_on: 'ปิดเมื่อ', closed_by: 'ปิดโดย',
   item_id: 'เลขที่', type: 'ประเภท', resolved: 'ปิดเรื่อง', close_note: 'บันทึกการปิดเรื่อง', closed_at: 'ปิดเมื่อ', datetime: 'วัน-เวลา', reported_by: 'ผู้รายงาน', result: 'ผลตรวจ', seen_plate: 'ทะเบียนที่พบ' };
-const ACTION_TH = { edit: 'แก้ไขป้าย', edit_unit: 'แก้ไขข้อมูลห้อง', edit_plate: 'ทะเบียนในประวัติ', edit_item: 'งานติดตาม', close_violation: 'ปิดเรื่องความผิด', edit_violation: 'แก้ไขความผิด',
+const ACTION_TH = { add_fine: 'บันทึกค่าปรับนิติ', edit_fine: 'แก้ไขค่าปรับนิติ', edit: 'แก้ไขป้าย', edit_unit: 'แก้ไขข้อมูลห้อง', edit_plate: 'ทะเบียนในประวัติ', edit_item: 'งานติดตาม', close_violation: 'ปิดเรื่องความผิด', edit_violation: 'แก้ไขความผิด',
   edit_scan: 'แก้ไขบันทึกสแกน', remove: 'ลบบันทึกสแกน', remove_record: 'ลบข้อมูล', restore_record: 'กู้คืนข้อมูล', add_serials: 'เพิ่มเลขป้ายว่าง', pin_wrong: 'PIN ยืนยันการลบผิด' };
 const SKIP_FIELDS = ['recorded_by', 'recorded_at', 'closed_on', 'closed_by', 'opened_on', 'closed_at'];
 function LogDetail({ e }) {
@@ -1411,6 +1411,84 @@ function FixTab({ rows, openUnit, unitOf, ro, reload, outcomes }) {
         ${list.map((r, i) => html`<tr key=${i} data-fix=${k}><td>${r.text}${r.inRoom ? html`<div class="small">${r.inRoom}</div>` : ''}</td><td class="nowrap">${r.room ? unitLabel(unitOf[r.room], r.room) : '—'}</td><td class="mono">${r.serial || ''}</td>
           <td class="nowrap">${r.review && !ro ? html`<button disabled=${busy} data-review=${r.review} onClick=${() => markReviewed(r, outcomes || [], reload, setMsg)}>ตรวจแล้ว</button> ` : ''}${r.move && !ro ? html`<button disabled=${busy} data-move-person=${r.serial} onClick=${() => move([r])}>ย้ายไปที่ห้อง</button> ` : ''}${r.room && unitOf[r.room] ? html`<button onClick=${() => openUnit(r.room)}>เปิดห้อง</button>` : ''}</td></tr>`)}
       </table></div></div>` : ''; })}
+  </div>`;
+}
+// ค่าปรับนิติ (test script v22, 19 Dec 2026). P: "figure out where to add ค่าปรับนิติ for mistakes juristics made that cost
+// money, such as issuing tags with wrong plate number or wrong type of tag, etc." then "Build it on test". A page under
+// การชำระเงิน: one row per mistake, recorded and edited by the committee (their only write), the office sees it only.
+// Changes in the edit log that may be mistakes are listed first, each with the room's edit history as evidence.
+const FINE_BLANK = { date: '', room_no: '', serial: '', fine_type: '', amount_baht: '', fine_status: '', note: '', hint_key: '' };
+const fineTone = st => st === 'เรียกเก็บแล้ว' ? 'ok' : st === 'แจ้งนิติแล้ว' ? 'warn' : /^ยกเลิก/.test(st) ? 'muted' : 'bad';
+const baht = n => (+n || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 }) + ' บาท';
+async function showRoomLog(room, unitOf, focus) {
+  const j = await call({ action: 'deskLog', room_no: room });
+  const list = j.ok ? (j.log || []) : [];
+  await ask({ title: 'ประวัติการแก้ไข ' + unitLabel(unitOf[room], room), info: true, wide: true, ok: 'ปิด', body: !j.ok ? html`<div class="msg bad">${errText(j.error, j)}</div>`
+    : !list.length ? html`<p>ไม่มีการแก้ไขของห้องนี้ในประวัติ</p>`
+    : html`<div class="list" data-fine-log><table><tr><th>เวลา</th><th>ผู้แก้</th><th>อะไร</th><th>ป้าย</th><th>รายละเอียด</th></tr>
+      ${list.slice(0, 200).map((e, i) => html`<tr key=${i} style=${focus && e.at === focus ? 'background:#FFF3DC' : ''}><td class="nowrap">${e.at}</td><td>${e.name}</td><td>${ACTION_TH[e.action] || e.action}</td><td class="mono">${e.serial}</td><td class="small">${e.detail}</td></tr>`)}</table></div>` });
+}
+function FineForm({ data, unitOf, init, close, reload, saved }) {
+  const [start] = useState(() => ({ ...FINE_BLANK, fine_status: data.fine_statuses[0], date: today(), ...init }));
+  const [f, setF] = useState(start);
+  const s = useSaver(reload);
+  useDirty('fine:' + (init.fine_id || 'new'), JSON.stringify(f) !== JSON.stringify(start));
+  const set = k => e => setF({ ...f, [k]: e.target.value });
+  const units = useMemo(() => data.units.slice().sort((a, b) => String(a.room_no).localeCompare(String(b.room_no), 'th', { numeric: true })), [data]);
+  const sers = data.tags.filter(t => !f.room_no || t.room_no === f.room_no).map(t => t.serial);
+  const other = f.fine_type === 'อื่น ๆ';
+  const ready = f.fine_type && /^\d+(\.\d{1,2})?$/.test(String(f.amount_baht).replace(/,/g, '')) && (f.room_no || f.serial) && (!other || f.note.trim());
+  const save = async () => { const j = await s.save({ action: 'saveFine', fine_id: init.fine_id || '', fields: f }, 'บันทึกแล้ว');
+    if (j) saved(j.unchanged ? 'ไม่มีอะไรเปลี่ยน' : init.fine_id ? 'แก้ไข ' + init.fine_id + ' แล้ว' : 'บันทึกค่าปรับนิติ ' + j.fine_id + ' แล้ว'); };
+  return html`<div class="card" data-fine-form>
+    <h3 style="margin-top:0">${init.fine_id ? 'แก้ไข ' + init.fine_id : 'บันทึกค่าปรับนิติ'}</h3>
+    ${init.hint_text && html`<p class="small">จากรายการที่ระบบพบ: ${init.hint_text}</p>`}
+    <div class="grid">
+      <label class="f">วันที่<input value=${f.date} onChange=${set('date')} placeholder="19 ธ.ค. 69" data-fine="date" /></label>
+      <label class="f w2">ห้อง<select value=${f.room_no} onChange=${e => setF({ ...f, room_no: e.target.value, serial: '' })} data-fine="room_no"><option value="">— เลือกห้อง —</option>
+        ${units.map(u => html`<option value=${u.room_no}>${unitLabel(u)}</option>`)}</select></label>
+      <label class="f">เลขป้าย (ถ้ามี)<select value=${f.serial} onChange=${set('serial')} data-fine="serial"><option value="">—</option>${(f.serial && sers.indexOf(f.serial) < 0 ? [f.serial] : []).concat(sers).map(x => html`<option value=${x}>${x}</option>`)}</select></label>
+      <label class="f w2">ประเภทความผิดพลาด<select value=${f.fine_type} onChange=${set('fine_type')} data-fine="fine_type"><option value="">— เลือก —</option>${data.fine_types.map(x => html`<option value=${x}>${x}</option>`)}</select></label>
+      <label class="f">จำนวนเงิน (บาท)<input inputmode="decimal" value=${f.amount_baht} onChange=${set('amount_baht')} data-fine="amount_baht" /></label>
+      <label class="f">สถานะ<select value=${f.fine_status} onChange=${set('fine_status')} data-fine="fine_status">${data.fine_statuses.map(x => html`<option value=${x}>${x}</option>`)}</select></label>
+      <label class="f w4">รายละเอียด${other ? ' (ต้องมี)' : ' (ถ้ามี)'}<input value=${f.note} onChange=${set('note')} maxlength="200" data-fine="note" /></label>
+    </div>
+    <div class="actions"><button class="primary" disabled=${s.busy || !ready} onClick=${save} data-fine-save>บันทึก</button><button onClick=${close}>ยกเลิก</button>
+      ${f.room_no && html`<button onClick=${() => showRoomLog(f.room_no, unitOf)}>ดูประวัติการแก้ไขของห้องนี้</button>`}</div>
+    <${Msg} m=${s.msg} /></div>`;
+}
+function FinesTab({ data, unitOf, openUnit, reload }) {
+  const can = !!(session.user && session.user.role === 'committee');
+  const [form, setForm] = useState(null), [msg, setMsg] = useState(null), [st, setSt] = useState('');
+  const fines = (data.fines || []).slice().reverse(), hints = data.fine_hints || [];
+  if (!data.fine_types) return html`<div class="card"><p>หน้านี้ต้องใช้สคริปต์รุ่นใหม่ (ทดสอบ v22)</p></div>`;
+  const live = fines.filter(x => !/^ยกเลิก/.test(x.fine_status));
+  const sum = pred => live.filter(pred).reduce((n, x) => n + (+String(x.amount_baht).replace(/,/g, '') || 0), 0);
+  const list = fines.filter(x => !st || x.fine_status === st);
+  const dismiss = async h => {
+    const a = await ask({ title: 'ไม่ใช่ความผิดพลาดของนิติ?', body: html`<p>${h.text}</p><p class="small">รายการนี้จะหายจากรายการที่ระบบพบ</p>`, ok: 'ไม่ใช่ความผิด' });
+    if (!a.ok) return;
+    const j = await call({ action: 'dismissFineHint', hint_key: h.key });
+    setMsg(j.ok ? { text: 'ซ่อนรายการแล้ว' } : { bad: true, text: 'บันทึกไม่สำเร็จ: ' + errText(j.error, j) }); if (j.ok) reload();
+  };
+  const fromHint = h => { setMsg(null); setForm({ room_no: h.room || '', serial: h.serial || '', fine_type: h.fine_type || '', date: String(h.at || '').split(' ').slice(0, 3).join(' '), hint_key: h.key, hint_text: h.text }); };
+  return html`<div data-fines>
+    <div class="card"><p class="small" style="margin-top:0">ความผิดพลาดของสำนักงานนิติฯ ที่ทำให้เสียเงิน เช่น ออกป้ายผิดทะเบียนหรือผิดประเภท ${can ? 'กรรมการบันทึกและแก้ไขได้' : 'กรรมการเป็นผู้บันทึก สำนักงานดูได้อย่างเดียว'}</p>
+      <div class="actions" style="flex-wrap:wrap"><span><b>${baht(sum(x => x.fine_status !== 'เรียกเก็บแล้ว'))}</b> ยังไม่เรียกเก็บ</span><span class="small">· เรียกเก็บแล้ว ${baht(sum(x => x.fine_status === 'เรียกเก็บแล้ว'))}</span>
+        ${can && !form && html`<button class="primary" style="margin-left:auto" onClick=${() => setForm({})} data-fine-new>+ บันทึกค่าปรับนิติ</button>`}</div>
+      ${msg && html`<div class=${'msg ' + (msg.bad ? 'bad' : 'ok')} data-fine-msg>${msg.text}</div>`}</div>
+    ${form && html`<${FineForm} key=${form.fine_id || form.hint_key || 'new'} data=${data} unitOf=${unitOf} init=${form} close=${() => setForm(null)} reload=${reload} saved=${t => { setForm(null); setMsg({ text: t }); }} />`}
+    ${hints.length ? html`<div class="card" data-fine-hints><h3 style="margin-top:0"><span class="pill warn">${hints.length}</span> การแก้ไขที่อาจเป็นความผิดพลาดของนิติ ควรดู</h3>
+      <p class="small">ระบบหาจากประวัติการแก้ไข: แก้ทะเบียนบนป้ายไม่เกิน 2 ตัวอักษร ย้ายป้ายไปอีกห้อง และยกเลิกป้ายแล้วออกป้ายใหม่ให้ห้องเดิมภายใน 30 วัน</p>
+      <div class="list"><table><tr><th>เมื่อ</th><th>สิ่งที่พบ</th><th>ห้อง</th><th></th></tr>
+        ${hints.map(h => html`<tr key=${h.key} data-fine-hint=${h.kind}><td class="nowrap small">${h.at}</td><td>${h.text}</td><td class="nowrap">${h.room ? unitLabel(unitOf[h.room], h.room) : '—'}</td>
+          <td class="nowrap">${h.room ? html`<button onClick=${() => showRoomLog(h.room, unitOf, h.at)}>ประวัติ</button> ` : ''}${can ? html`<button onClick=${() => fromHint(h)} data-fine-from-hint>บันทึกเป็นค่าปรับ</button> <button onClick=${() => dismiss(h)} data-fine-dismiss>ไม่ใช่ความผิด</button>` : ''}</td></tr>`)}</table></div></div>` : ''}
+    <div class="card"><div class="filters"><select value=${st} onChange=${e => setSt(e.target.value)}><option value="">ทุกสถานะ</option>${data.fine_statuses.map(x => html`<option value=${x}>${x}</option>`)}</select></div>
+      ${!list.length ? html`<p>ยังไม่มีค่าปรับนิติ</p>` : html`<div class="list"><table><tr><th>เลขที่</th><th>วันที่</th><th>ห้อง</th><th>ป้าย</th><th>ประเภท</th><th>จำนวนเงิน</th><th>สถานะ</th><th>รายละเอียด</th><th>บันทึกโดย</th><th></th></tr>
+        ${list.map(x => html`<tr key=${x.fine_id} data-fine-row=${x.fine_id}><td class="mono">${x.fine_id}</td><td class="nowrap">${x.date}</td><td class="nowrap">${x.room_no ? unitLabel(unitOf[x.room_no], x.room_no) : '—'}</td><td class="mono">${x.serial}</td>
+          <td>${x.fine_type}</td><td class="nowrap" style="text-align:right">${baht(String(x.amount_baht).replace(/,/g, ''))}</td><td><span class=${'pill ' + fineTone(x.fine_status)}>${x.fine_status}</span></td><td class="small">${x.note}</td>
+          <td class="small">${x.recorded_by}<div>${x.recorded_at}</div>${x.updated_at ? html`<div>แก้ไข ${x.updated_at}</div>` : ''}</td>
+          <td class="nowrap">${x.room_no ? html`<button onClick=${() => showRoomLog(x.room_no, unitOf)}>ประวัติ</button> ` : ''}${can ? html`<button onClick=${() => setForm({ ...x })} data-fine-edit=${x.fine_id}>แก้ไข</button>` : ''}</td></tr>`)}</table></div>`}</div>
   </div>`;
 }
 // Violations as a report table (17 Dec 2026). Photos come one violation at a time (vioReport, test script v12).
@@ -2162,7 +2240,7 @@ function Desk({ user, onOut, scriptV }) {
   const fixRows = fixList(data);
   const NAV = [
     ['ทะเบียน', [['units', 'ห้องและป้าย'], ['tags', 'ป้ายทั้งหมด'], ['plates', 'ทะเบียนรถในประวัติ'], ['fix', 'ข้อมูลที่ต้องแก้', fixRows.length]]],
-    ['ติดตามงาน', [['day', 'สรุปประจำวัน'], ['ending', 'ป้ายผู้เช่าใกล้หมด', endingN], ['items', 'งานติดตาม', openItems], ['vios', 'ความผิด', openVios]]],
+    ['ติดตามงาน', [['day', 'สรุปประจำวัน'], ['ending', 'ป้ายผู้เช่าใกล้หมด', endingN], ['items', 'งานติดตาม', openItems], ['vios', 'ความผิด', openVios], ['fines', 'ค่าปรับนิติ', (data.fine_hints || []).length]]],
     ['การตรวจป้าย', [['scans', 'ประวัติการสแกน'], ['photos', 'คลังรูป'], ['letters', 'ตัวอักษรที่สอน']]],
     ['ระบบ', [...(ro ? [] : [['users', 'ผู้ใช้งาน']]), ...(portal ? [['log', 'ประวัติการแก้ไข'], ['removed', 'รายการที่ลบ', removedN]] : []), ['backup', 'สำรองข้อมูล']]],
   ];
@@ -2230,6 +2308,7 @@ function Desk({ user, onOut, scriptV }) {
     : tab === 'day' ? html`<${DayTab} data=${data} ro=${ro} portal=${portal} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
     : tab === 'ending' ? html`<${EndingTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'plates' ? html`<${PlatesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
+    : tab === 'fines' ? html`<${FinesTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} reload=${load} />`
     : tab === 'vios' ? html`<${ViosTab} data=${data} ro=${ro} reload=${load} openUnit=${openUnit} unitOf=${unitOf} scriptV=${scriptV} />`
     : tab === 'scans' ? html`<${ScansTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`
     : tab === 'log' ? html`<${LogTab} data=${data} openUnit=${openUnit} unitOf=${unitOf} />`

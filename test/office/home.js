@@ -46,7 +46,8 @@ export const GROUPS = [
     ['lost', 'search-x', { job: 1, sub: 'หายหรือชำรุด' }], ['return', 'undo-2', { job: 1, sub: 'เลิกใช้ป้าย' }],
     ['or', 'bike', { or: 1, office: 1, label: 'ป้ายส้ม', sub: 'มอเตอร์ไซค์คันที่ 2' }], ['sold', 'handshake', { job: 1, sub: 'เจ้าของใหม่' }]]],
   ['money', 'การชำระเงิน', 'wallet', [
-    ['arrears', 'badge-alert', { job: 1, sub: 'ระงับป้ายของห้อง' }], ['paid', 'badge-check', { job: 1, sub: 'ยกเลิกการระงับ' }]]],
+    ['arrears', 'badge-alert', { job: 1, sub: 'ระงับป้ายของห้อง' }], ['paid', 'badge-check', { job: 1, sub: 'ยกเลิกการระงับ' }],
+    ['fines', 'receipt', { tab: 'fines', label: 'ค่าปรับนิติ', sub: 'นิติฯ ทำผิดพลาด' }]]],
   ['guard', 'รายงาน รปภ.', 'cctv', [
     ['vios', 'triangle-alert', { tab: 'vios', label: 'ความผิด' }], ['items', 'list-todo', { tab: 'items', label: 'งานติดตาม' }],
     ['day', 'calendar-days', { tab: 'day', label: 'สรุปประจำวัน' }]]],
