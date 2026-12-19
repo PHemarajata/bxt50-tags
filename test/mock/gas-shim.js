@@ -191,7 +191,7 @@
   function loadScript(source, opts) {
     const env = makeServices(opts);
     const names = Object.keys(env.services);
-    const exportsList = ['doGet', 'doPost', 'setup', 'importRegistry', 'addUser', 'ensureRegistryTabs', 'readTab', 'readRows', 'headerMap', 'newTagRow', 'thaiNow', 'TAB_DEFS', 'TYPE_INFO', 'dailyBackup', 'runBackup', 'setupBackups', 'backupList', 'restoreBackup', 'pruneBackups', 'backupSub'];
+    const exportsList = ['doGet', 'doPost', 'setup', 'importRegistry', 'addUser', 'ensureRegistryTabs', 'readTab', 'readRows', 'headerMap', 'newTagRow', 'thaiNow', 'TAB_DEFS', 'TYPE_INFO', 'dailyBackup', 'runBackup', 'setupBackups', 'backupList', 'restoreBackup', 'pruneBackups', 'backupSub', 'relabelTabs', 'archiveOldTabs', 'tidySheetMenu'];
     // eslint-disable-next-line no-new-func
     const fn = new Function(...names, source + '\n;return {' + exportsList.map(n => n + ': typeof ' + n + " === 'undefined' ? undefined : " + n).join(',') + '};');
     env.api = fn(...names.map(n => env.services[n]));

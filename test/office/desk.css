@@ -261,3 +261,7 @@ label.tick { font-size: 16px; margin: 10px 0; } label.tick input { width: 20px; 
 .f .fixed { padding: 7px 0 2px; font-weight: 600; color: #13233B; }
 button.linkish { align-self: end; background: transparent; border-color: transparent; color: #13233B; font-weight: 600; padding: 6px 0; text-align: left; }
 button.linkish:hover { text-decoration: underline; }
+/* ผู้เช่าเดิม under the room form (field clean-up step 5) */
+details.past-tenants { margin-top: 10px; }
+details.past-tenants summary { cursor: pointer; font-size: 13px; color: #5B6B85; width: max-content; }
+details.past-tenants table { margin-top: 6px; }

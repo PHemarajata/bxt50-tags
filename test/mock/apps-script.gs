@@ -39,9 +39,9 @@ const TH_MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.',
 const USER_COLS = ['user_id', 'name', 'role', 'pin_hash', 'set_pin', 'active', 'last_login', 'invite_hash', 'invite_exp'];
 const USER_LABELS = ['รหัสผู้ใช้ / User ID', 'ชื่อ / Name', 'บทบาท / Role (office·committee·guard)', 'PIN (hash) / อย่าแก้', 'ตั้ง PIN ใหม่ / Type new PIN here', 'ใช้งาน / Active (ใช่·ไม่)', 'เข้าใช้ล่าสุด / Last login', 'คำเชิญ (hash) / อย่าแก้', 'คำเชิญหมดอายุ / Invite expires'];
 const ACCESS_COLS = ['timestamp', 'user_id', 'name', 'role', 'action', 'serial', 'detail'];
-const ACCESS_LABELS = ['เวลา / Time', 'รหัสผู้ใช้ / User ID', 'ชื่อ / Name', 'บทบาท / Role', 'การกระทำ / Action', 'เลขที่บัตร / Serial', 'รายละเอียด / Detail'];
+const ACCESS_LABELS = ['เวลา / Time', 'รหัสผู้ใช้ / User ID', 'ชื่อ / Name', 'บทบาท / Role', 'การกระทำ / Action', 'เลขที่ป้าย / Serial', 'รายละเอียด / Detail'];
 
-function onOpen() { SpreadsheetApp.getUi().createMenu('Tag Register').addItem('Hash pending PINs', 'hashPendingPins').addItem('Setup tabs', 'setup').addSeparator().addItem('Import registry: preview', 'importRegistryPreview').addItem('Import registry: apply', 'importRegistryApply').addItem('Add orange tag (OR) serials', 'addOrangeSerials').addSeparator().addItem('Backups: turn on daily backup', 'setupBackups').addItem('Backups: back up now', 'backupNowMenu').addItem('Backups: restore', 'restoreMenu').addToUi(); }
+function onOpen() { SpreadsheetApp.getUi().createMenu('Tag Register').addItem('Hash pending PINs', 'hashPendingPins').addItem('Setup tabs', 'setup').addSeparator().addItem('Import registry: preview', 'importRegistryPreview').addItem('Import registry: apply', 'importRegistryApply').addItem('Add orange tag (OR) serials', 'addOrangeSerials').addSeparator().addItem('Backups: turn on daily backup', 'setupBackups').addItem('Backups: back up now', 'backupNowMenu').addItem('Backups: restore', 'restoreMenu').addSeparator().addItem('จัดระเบียบชีต: ย้ายแท็บเก่าและแก้ชื่อหัวคอลัมน์', 'tidySheetMenu').addToUi(); }
 function setup() {
   const ss = SpreadsheetApp.getActive();
   const mk = (name, cols, labels) => {
@@ -52,6 +52,7 @@ function setup() {
   mk('Users', USER_COLS, USER_LABELS);
   mk('Access', ACCESS_COLS, ACCESS_LABELS);
   ensureRegistryTabs();
+  relabelTabs();
   onOpen();
 }
 function thaiNow(ms) {
@@ -712,6 +713,14 @@ const TAB_DEFS = {
     ['question', 'ประเด็น / Question'], ['requested_action', 'สิ่งที่ขอให้ดำเนินการ / Action'], ['answer', 'ผลการตรวจสอบ / Answer'],
     ['item_state', 'สถานะ / State (เปิด·ปิด)'], ['opened_on', 'เปิดเมื่อ / Opened'], ['closed_on', 'ปิดเมื่อ / Closed'], ['closed_by', 'ปิดโดย / Closed by'],
     ['photo_ids', 'รูปจากคลังรูป / Library photos']],
+  // Past tenants (field clean-up step 5). The script fills it, nobody types here: when a save takes a tenant off a room
+  // (move-out, or a different tenant typed over the old one), the old tenant is kept here first, so the room boxes hold
+  // only the people living there now.
+  Residents: [
+    ['res_id', 'เลขที่ / Record'], ['room_no', 'ยูนิตที่ / Unit'], ['address_no', 'บ้านเลขที่ / House no.'], ['role', 'ผู้อยู่อาศัย / Role'],
+    ['title', 'คำนำหน้า / Title'], ['first_name', 'ชื่อ / First name'], ['last_name', 'นามสกุล / Last name'],
+    ['phone', 'โทรศัพท์ / Phone'], ['phone_2', 'โทรศัพท์ 2 / Phone 2'], ['lease_end', 'สิ้นสุดสัญญาเช่า / Lease end'],
+    ['moved_out_on', 'วันที่ย้ายออก / Moved out'], ['recorded_by', 'บันทึกโดย / Recorded by'], ['recorded_at', 'บันทึกเมื่อ / Recorded at']],
 };
 const TAG_EXTRA = [['plate_letters', 'หมวดอักษร / Plate letters'], ['plate_number', 'เลขทะเบียน / Plate number'], ['plate_temporary', 'ป้ายแดง / Temporary plate (ใช่·ไม่)'],
   ['parking_rent_baht', 'ค่าเช่าจอด/เดือน (บาท) / Parking rent'], ['parking_rent_start', 'วันเริ่มสัญญาเช่าจอด / Rent start'],
@@ -852,7 +861,7 @@ function getDeskData(s) {
   logAccess(s, 'load_desk', '', tags.length + ' tags');
   return { ok: true, units: Object.keys(units).map(k => units[k]), tags, plates, items,
     lists: { priorities: PRIORITIES, old_issue: OLD_ISSUE, plate_states: PLATE_STATES, titles: TITLES, tag_status: TAG_STATUS },
-    can_edit: s.role === 'office', tag_person: tagPerson, vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
+    can_edit: s.role === 'office', residents: residentsOf(), tag_person: tagPerson, vios: deskVios(), removed: deskRemoved(), remove_reasons: REMOVE_REASONS, last_scans: lastScans() };
 }
 // The newest scan of every ป้าย, for the office page (P, 17 Dec 2026: "should show last scanned date and time").
 // Scans are added in time order, so the last row for a serial is its newest scan. scan_id lets the page show its photos.
@@ -890,6 +899,8 @@ function updateUnit(b, s) {
   let row = cur._row;
   if (!row) { sh.appendRow(TAB_DEFS.Units.map(d => d[0] === 'room_no' ? room : '')); row = sh.getLastRow(); }
   const who = s.name + ' (' + s.user_id + ')';
+  const past = cur._row ? pastTenant(cur, next) : null;
+  if (past) keepPastTenant(cur, past, who);
   const changes = writeFields(sh, row, f, who, keys);
   // A new lease end moves the expiry of the unit's tenant ป้าย (CR, MR) with it, since guard phones read only the ป้าย
   // (field clean-up step 2). The page no longer asks, and the expiry box on those ป้าย is read-only.
@@ -902,8 +913,81 @@ function updateUnit(b, s) {
       if (c.length) { moved.push(t.serial); logAccess(s, 'edit', t.serial, c.join(' | ') + ' (ตามสัญญาเช่าห้อง ' + room + ')'); }
     });
   }
-  logAccess(s, 'edit_unit', '', room + ' | ' + changes.join(' | '));
-  return { ok: true, room_no: room, written: changes.length, expiry_moved: moved };
+  logAccess(s, 'edit_unit', '', room + ' | ' + changes.join(' | ') + (past ? ' | ผู้เช่าเดิมเก็บไว้ในแท็บ Residents' : ''));
+  return { ok: true, room_no: room, written: changes.length, expiry_moved: moved, past_tenant: past ? true : false };
+}
+
+// ── Past tenants (field clean-up step 5) ──
+// The tenant on a room counts as gone when the save empties both name boxes, or when both the first and the last name
+// change to someone else. One changed name alone reads as a typo fix and keeps nothing.
+const TEN_KEYS = ['tenant_title', 'tenant_first_name', 'tenant_last_name', 'tenant_phone', 'tenant_phone_2', 'lease_end'];
+function pastTenant(cur, next) {
+  const v = (o, k) => String(o[k] == null ? '' : o[k]).trim();
+  const had = v(cur, 'tenant_first_name') || v(cur, 'tenant_last_name'); if (!had) return null;
+  const nf = v(next, 'tenant_first_name'), nl = v(next, 'tenant_last_name');
+  const gone = !nf && !nl, other = nf && nl && nf !== v(cur, 'tenant_first_name') && nl !== v(cur, 'tenant_last_name');
+  return gone ? 'moved_out' : other ? 'replaced' : null;
+}
+function keepPastTenant(cur, why, who) {
+  const sh = ensureTab('Residents'), v = k => String(cur[k] == null ? '' : cur[k]).trim();
+  const ids = readRows('Residents', 'res_id').map(r => parseInt(String(r.res_id).replace(/\D/g, ''), 10) || 0);
+  const id = 'R' + ('000' + (Math.max(0, ...ids) + 1)).slice(-4), now = thaiNow();
+  const row = { res_id: id, room_no: v('room_no'), address_no: v('address_no'), role: TENANT, title: v('tenant_title'), first_name: v('tenant_first_name'),
+    last_name: v('tenant_last_name'), phone: v('tenant_phone'), phone_2: v('tenant_phone_2'), lease_end: v('lease_end'), moved_out_on: thaiDay(), recorded_by: who, recorded_at: now };
+  const col = headerMap(sh), vals = new Array(sh.getLastColumn()).fill('');
+  Object.keys(row).forEach(k => { if (col[k]) vals[col[k] - 1] = row[k]; });
+  // Written as text (leading apostrophe), so a phone keeps its 0 and "3/34" does not turn into a date.
+  const r = sh.getLastRow() + 1; if (sh.getMaxRows() < r) sh.insertRowsAfter(sh.getMaxRows(), 1);
+  sh.getRange(r, 1, 1, vals.length).setValues([vals.map(x => /^\d[\d\s\/-]*$/.test(String(x)) ? "'" + x : x)]);
+  return id;
+}
+function residentsOf() {
+  return readRows('Residents', 'res_id').map(r => { const o = {}; TAB_DEFS.Residents.forEach(d => { o[d[0]] = r[d[0]] || ''; }); return o; });
+}
+
+// ── Sheet tidy (field clean-up step 5), run by P from the Sheet menu. ──
+// 1. Labels in row 2 say ป้าย, never บัตร (keys in row 1 stay the same, so nothing that reads the Sheet changes).
+// 2. Tabs left over from the first workbook are copied into one file in the backup folder, checked cell by cell,
+//    and only then taken out of this Sheet. A backup of the whole Sheet runs first, so the step can be undone.
+const OLD_TABS = ['Lists', 'Import report', 'สรุปภาพรวม (Dashboard)', 'รายการรอตรวจสอบ', 'เช่าจอดมอเตอร์ไซค์', 'บันทึกการแก้ไข v8'];
+function relabelTabs() {
+  const ss = SpreadsheetApp.getActive(), done = [];
+  ss.getSheets().forEach(sh => {
+    if (OLD_TABS.indexOf(sh.getName()) >= 0 || sh.getLastRow() < 2 || sh.getLastColumn() < 1) return;
+    const rg = sh.getRange(2, 1, 1, sh.getLastColumn()), vals = rg.getValues()[0];
+    let hit = 0; const out = vals.map(v => { if (typeof v === 'string' && v.indexOf('บัตร') >= 0) { hit++; return v.split('บัตร').join('ป้าย'); } return v; });
+    if (hit) { rg.setValues([out]); done.push(sh.getName() + ' ' + hit); }
+  });
+  return done;
+}
+function archiveOldTabs(who) {
+  const ss = SpreadsheetApp.getActive(), old = ss.getSheets().filter(sh => OLD_TABS.indexOf(sh.getName()) >= 0);
+  if (!old.length) return { ok: true, moved: [], file: '' };
+  const before = backupData('before', who);
+  const copy = SpreadsheetApp.create('Bxt50 แท็บเก่า ' + bkkStamp().replace(':', '.'));
+  const blank = copy.getSheets()[0].setName('_blank_' + Date.now()), moved = [], kept = [];
+  const grab = sh => sh.getLastRow() ? sh.getRange(1, 1, sh.getLastRow(), Math.max(1, sh.getLastColumn())).getValues() : [];
+  old.forEach(sh => {
+    const name = sh.getName(), c = sh.copyTo(copy).setName(name);
+    if (JSON.stringify(grab(c)) === JSON.stringify(grab(sh))) moved.push(name); else kept.push(name);
+  });
+  copy.deleteSheet(blank);
+  const file = DriveApp.getFileById(copy.getId());
+  file.moveTo(backupRoot());
+  file.setDescription('แท็บจากไฟล์ทะเบียนเดิม ย้ายออกจากชีตหลักเมื่อ ' + bkkStamp() + ' โดย ' + (who || '') + ' มีข้อมูลส่วนตัวของลูกบ้าน อย่าแชร์');
+  moved.forEach(n => ss.deleteSheet(ss.getSheetByName(n)));
+  return { ok: true, moved, kept, file: file.getName(), before: before.name };
+}
+function tidySheetMenu() {
+  const ui = SpreadsheetApp.getUi(), old = SpreadsheetApp.getActive().getSheets().map(sh => sh.getName()).filter(n => OLD_TABS.indexOf(n) >= 0);
+  const sure = ui.alert('จัดระเบียบชีต', 'แก้หัวคอลัมน์ที่ยังเขียนว่า "บัตร" เป็น "ป้าย"' + (old.length ? '\n\nย้ายแท็บเก่า ' + old.length + ' แท็บไปเก็บในโฟลเดอร์ "' + BACKUP_FOLDER + '": ' + old.join(', ') + '\n\nระบบจะสำรองข้อมูลทั้งชีตไว้ก่อน' : ''), ui.ButtonSet.OK_CANCEL);
+  if (sure !== ui.Button.OK) return;
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    ensureRegistryTabs();
+    const labels = relabelTabs(), r = archiveOldTabs('เมนูใน Google Sheet');
+    ui.alert('จัดระเบียบชีตแล้ว\n\nหัวคอลัมน์ที่แก้: ' + (labels.join(', ') || 'ไม่มี') + (r.moved.length ? '\n\nย้ายแท็บไปไว้ในไฟล์ "' + r.file + '": ' + r.moved.join(', ') : '') + (r.kept && r.kept.length ? '\n\nคัดลอกไม่ครบ จึงยังไม่ได้ลบ: ' + r.kept.join(', ') : ''));
+  } finally { lock.releaseLock(); }
 }
 function savePlate(b, s) {
   const sh = ensureTab('Plates'); const f = Object.assign({}, b.fields || {});
@@ -2001,7 +2085,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 16; // test copy: 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 17; // test copy: 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
@@ -2128,6 +2212,7 @@ function restoreBackup(id, who) {
   const src = SpreadsheetApp.openById(file.getId()), ss = SpreadsheetApp.getActive(), restored = [], kept = [];
   src.getSheets().forEach(from => {
     const name = from.getName(); let to = ss.getSheetByName(name);
+    if (OLD_TABS.indexOf(name) >= 0 && !to) return;   // tabs moved out by the Sheet tidy stay out
     if (BACKUP_KEEP_TABS.indexOf(name) >= 0 && to && to.getLastRow() >= 3) { kept.push(name); return; }
     if (!to) to = ss.insertSheet(name);
     const vals = from.getLastRow() ? from.getRange(1, 1, from.getLastRow(), Math.max(1, from.getLastColumn())).getValues() : [];

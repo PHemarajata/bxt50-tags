@@ -311,6 +311,17 @@ function UnitForm({ form, setForm, lists, ro, isNew, unit }) {
     <div class="grid" style="margin-top:8px">${F('หมายเหตุ (ใช้เมื่อไม่มีช่องที่ตรง)', 'notes', { w: 'w4', area: true })}</div>
   </div>`;
 }
+// ผู้เช่าเดิม (field clean-up step 5): kept by the script when a tenant leaves, newest first, read only.
+function PastTenants({ list }) {
+  if (!list.length) return null;
+  const rows = list.slice().reverse();
+  return html`<details class="past-tenants" data-past-tenants>
+    <summary>ผู้เช่าเดิม ${rows.length} คน</summary>
+    <table><tr><th>ชื่อ</th><th>โทรศัพท์</th><th>สัญญาเช่าถึง</th><th>ย้ายออก</th><th>บันทึกโดย</th></tr>
+      ${rows.map(r => html`<tr data-past-tenant=${r.res_id}><td>${[r.title, r.first_name, r.last_name].filter(Boolean).join(' ') || '—'}</td>
+        <td class="mono">${[r.phone, r.phone_2].filter(Boolean).join(', ') || '—'}</td><td>${r.lease_end || '—'}</td><td>${r.moved_out_on || '—'}</td>
+        <td class="small">${String(r.recorded_by || '').replace(/\s*\(.*\)$/, '')}</td></tr>`)}</table></details>`;
+}
 function UnitPanel({ unit, data, ro, reload, portal }) {
   const lists = data.lists;
   const [form, setForm] = useForm(unit, pickUnit);
@@ -338,7 +349,11 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
     const j = await s.save({ action: 'updateUnit', room_no: unit.room_no, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกข้อมูลห้องแล้ว');
     // A new lease end moves the tenant ป้าย expiry with it in the script, since guard phones read only the ป้าย
     // (review A8, field clean-up step 2). The page says which ป้าย moved.
-    if (j && (j.expiry_moved || []).length) s.setMsg({ ok: true, text: 'บันทึกข้อมูลห้องแล้ว ปรับวันหมดอายุป้าย ' + j.expiry_moved.join(', ') + ' ตามสัญญาเช่าแล้ว' });
+    // A save that takes the tenant off the room keeps the old tenant in ผู้เช่าเดิม (field clean-up step 5).
+    const said = ['บันทึกข้อมูลห้องแล้ว'];
+    if (j && (j.expiry_moved || []).length) said.push('ปรับวันหมดอายุป้าย ' + j.expiry_moved.join(', ') + ' ตามสัญญาเช่าแล้ว');
+    if (j && j.past_tenant) said.push('ชื่อและเบอร์ผู้เช่าคนก่อนเก็บไว้ในผู้เช่าเดิมของห้องนี้');
+    if (said.length > 1) s.setMsg({ ok: true, text: said.join(' ') });
   };
   const removeUnit = async () => {
     const a = await ask({ title: 'ลบ ' + unitLabel(unit) + ' ออกจากทะเบียน?', danger: true, ok: 'ลบห้องนี้', reasons: data.remove_reasons, pin: true,
@@ -352,6 +367,7 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
         ${unit.common_fee_status === ARREARS && html`<span class="pill bad">ค้างชำระค่าส่วนกลาง · ป้ายถูกระงับ</span>`}
         ${missingNow.length ? html`<span class="pill warn">ยังขาด: ${missingNow.join(', ')}</span>` : ''}</div>
       <${UnitForm} form=${form} setForm=${setForm} lists=${lists} ro=${ro} unit=${unit} />
+      <${PastTenants} list=${(data.residents || []).filter(r => r.room_no === unit.room_no)} />
       ${!ro && html`<div class="actions"><button class="primary" disabled=${s.busy || !changed.length} onClick=${saveUnit}>บันทึกข้อมูลห้อง</button>
         ${changed.length ? html`<button disabled=${s.busy} onClick=${() => setForm(pickUnit(unit))}>ยกเลิกการแก้ไข</button>` : ''}
         <span class="small">${changed.length ? 'แก้ไข ' + changed.length + ' ช่อง ยังไม่ได้บันทึก' : 'ยังไม่มีการแก้ไข'} · แก้ไขล่าสุด ${unit.updated_at || '—'} ${unit.updated_by || ''}</span></div>`}

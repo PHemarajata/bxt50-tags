@@ -425,13 +425,13 @@ export function makeHome(h) {
     const who = u ? [tenantName(u), u.tenant_phone && 'โทร ' + u.tenant_phone].filter(Boolean).join(' ') : '';
     const say = u && html`ผู้เช่า${tenantName(u) ? ' ' + tenantName(u) : ''} ย้ายออกจาก <b>${unitLabel(u)}</b>
       ${ten.map(x => html` ป้าย <b>${x.serial}</b> ${got ? 'ได้คืนแล้ว ยกเลิกป้าย' : 'ยังไม่ได้คืน ยกเลิกป้าย'}${sees(guardSees(x, u, st))}`)}
-      ห้องนี้กลับเป็นเจ้าของร่วม ชื่อและเบอร์ผู้เช่าย้ายไปเก็บไว้ในหมายเหตุของห้อง${ten.length && back !== 'คืนแล้ว' ? ' และเพิ่มงานติดตาม "ตามคืนป้าย"' : ''}`;
+      ห้องนี้กลับเป็นเจ้าของร่วม ชื่อและเบอร์ผู้เช่าเก็บไว้ในผู้เช่าเดิมของห้อง${ten.length && back !== 'คืนแล้ว' ? ' และเพิ่มงานติดตาม "ตามคืนป้าย"' : ''}`;
     const save = async () => {
       const list = ten.map(x => [{ action: 'updateTag', serial: x.serial, fields: Object.assign({ tag_status: st, notes: addNote(x.notes, 'ผู้เช่าย้ายออก ' + today() + (got ? '' : ' ไม่ได้คืนป้าย'), ' · ') }, got ? { returned_on: today() } : {}) }, 'เปลี่ยนสถานะป้าย ' + x.serial + ' ไม่สำเร็จ ยังไม่ได้เปลี่ยนห้อง: ']);
       if (!got) ten.forEach(x => list.push(...chase(data, room, x, who && '(ผู้เช่าเดิม ' + who + ')')));
-      const past = 'ผู้เช่าเดิม: ' + [tenantName(u), u.tenant_phone && 'โทร ' + u.tenant_phone, u.lease_end && 'สัญญาถึง ' + u.lease_end].filter(Boolean).join(' ') + ' ย้ายออก ' + today();
-      list.push([{ action: 'updateUnit', room_no: room, fields: Object.assign({ resident_type: OWNER, tenant_title: '', tenant_first_name: '', tenant_last_name: '', tenant_phone: '', tenant_phone_2: '', lease_end: '',
-        notes: addNote(u.notes, past, '\n') }, ownerFixFields(need, o)) }, ten.length ? 'เปลี่ยนสถานะป้ายแล้ว แต่เปลี่ยนห้องเป็นเจ้าของร่วมไม่สำเร็จ: ' : 'บันทึกไม่สำเร็จ: ']);
+      // Clearing the tenant boxes makes the script keep the old tenant in the Residents tab (field clean-up step 5).
+      list.push([{ action: 'updateUnit', room_no: room, fields: Object.assign({ resident_type: OWNER, tenant_title: '', tenant_first_name: '', tenant_last_name: '', tenant_phone: '', tenant_phone_2: '', lease_end: '' },
+        ownerFixFields(need, o)) }, ten.length ? 'เปลี่ยนสถานะป้ายแล้ว แต่เปลี่ยนห้องเป็นเจ้าของร่วมไม่สำเร็จ: ' : 'บันทึกไม่สำเร็จ: ']);
       await job.run(list, reload, html`<${Done} say=${say} room=${room} u=${u} openUnit=${openUnit} />`);
     };
     const list = [
