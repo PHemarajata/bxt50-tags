@@ -8,9 +8,13 @@ import { withOffense } from './offense.js';
 import { withScans } from './scans.js';
 import { withLight } from './light.js';
 import { withPlateRead } from './plate.js';
-import { withPhotoLib } from './photolib.js';
+import { withVerdict } from './verdict.js';
+import { withOutbox } from './outbox.js';
+import { withHelpers } from './helpers.js';
 import { withNoTag } from './notag.js';
 import { withSaveFlow } from './saveflow.js';
+import { withPhotoLib } from './photolib.js';
+import { deviceFields, keepDevicePass, signInError } from './device.js';
 import CONFIG from '../config.js';
 
 // Lowest Apps Script version (v in its doGet reply) that has every action this build uses.
@@ -50,10 +54,10 @@ const withAutoPin = (app, v) => (!v.setPin || app.state.role) ? v : {
 // withPlateRead reads the plate and checks it against the ป้าย's plate. Guards must do it before the next scan
 // (app/plate.js). It sits outside withNav so it can hold the next-scan and back buttons.
 // These four came from the test site (/test/, builds 11 to 29), where P tried them on a phone.
-// withNoTag reports a car with no ป้าย (app/notag.js). withSaveFlow saves a violation report faster, saves on the
-// 4th PIN digit and goes back to scanning after a save (app/saveflow.js). Both tried first as test site build 52.
-// withPhotoLib lets anyone signed in send photos to the office's photo library (app/photolib.js, live build 38, script v9).
-class App extends withPhotoLib(withSaveFlow(withNoTag(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(AppLogic)))))))))) {
+// withVerdict puts the big จอดได้ / ห้ามจอด block on top of the ป้าย screen (app/verdict.js, test build 41).
+// withNoTag reports a car with no ป้าย (app/notag.js, test build 51). withSaveFlow saves a violation report faster,
+// saves on the 4th PIN digit and goes back to scanning after a save (app/saveflow.js, test build 51).
+class App extends withPhotoLib(withHelpers(withVerdict(withSaveFlow(withNoTag(withPlateRead(withViolationEdit(withNav(withLight(withScans(withOffense(withRegistry(withOutbox(AppLogic))))))))))))) {
   // Sample records and the test PINs 1111/2222/3333 appear only when demo mode is switched on on purpose:
   // ?demo=1 in the address (training and guide screenshots) or demoData: true in config.js.
   // Otherwise an unreachable Apps Script shows a connection error instead of sample data.
@@ -138,6 +142,14 @@ class App extends withPhotoLib(withSaveFlow(withNoTag(withPlateRead(withViolatio
   // Sign-out time: the script's current IDLE_MINUTES (60, P, 13 Dec 2026) wins over the number saved at sign-in, so a
   // phone that signed in under an older script (5 minutes) moves to the new time without signing in again.
   idleMin() { return (this.state.script === 'ok' && +this.state.idleMin) || super.idleMin(); }
+  // Per-phone sign-in pause (app/device.js, test build 42): sign-ins carry this phone's id and pass, and a refused
+  // sign-in says how many tries this phone has left, or that only this phone has to wait.
+  async post(body) {
+    const signIn = body && (body.action === 'login' || body.action === 'redeem');
+    const j = await super.post(signIn ? { ...body, ...deviceFields() } : body);
+    if (signIn) { keepDevicePass(j); const msg = signInError(j); if (msg) throw new Error(msg); }
+    return j;
+  }
   render() { return view(this.renderVals()); }
 }
 

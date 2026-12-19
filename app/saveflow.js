@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Saving a violation report, faster and with fewer steps (P, 17 Dec 2026, tried first as test site build 52).
+// Saving a violation report, faster and with fewer steps (P, 17 Dec 2026, test site build 51).
 //
 // Faster ("เวลาที่ใช้ในการเซฟ record ช้ามาก"). After the script saved a report, the app used to wait for the whole
 // register to load again before it moved on. Now it moves on as soon as the report is saved, and the register

@@ -13,6 +13,13 @@
 import { LISTS } from './logic.js';
 
 const MIN_PHOTOS = 1, MAX_PHOTOS = 6, GOOD_PHOTOS = 2; // P, 11 Dec 2026: 1 photo required, 2 preferred
+// The last scan of a ป้าย in one line: when, the verdict, and the plate check made from it. Office and committee also see who.
+const PLATE_SAID = { 'ตรง': 'ทะเบียนตรง', 'ไม่ตรง': 'ทะเบียนไม่ตรง', 'ไม่ได้ตรวจ': 'ไม่ได้ตรวจทะเบียน' };
+function scanLine(x, onCar, who) {
+  if (!x || !x.datetime) return onCar ? 'ยังไม่เคยสแกน' : '';
+  const when = String(x.datetime).replace(/:\d\d$/, '');
+  return ['สแกนล่าสุด ' + when, x.result && 'ผล: ' + x.result, PLATE_SAID[x.plate], who && x.by && 'โดย ' + x.by].filter(Boolean).join(' · ');
+}
 const WAIT_FG = '#8A6A00', WAIT_BG = '#FFF1B8'; // รอรับ is yellow (committee, 6 Dec 2026)
 const yes = v => /^(ใช่|yes|y|true|1)$/i.test((v || '').trim());
 const OFF = ['', 'ยังไม่ออก', 'สูญหาย', 'ยกเลิก', 'คืนแล้ว'];
@@ -62,11 +69,15 @@ export function withRegistry(Base) {
         body = { ...body, photos_b64: photos };
       }
       const j = await super.post(body);
-      if (body && body.action === 'data' && j && j.ok) this.units = j.units || [];
+      if (body && body.action === 'data' && j && j.ok) { this.units = j.units || []; this.lastScans = j.last_scans || {}; }
+      // A scan or plate check saved from this phone shows in the search at once, before the register is loaded again.
+      if (body && j && j.ok && body.action === 'scan' && body.serial) this.lastScans = { ...(this.lastScans || {}), [body.serial]: { scan_id: j.scan_id, datetime: j.datetime, result: body.ok ? 'ผ่าน' : 'ไม่ผ่าน', plate: '' } };
+      if (body && j && j.ok && body.action === 'plateCheck' && body.serial && (this.lastScans || {})[body.serial]) this.lastScans = { ...this.lastScans, [body.serial]: { ...this.lastScans[body.serial], plate: body.result } };
       return j;
     }
 
     // Search by unit number, house number, plate or tag number, for every role (committee, 6 Dec 2026).
+    // Each ป้าย also says when it was last scanned and what came of it (P, 19 Dec 2026).
     // A number matches the unit or house number exactly, so 229 finds unit 229 and house 3/229, not every plate with 229 in it.
     // Each unit shows one status even when it holds no tag, so a guard always gets an answer.
     unitSearch(raw) {
@@ -76,7 +87,8 @@ export function withRegistry(Base) {
       if (!q) return out;
       const units = this.units || [], tags = this.state.tags || [];
       const held = t => t.tag_status && !['ยังไม่ออก', 'ยกเลิก', 'คืนแล้ว', 'สูญหาย'].includes(t.tag_status);
-      const tagRow = t => { const st = this.status(t); return { serial: t.serial, line: [t.plate, t.room_no && 'ห้อง ' + t.room_no, !guard && t.resident_name].filter(Boolean).join(' · ') || '—', color: st.color, statusText: st.text, open: () => this.go(t.serial) }; };
+      const tagRow = t => { const st = this.status(t); return { serial: t.serial, line: [t.plate, t.room_no && 'ห้อง ' + t.room_no, !guard && t.resident_name].filter(Boolean).join(' · ') || '—', color: st.color, statusText: st.text, open: () => this.go(t.serial),
+        scan: scanLine((this.lastScans || {})[t.serial], held(t), !guard) }; };
       const unitRow = u => {
         const mine = tags.filter(t => t.room_no === u.room_no && held(t));
         const sts = mine.map(t => this.status(t));
