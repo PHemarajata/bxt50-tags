@@ -1,13 +1,13 @@
 // Photo library on the office page (P, 17 Dec 2026: "phone apps can save photos which are held in the database and the
 // office can view them and add to any record", "once the office opens a new OR form, they can choose to go into the
 // photo library, choose photos to go with each field of the records", and "photos can be contributed from any scanner
-// user, not just guards"). Script v9 (live), test script v10. Phones send photos from the คลังรูป screen (app/photolib.js).
+// user, not just guards"). Test script v10. Phones send photos from the คลังรูป screen (app/photolib.js).
 //
 // Here: the คลังรูป page (browse, look closer, put a photo on a ป้าย, remove with a reason and the PIN), the three photo
 // boxes on every ป้าย (รูปรถ, รูปป้ายทะเบียน, รูปป้ายเดิม), and the same boxes in the new ป้าย and ป้ายส้ม forms, where the
 // chosen photos go onto the ป้าย right after it is issued. desk.js passes in its own helpers, so this file adds no copy
 // of the sign-in, the PIN or the confirm box. The committee sees everything and changes nothing.
-// Also the photo chooser for a violation the office records on its own page (PickMany, libFull, build 39).
+// Also the photo chooser for a violation the office records on its own page (PickMany, libFull, test build 56).
 const { useState, useEffect, useMemo } = React;
 
 // The ป้าย fields a library photo can go into, and the kind of photo each one usually takes.

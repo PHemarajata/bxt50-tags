@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Cars with no ป้าย (P, 17 Dec 2026, tried first as test site build 52): "ไม่มีวิธีบันทึกเลขทะเบียนรถที่ไม่มีป้าย อยากให้ง่ายและเร็วที่สุด".
+// Cars with no ป้าย (P, 17 Dec 2026, test site build 51): "ไม่มีวิธีบันทึกเลขทะเบียนรถที่ไม่มีป้าย อยากให้ง่ายและเร็วที่สุด".
 // Before this a violation always hung on a ป้าย, so a car with no ป้าย could not be reported at all, with or without
 // a plate scan. Now there are three ways in, each one tap:
 //   scan screen, no plate scan   รถไม่มีป้าย แจ้งเลย opens the camera. The plate is read from that photo when it can

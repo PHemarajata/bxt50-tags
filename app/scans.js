@@ -296,7 +296,7 @@ async function drawReport(j) {
     // Header
     if (draw) { g.fillStyle = NAVY; g.fillRect(0, 0, W, 150); g.fillStyle = ORANGE; g.fillRect(0, 150, W, 8); }
     y = 34; text('รายงานการสแกนป้ายจอดรถ', P, 40, '#fff', 800);
-    y = 92; text('Brixton Pet & Play Phahol 50 · ระบบทดสอบ', P, 26, ORANGE, 600);
+    y = 92; text('Brixton Pet & Play Phahol 50', P, 26, ORANGE, 600);
     y = 200;
     // Serial and result
     text('เลขป้าย', P, 24, GREY); y += 34;

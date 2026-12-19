@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Photo library on the phone (P, 17 Dec 2026: "phone apps can save photos which are held in the database and the
 // office can view them and add to any record", "photos can be contributed from any scanner user, not just guards").
-// Live build 38, needs script v9 (register/apps-script.gs, block "Photo library"). Tried first as test build 55.
+// Test site build 55, needs test script v10 (mock/apps-script.gs, block "Photo library").
 //
 //   Who      anyone signed in: guard, office and committee. Sending only adds photos, so no PIN is asked.
 //   How      the scan screen has คลังรูป ส่งรูปให้สำนักงาน. One button per kind opens the camera (รถทั้งคัน,
@@ -81,7 +81,7 @@ export function withPhotoLib(Base) {
       try {
         const j = await this.post({ action: 'addLibPhotos', photos: pl.items.map(x => ({ b64: x.photo.split(',')[1], thumb_b64: x.thumb.split(',')[1], kind: x.kind })),
           plate: pl.plate, room_no: pl.room, serial_seen: pl.seen });
-        if (!j || !j.ok) throw new Error(j && j.error === 'unknown action' ? 'สคริปต์ฐานข้อมูลยังไม่รองรับคลังรูป (ต้องเป็นเวอร์ชัน 9 ขึ้นไป)' : (j && j.error) || 'ส่งไม่สำเร็จ');
+        if (!j || !j.ok) throw new Error(j && j.error === 'unknown action' ? 'สคริปต์ฐานข้อมูลยังไม่รองรับคลังรูป (ต้องเป็นเวอร์ชัน 10 ขึ้นไป)' : (j && j.error) || 'ส่งไม่สำเร็จ');
         const ids = j.photo_ids || [];
         this.setState({ plSending: false, pl: { items: [], plate: '', room: '', seen: '' },
           plMsg: { text: 'ส่งเข้าคลังรูปแล้ว ' + ids.length + ' รูป (' + (ids.length > 1 ? ids[0] + ' ถึง ' + ids[ids.length - 1] : ids[0]) + ') สำนักงานนิติฯ เห็นในเมนูคลังรูป' } });
