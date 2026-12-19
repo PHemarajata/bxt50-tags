@@ -290,7 +290,12 @@ export function makeHome(h) {
     const tag = data.tags.find(x => x.serial === serial), u = tag && unitOf[tag.room_no];
     const noPlate = tag && !(filled(tag.plate_letters) && filled(tag.plate_number)) && tag.plate_temporary !== 'ใช่';
     const warn = noPlate && plateIn(t) ? plateWarnings(t, data, { room_no: tag.room_no, serial }, unitLabel) : [];
-    const say = tag && html`มอบป้าย <b>${serial}</b> ให้ <b>${unitLabel(u, tag.room_no)}</b> ${noPlate ? plateSay(t) : 'ทะเบียน ' + plateOf(tag)} สถานะเปลี่ยนจากรอรับเป็นใช้งาน${sees(guardSees(tag, u, 'ใช้งาน'))}`;
+    // The script closes the room's open แจ้งมารับป้ายใหม่ follow-ups on this save (test script v19): one for this ป้าย,
+    // and one with no ป้าย number once no other ป้าย of the room waits. The sentence names them first.
+    const othersWait = tag ? data.tags.some(x => x.room_no === tag.room_no && x.serial !== serial && x.tag_status === 'รอรับ') : false;
+    const pickups = tag ? (data.items || []).filter(i => i.room_no === tag.room_no && i.item_state !== 'ปิด' && (i.issue_group || i.issue_type) === 'แจ้งมารับป้ายใหม่'
+      && (i.serial === serial || (!i.serial && !othersWait))) : [];
+    const say = tag && html`มอบป้าย <b>${serial}</b> ให้ <b>${unitLabel(u, tag.room_no)}</b> ${noPlate ? plateSay(t) : 'ทะเบียน ' + plateOf(tag)} สถานะเปลี่ยนจากรอรับเป็นใช้งาน${sees(guardSees(tag, u, 'ใช้งาน'))}${pickups.length ? html` <span data-handover-closes>ปิดงานติดตาม "แจ้งมารับป้ายใหม่" ของห้องนี้ให้ด้วย (${pickups.map(x => x.item_id).join(', ')})</span>` : ''}`;
     const save = async () => {
       if (!(await plateOk(warn))) return;
       const fields = { tag_status: 'ใช้งาน' };
