@@ -525,7 +525,7 @@ const SCAN_SOURCE = { 'สแกน QR': 'QR', 'พิมพ์เลขป้�
 async function showScans(by, value, title) {
   const j = await call({ action: 'scanHistory', [by]: value });
   const rows = (j && j.scans) || [];
-  const plateCell = r => r.plate_result ? html`<span class=${'pill ' + (r.plate_result === 'ตรง' ? 'ok' : r.plate_result === 'ไม่ตรง' ? 'bad' : 'muted')}>${PLATE_SAID[r.plate_result] || r.plate_result}</span>${r.plate_result === 'ไม่ตรง' && r.seen_plate ? html`<div class="small">เห็น ${r.seen_plate}</div>` : r.skip_reason ? html`<div class="small">${r.skip_reason}</div>` : ''}` : '—';
+  const plateCell = r => r.plate_result ? html`<span class=${'pill ' + (r.plate_result === 'ตรง' ? 'ok' : r.plate_result === 'ไม่ตรง' ? 'bad' : 'muted')}>${PLATE_SAID[r.plate_result] || r.plate_result}</span>${r.plate_result === 'ไม่ตรง' && r.seen_plate ? html`<div class="small">เห็น ${r.seen_plate}<${PlatePills} plate=${r.seen_plate} /></div>` : r.skip_reason ? html`<div class="small">${r.skip_reason}</div>` : ''}` : '—';
   const body = !j || !j.ok ? html`<div class="msg bad">${errText(j && j.error)}</div>`
     : !rows.length ? html`<p class="small" data-scan-history data-scan-history-none>ยังไม่เคยสแกน</p>`
     : html`<div data-scan-history><p class="small">ทั้งหมด ${rows.length} ครั้ง ใหม่สุดอยู่บน</p><div class="list scan-history"><table>
@@ -759,7 +759,7 @@ function VioRow({ v, ro, reload, unit }) {
   return html`<div class="tag" style=${closed ? 'opacity:.75' : ''}>
     <div class="head"><span class=${'pill ' + (closed ? 'muted' : 'bad')}>${closed ? 'ปิดเรื่องแล้ว' : 'ยังไม่ปิด'}</span><b>${v.type}</b><span class="small mono">${v.violation_id} · ${v.serial || 'ไม่มีป้าย'}</span>${unit && html`<span class="small">${unitLabel(unit)}</span>`}
       <span class="small" style="margin-left:auto">${v.datetime} · ${v.reported_by} · รูป ${v.photo_count}</span></div>
-    ${v.notes && html`<div style="margin:4px 0">${v.notes}</div>`}
+    ${v.notes && html`<div style="margin:4px 0" data-vio-notes>${withPlatePills(v.notes)}</div>`}
     ${closed && html`<div class="small">ปิดเรื่อง: ${v.close_note || '—'} ${v.closed_by ? '· ' + v.closed_by : ''} ${v.closed_at || ''}</div>`}
     ${!ro && html`<div class="actions">${closed ? html`<button disabled=${s.busy} onClick=${() => set({ resolved: 'ไม่' }, 'เปิดเรื่องอีกครั้งแล้ว')}>เปิดอีกครั้ง</button>`
       : html`<input placeholder="บันทึกการปิดเรื่อง (ต้องมี)" value=${note} onChange=${e => setNote(e.target.value)} style="max-width:360px" />
@@ -1098,7 +1098,7 @@ function scanCols(unitOf) {
     { k: 'tag_status', label: 'สถานะในทะเบียน', get: r => r.tag_status || '', w: 12 },
     { k: 'result_text', label: 'ข้อความที่แสดง', get: r => r.result_text || '', w: 30, wrap: true },
     { k: 'plate_result', label: 'ตรวจทะเบียน', get: r => r.plate_result || '', on: true, w: 10 },
-    { k: 'seen_plate', label: 'ทะเบียนที่พบ', get: r => r.seen_plate || '', mono: true, w: 13 },
+    { k: 'seen_plate', label: 'ทะเบียนที่พบ', get: r => r.seen_plate || '', mono: true, w: 13, cell: r => r.seen_plate ? html`${r.seen_plate}<${PlatePills} plate=${r.seen_plate} />` : '' },
     { k: 'read_plate', label: 'ระบบอ่านได้', get: r => r.read_plate || '', mono: true, w: 13 },
     { k: 'read_method', label: 'ได้ทะเบียนจาก', get: r => r.read_method || '', w: 13 },
     { k: 'skip_reason', label: 'เหตุที่ไม่ได้ตรวจทะเบียน', get: r => r.skip_reason || '', w: 15 },
@@ -1242,6 +1242,35 @@ function plateRows(data) {
   const hist = data.plates.map(p => ({ kind: 'hist', p, room_no: p.room_no, plate_letters: p.plate_letters, plate_number: p.plate_number, plate_province: p.plate_province,
     vehicle_class: p.vehicle_class, plate_state: p.plate_state, source: p.source, date: p.removed_on || p.recorded_at || '', now: onTag[rowPlateKey(p)] || null }));
   return tagRows.concat(hist);
+}
+// Plates shown alone, with no ป้าย to say what they are (19 Dec 2026, P: "when plates are shown by themselves without tag
+// ... show with a pill or tag to let me know whether this was a car or motorcycle and where applicable, coowners or renter.")
+// The plate is looked up among the ป้าย (in use first) and the plates in room history. Co-owner or tenant comes from the
+// ป้าย code (CO MO co-owner, CR MR tenant), and for an orange ป้าย from its room. A plate found only in history says car or
+// motorcycle. A plate found nowhere says so. lastData is the latest deskData, set by Desk.
+let lastData = null, plateIdx = {}, plateIdxOf = null;
+const lookPlateKey = v => { const m = String(v || '').match(/([0-9]?[ก-ฮ]{1,3})\s*-?\s*(\d{1,4})/); return m ? m[1] + m[2] : String(v || '').replace(/[\s\-·.]/g, ''); };
+function plateInfo(plate) {
+  const data = lastData, k = lookPlateKey(plate); if (!data || !k) return null;
+  if (plateIdxOf !== data) { const m = {}; plateRows(data).forEach(r => { const rk = rowPlateKey(r); if (rk) (m[rk] = m[rk] || []).push(r); }); plateIdx = m; plateIdxOf = data; }
+  const list = plateIdx[k] || [];
+  const r = list.find(x => x.kind === 'tag' && held(x.t)) || list.find(x => x.kind === 'tag') || list[0];
+  if (!r) return { found: false };
+  const u = (data.units || []).find(x => x.room_no === r.room_no) || {};
+  const ty = r.t ? type(r.t) : '';
+  const who = !ty ? '' : ty === 'OR' ? (u.resident_type === OWNER || u.resident_type === TENANT ? u.resident_type : '') : ty[1] === 'O' ? OWNER : ty[1] === 'R' ? TENANT : '';
+  return { found: true, cls: r.vehicle_class || '', who, room: r.room_no, serial: r.t ? r.t.serial : '', rooms: new Set(list.map(x => x.room_no)).size };
+}
+function PlatePills({ plate }) {
+  const i = plateInfo(plate); if (!i) return '';
+  if (!i.found) return html` <span class="pill muted" data-plate-pill="none" title="ไม่พบทะเบียนนี้ในป้ายหรือประวัติทะเบียนของห้องใด">ไม่อยู่ในทะเบียน</span>`;
+  const where = (i.serial ? 'ลงไว้กับป้าย ' + i.serial + ' ' : 'อยู่ในประวัติทะเบียนของ ') + unitLabel(lastData.units.find(x => x.room_no === i.room), i.room) + (i.rooms > 1 ? ' และห้องอื่นอีก' : '');
+  return html` ${i.cls ? html`<span class=${'pill ' + (i.cls === 'รถยนต์' ? 'car' : 'moto')} data-plate-pill="class" title=${where}>${i.cls}</span>` : ''}${i.who ? html`<span class=${'pill ' + (i.who === TENANT ? 'renter' : 'coowner')} data-plate-pill="who" title=${where}>${i.who}</span>` : ''}`;
+}
+// Text with plates in it ("ทะเบียนที่พบ บย 816 · ..."): each plate said to be seen gets its pills right after it.
+function withPlatePills(text) {
+  const parts = String(text || '').split(/(ทะเบียนที่พบ\s+[^·(\n]+?)(?=\s*(?:·|\(|\n|$))/);
+  return parts.length < 2 ? text : parts.map((x, i) => i % 2 ? html`${x}<${PlatePills} plate=${x.replace(/^ทะเบียนที่พบ\s+/, '')} />` : x);
 }
 function PlatesTab({ data, openUnit, unitOf }) {
   const [q, setQ] = useState(''), [st, setSt] = useState('');
@@ -1392,7 +1421,7 @@ function vioCols(tagRoom, unitOf) {
     { k: 'serial', label: 'เลขป้าย', get: v => v.serial || '', on: true, mono: true, w: 9 },
     { k: 'unit', label: 'ห้อง', get: v => tagRoom[v.serial] ? unitLabel(unitOf[tagRoom[v.serial]], tagRoom[v.serial]) : '', on: true, w: 16 },
     { k: 'type', label: 'ประเภทความผิด', get: v => v.type || '', on: true, w: 24 },
-    { k: 'notes', label: 'รายละเอียด', get: v => v.notes || '', on: true, w: 40, wrap: true },
+    { k: 'notes', label: 'รายละเอียด', get: v => v.notes || '', on: true, w: 40, wrap: true, cell: v => withPlatePills(v.notes || '') },
     { k: 'reported_by', label: 'ผู้รายงาน', get: v => v.reported_by || '', w: 16 },
     { k: 'resolved', label: 'ปิดเรื่องแล้ว', get: v => yes(v.resolved) ? 'ใช่' : 'ไม่', on: true, w: 9 },
     { k: 'close_note', label: 'บันทึกการปิดเรื่อง', get: v => v.close_note || '', w: 28, wrap: true },
@@ -1982,7 +2011,7 @@ function Desk({ user, onOut, scriptV }) {
   const [rvNew, setRvNew] = useState(null);
   const load = async () => {
     const j = await call({ action: 'deskData' }); if (!j.ok) { if (j.error === 'session') return onOut(errText('session')); setErr(errText(j.error)); return; }
-    setErr(''); setData(j);
+    setErr(''); lastData = j; setData(j);
     if (Array.isArray(j.reviews)) {
       const sk = 'bxt-reviews-seen:' + ((session.user && session.user.user_id) || '');
       let seen = []; try { seen = JSON.parse(localStorage.getItem(sk) || '[]'); } catch (e) {}
