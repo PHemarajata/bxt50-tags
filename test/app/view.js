@@ -348,7 +348,7 @@ ${when(v.isScan, () => html`
       ${each(v.results, t => html`
         <button onClick=${t.open} style="display:flex;align-items:center;gap:10px;background:#F7F8FB;border:1px solid rgba(12,35,64,.1);border-left:4px solid ${t.color};border-radius:4px;padding:10px 12px;text-align:left;cursor:pointer;min-height:48px">
           <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:#0C2340;min-width:56px">${t.serial}</span>
-          <span style="flex:1;font-size:14px;color:#13233B">${t.line}</span>
+          <span style="flex:1;font-size:14px;color:#13233B">${t.line}${t.scan ? html`<span data-last-scan style="display:block;font-size:12px;color:#5B6B85;margin-top:2px">${t.scan}</span>` : ''}</span>
           <span style="font-size:11px;font-weight:700;color:${t.color}">${t.statusText}</span>
         </button>`)}
     </div>`)}
@@ -487,7 +487,7 @@ ${when(v.isRecord, () => html`
               ${when(v.plateRead.result.canMatch, () => html`
                 <button onClick=${v.plateRead.result.onMatch} disabled=${v.plateRead.result.saving} style="background:#1B7F3B;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">${v.plateRead.result.saving ? 'กำลังบันทึก…' : v.plateRead.result.matchLabel}</button>`)}
               ${when(v.plateRead.result.canReport, () => html`
-                <button onClick=${v.plateRead.result.onReport} style="background:#B3261E;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">✗ ไม่ตรง แจ้งความผิด</button>`)}
+                <button onClick=${v.plateRead.result.onReport} style="background:#B3261E;color:#fff;border:0;border-radius:6px;padding:10px 8px;font-weight:800;font-size:16px;cursor:pointer;min-height:52px">${v.plateRead.result.reportLabel || '✗ ไม่ตรง แจ้งความผิด'}</button>`)}
             </div>
           </div>`)}
         ${when(v.plateRead.canTake, () => html`

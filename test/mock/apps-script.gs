@@ -64,6 +64,8 @@ const QUEUED = ['scan', 'plateCheck', 'addViolation'];
 function savedAt(b) { const t = +b.saved_at || 0; return t > Date.now() - 3 * 86400000 && t < Date.now() + 300000 ? t : 0; }
 function queuedAction(b, s) {
   if (b.action === 'scan') return addScan(b, s);
+  // Committee plate checks are saved with their photo like the office's (P, 19 Dec 2026). Committee still reports no violations.
+  if (b.action === 'plateCheck' && s.role === 'committee') return plateCheckAction(b, s);
   if (s.role !== 'office' && s.role !== 'guard') { logAccess(s, 'denied', b.serial || (b.fields || {}).serial || '', b.action); return { ok: false, error: 'office only' }; }
   if (b.action === 'plateCheck') return plateCheckAction(b, s);
   const u = users().find(x => x.user_id === s.user_id && x.active);
@@ -608,7 +610,7 @@ function getData(s) {
     vios = vios.map(v => ({ serial: v.serial }));
   }
   logAccess(s, 'load_register', '', tags.length + ' tags');
-  const out = { ok: true, tags, vios, units: unitList };
+  const out = { ok: true, tags, vios, units: unitList, last_scans: lastScans(s.role === 'guard') };
   // Committee too (18 Dec 2026), so its plate lookup and plate check read as well as a guard's. Committee only reads them.
   if (s.role === 'guard' || s.role === 'office' || s.role === 'committee') out.letters = letterSamples(); // learned plate letters, see saveLetters
   return out;
@@ -865,9 +867,12 @@ function getDeskData(s) {
 }
 // The newest scan of every ป้าย, for the office page (P, 17 Dec 2026: "should show last scanned date and time").
 // Scans are added in time order, so the last row for a serial is its newest scan. scan_id lets the page show its photos.
-function lastScans() {
-  const out = {};
-  rowsOf('Scans').forEach(x => { if (x.serial) out[x.serial] = { scan_id: x.scan_id, datetime: x.datetime, by: x.scanned_by, result: x.result }; });
+// plate is the plate check made from that scan, if any (ตรง, ไม่ตรง, ไม่ได้ตรวจ). Guards get no names (P, 19 Dec 2026:
+// "make it clear in the tag search in app and office portal when the last scan was and the result").
+function lastScans(guard) {
+  const out = {}, checks = {};
+  rowsOf('PlateChecks').forEach(k => { if (k.scan_id) checks[k.scan_id] = k.result; });
+  rowsOf('Scans').forEach(x => { if (x.serial) out[x.serial] = Object.assign({ scan_id: x.scan_id, datetime: x.datetime, result: x.result, plate: checks[x.scan_id] || '' }, guard ? {} : { by: x.scanned_by }); });
   return out;
 }
 function writeFields(sh, row, fields, who, allowed) {
@@ -1398,8 +1403,13 @@ function plateCheckAction(b, s) {
   // A match needs the plate photo, so every saved check can be looked at again.
   const photos = (b.photos_b64 || []).filter(Boolean).slice(0, 1);
   if (!photos.length) return { ok: false, error: 'ต้องมีรูปทะเบียนรถ 1 รูป' };
+  // Guards and the office report a plate that does not match as a violation (addViolation). The committee reports no
+  // violations, so its mismatch is saved as a check with the photo and the plate seen, for the office to follow up.
+  const mismatch = b.result === 'ไม่ตรง';
+  if (mismatch && s.role !== 'committee') return { ok: false, error: 'ทะเบียนไม่ตรงต้องแจ้งเป็นความผิด' };
   const serial = String(b.serial || '').trim().toUpperCase(), stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd-HHmmss');
   const urls = photos.map((p, k) => photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(p), 'image/jpeg', 'plate_' + serial + '_' + stamp + '_' + (k + 1) + '.jpg')).getUrl()).join('\n');
+  if (mismatch) return addPlateCheck(serial, 'ไม่ตรง', String(b.seen || '').slice(0, 30), '', urls, s, b.scan_id, Object.assign(plateReadFields({ read: b.read, method: b.method }), savedAt(b) ? { datetime: thaiNow(savedAt(b)) } : {}));
   const res = addPlateCheck(serial, 'ตรง', String(b.seen || '').slice(0, 30), '', urls, s, b.scan_id, Object.assign(plateReadFields({ read: b.read, method: b.method }), savedAt(b) ? { datetime: thaiNow(savedAt(b)) } : {}));
   if (res.ok && Array.isArray(b.letters) && b.letters.length) res.learned = saveLetters(b.letters, serial, String(b.seen || ''), s);
   return res;
@@ -2085,7 +2095,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 17; // test copy: 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 18; // test copy: 18 = committee plate checks saved with their photo, a committee mismatch saved as a check, last scan and its plate check result in the phone register and the office search (19 Dec 2026), 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

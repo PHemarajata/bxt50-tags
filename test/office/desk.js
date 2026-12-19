@@ -60,6 +60,12 @@ const rentOf = t => +String(t.parking_rent_baht || '').replace(/[,\s]/g, '') || 
 const rentOff = t => type(t) === 'OR' && rentOf(t) !== OR_RENT;
 // The newest scan of a ป้าย: script v10 sends last_scans with deskData, older scripts get it from the scan list.
 const lastScan = (data, serial) => (data.last_scans || {})[serial] || null;
+// The last scan in words: when, the verdict and the plate check made from it (P, 19 Dec 2026: "make it clear in the tag
+// search in app and office portal when the last scan was and the result").
+const PLATE_SAID = { 'ตรง': 'ทะเบียนตรง', 'ไม่ตรง': 'ทะเบียนไม่ตรง', 'ไม่ได้ตรวจ': 'ไม่ได้ตรวจทะเบียน' };
+const scanWhen = x => String(x.datetime || '').replace(/:\d\d$/, '');
+const scanResult = x => [x.result, PLATE_SAID[x.plate]].filter(Boolean).join(' · ');
+const scanTone = x => x.result === 'ผ่าน' && x.plate !== 'ไม่ตรง' ? 'ok' : x.result === 'ไม่ผ่าน' || x.result === 'ไม่พบ' || x.plate === 'ไม่ตรง' ? 'bad' : 'muted';
 const scanText = x => x ? [x.datetime, x.by].filter(Boolean).join(' · ') : '';
 const TYPE_TH = { CO: 'CO · รถยนต์เจ้าของร่วม', MO: 'MO · มอเตอร์ไซค์เจ้าของร่วม', CR: 'CR · รถยนต์ผู้เช่า', MR: 'MR · มอเตอร์ไซค์ผู้เช่า', OR: 'OR · ป้ายส้ม (คันที่ 2 เช่าจอด)' };
 // Sign-out after this many minutes with no activity. The script sends its own number (IDLE_MINUTES) at sign-in,
@@ -512,7 +518,7 @@ function TagForm({ tag, data, ro, reload }) {
   </div>`;
 }
 function LastScan({ x }) {
-  return x ? html`<span class="small" title=${'ผล: ' + (x.result || '—')}>สแกนล่าสุด <b>${x.datetime}</b>${x.by ? ' · ' + x.by : ''}</span>` : html`<span class="small">ยังไม่มีการสแกน</span>`;
+  return x ? html`<span class="small" data-last-scan>สแกนล่าสุด <b>${scanWhen(x)}</b> <span class=${'pill ' + scanTone(x)}>${scanResult(x) || '—'}</span>${x.by ? ' · ' + x.by : ''}</span>` : html`<span class="small" data-last-scan>ยังไม่เคยสแกน</span>`;
 }
 // Moves a ป้าย to another unit (a tag recorded on the wrong unit). The script checks the rules for the new unit.
 function MoveTag({ tag, data, save, busy }) {
@@ -1006,9 +1012,11 @@ function tagCols(data, unitOf) {
     { k: 'rent_start', label: 'วันเริ่มเช่าจอด', get: t => type(t) === 'OR' ? t.parking_rent_start || '' : '', w: 12 },
     { k: 'or_no', label: 'เลขบนป้ายส้ม', get: t => type(t) === 'OR' ? t.or_tag_no || '' : '', mono: true, w: 8 },
     { k: 'fee', label: 'ค่าส่วนกลาง', get: t => t.room_no ? u(t).common_fee_status || '' : '', w: 16 },
-    { k: 'last_scan', label: 'สแกนล่าสุด', get: t => ls(t).datetime || '', on: true, w: 16 },
+    { k: 'last_scan', label: 'สแกนล่าสุด', get: t => ls(t).datetime ? scanWhen(ls(t)) : '', on: true, w: 16,
+      cell: t => ls(t).datetime ? html`<span data-scan-cell>${scanWhen(ls(t))}</span>` : held(t) ? html`<span class="small" data-scan-cell>ยังไม่เคยสแกน</span>` : '' },
+    { k: 'last_result', label: 'ผลสแกนล่าสุด', get: t => scanResult(ls(t)), on: true, w: 16,
+      cell: t => ls(t).datetime ? html`<span class=${'pill ' + scanTone(ls(t))} data-scan-result>${scanResult(ls(t)) || '—'}</span>` : '' },
     { k: 'last_by', label: 'ผู้สแกนล่าสุด', get: t => ls(t).by || '', w: 14 },
-    { k: 'last_result', label: 'ผลสแกนล่าสุด', get: t => ls(t).result || '', w: 10 },
     { k: 'vios', label: 'ความผิดที่ยังไม่ปิด', get: t => openV[t.serial] ? String(openV[t.serial]) : '', w: 10 },
     { k: 'priority', label: 'งานด่วน', get: t => t.room_no ? u(t).juristic_priority || '' : '', w: 14 },
     { k: 'notes', label: 'หมายเหตุ', get: t => t.notes || '', w: 30, wrap: true },
@@ -1913,7 +1921,7 @@ function UsersTab({ ro }) {
 
 // ── Page ──
 // Home page with the search, the figures and the group tiles (office/home.js, test build 66, P, 18 Dec 2026).
-const HOME = makeHome({ Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls,
+const HOME = makeHome({ Icon, html, call, errText, unitLabel, Msg, Field, PlateWarn, plateOk, plateWarnings, missing, held, type, TYPE_TH, pillCls, scanWhen, scanResult, scanTone,
   phoneDate, thaiShort, today, useDirty, ownerName, tenantName, houseNo, roomSort, ARREARS, OWNER, TENANT, tagYear: CONFIG.tagYear || 2570, cleanLetters, cleanNumber });
 function Desk({ user, onOut, scriptV }) {
   const [data, setData] = useState(null), [err, setErr] = useState(''), [tab, setTabRaw] = useState('home'), [sel, setSelRaw] = useState(null), [orOpen, setOr] = useState(false);
