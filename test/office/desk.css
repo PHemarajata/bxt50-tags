@@ -268,3 +268,7 @@ details.past-tenants table { margin-top: 6px; }
 /* Last scan of each ป้าย in the home search (19 Dec 2026) */
 .unit-hit .hit-scans { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .unit-hit .hit-scan .pill { margin-left: 2px; }
+/* Scan history box (19 Dec 2026) */
+.modal.wide { width: min(860px, 94vw); }
+.scan-history { max-height: 60vh; overflow: auto; }
+.card .head button.link-btn { margin-left: auto; }
