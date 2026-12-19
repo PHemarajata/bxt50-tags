@@ -476,6 +476,7 @@ function TagForm({ tag, data, ro, reload }) {
       vehicle_class: car ? 'รถยนต์' : 'จักรยานยนต์', plate_state: PLATE_GONE, source: 'ทะเบียนเดิมของป้าย ' + tag.serial, removed_on: today() } : null;
     const j = await s.save({ action: 'updateTag', serial: tag.serial, fields: Object.fromEntries(changed.map(k => [k, form[k]])) }, 'บันทึกป้าย ' + tag.serial + ' แล้ว' + (old ? ' เก็บทะเบียนเดิม ' + plateText(old) + ' ไว้ในประวัติ' : ''));
     if (j && (j.closed || []).length) s.setMsg({ ok: true, text: 'บันทึกป้าย ' + tag.serial + ' แล้ว ปิดงานติดตามตามคืนป้าย ' + j.closed.join(', ') + ' ให้แล้ว' });
+    if (j && (j.handed || []).length) s.setMsg({ ok: true, text: 'บันทึกป้าย ' + tag.serial + ' แล้ว ปิดงานติดตามแจ้งมารับป้ายใหม่ ' + j.handed.join(', ') + ' ให้แล้ว' });
     if (j && old) keepOldPlate(old, s, reload);
   };
   return html`<div class=${'tag' + (isOR ? ' or' : '') + (held(tag) ? '' : ' off')}>

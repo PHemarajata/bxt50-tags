@@ -316,6 +316,7 @@ function updateTag(b, s) {
     const file = photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(b.photo_b64), 'image/jpeg', b.serial + '_' + stamp + '.jpg'));
     b.fields = Object.assign({}, b.fields, { vehicle_photo: file.getUrl() });
   }
+  const stBefore = col.tag_status ? String(sh.getRange(row, col.tag_status).getDisplayValue()).trim() : '';
   Object.keys(b.fields || {}).forEach(k => {
     if (!col[k] || PROTECTED.indexOf(k) >= 0 || TAG_PERSON.indexOf(k) >= 0) return;
     const cell = sh.getRange(row, col[k]); const before = String(cell.getValue()); const after = b.fields[k] == null ? '' : String(b.fields[k]);
@@ -324,8 +325,12 @@ function updateTag(b, s) {
   if (col.updated_at) sh.getRange(row, col.updated_at).setValue(thaiNow());
   if (col.updated_by) sh.getRange(row, col.updated_by).setValue(s.name + ' (' + s.user_id + ')');
   logAccess(s, 'edit', b.serial, changes.join(' | '));
-  const closed = written.indexOf('returned_on') >= 0 && b.fields.returned_on ? closeChase(String(sh.getRange(row, col.room_no).getDisplayValue()).trim(), String(b.serial).trim(), b.fields.returned_on, s) : [];
-  return { ok: true, row, written, closed };
+  const room = col.room_no ? String(sh.getRange(row, col.room_no).getDisplayValue()).trim() : '';
+  const closed = written.indexOf('returned_on') >= 0 && b.fields.returned_on ? closeChase(room, String(b.serial).trim(), b.fields.returned_on, s) : [];
+  // Handed over (รอรับ to ใช้งาน): the room's open แจ้งมารับป้ายใหม่ follow-up is done (P, 19 Dec 2026: "Build it on test").
+  const handed = stBefore === 'รอรับ' && written.indexOf('tag_status') >= 0 && String(b.fields.tag_status).trim() === 'ใช้งาน'
+    ? closePickup(room, String(b.serial).trim(), s) : [];
+  return { ok: true, row, written, closed, handed };
 }
 // Status list and the return mark (field clean-up step 4). Changes b.fields in place, returns an error or ''.
 //  - A status outside TAG_STATUS is refused, unless the row already holds it (an old หมดอายุ stays until changed).
@@ -357,6 +362,21 @@ function closeChase(room, serial, day, s) {
   readRows('OpenItems', 'item_id').filter(i => i.room_no === room && i.item_state !== 'ปิด' && issueGroup(i.issue_type) === 'ตามคืนป้าย' && (!i.serial || i.serial === serial)).forEach(i => {
     writeFields(sh, i._row, { item_state: 'ปิด', answer: [i.answer, 'คืนป้าย ' + serial + ' แล้ว ' + day].filter(Boolean).join(' · '), closed_on: thaiNow(), closed_by: s.name + ' (' + s.user_id + ')' }, '', TAB_DEFS.OpenItems.map(d => d[0]));
     logAccess(s, 'edit_item', serial, i.item_id + ' | ปิดเพราะคืนป้ายแล้ว');
+    done.push(i.item_id);
+  });
+  if (done.length) syncPriority([room]);
+  return done;
+}
+// A follow-up for this ป้าย closes. One with no ป้าย number closes only when no other ป้าย of the room still waits
+// to be picked up, so a room with two ป้าย รอรับ keeps it until the last one is handed over.
+const PICKUP = 'แจ้งมารับป้ายใหม่';
+function closePickup(room, serial, s) {
+  if (!room) return [];
+  const others = readTab('Tags').filter(t => t.room_no === room && t.serial !== serial && String(t.tag_status || '').trim() === 'รอรับ').length;
+  const sh = ensureTab('OpenItems'), done = [], day = thaiDay();
+  readRows('OpenItems', 'item_id').filter(i => i.room_no === room && i.item_state !== 'ปิด' && issueGroup(i.issue_type) === PICKUP && (i.serial === serial || (!i.serial && !others))).forEach(i => {
+    writeFields(sh, i._row, { item_state: 'ปิด', answer: [i.answer, 'มอบป้าย ' + serial + ' แล้ว ' + day].filter(Boolean).join(' · '), closed_on: thaiNow(), closed_by: s.name + ' (' + s.user_id + ')' }, '', TAB_DEFS.OpenItems.map(d => d[0]));
+    logAccess(s, 'edit_item', serial, i.item_id + ' | ปิดเพราะมอบป้ายแล้ว');
     done.push(i.item_id);
   });
   if (done.length) syncPriority([room]);
@@ -2095,7 +2115,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 18; // test copy: 18 = committee plate checks saved with their photo, a committee mismatch saved as a check, last scan and its plate check result in the phone register and the office search (19 Dec 2026), 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 19; // test copy: 19 = handing over a ป้าย closes the room's แจ้งมารับป้ายใหม่ follow-up (19 Dec 2026), 18 = committee plate checks saved with their photo, a committee mismatch saved as a check, last scan and its plate check result in the phone register and the office search (19 Dec 2026), 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');
