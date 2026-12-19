@@ -551,6 +551,16 @@ ${when(v.isRecord, () => html`
       </div>`)}
   </div>
 
+  ${when(v.scanHist, () => html`
+    <div style="display:flex;flex-direction:column;gap:6px" data-scan-hist>
+      <button onClick=${v.scanHist.toggle} data-scan-hist-btn style="align-self:flex-start;background:#fff;color:#0C2340;border:1px solid rgba(12,35,64,.3);border-radius:4px;padding:8px 12px;font-weight:700;font-size:14px;cursor:pointer;min-height:40px">${v.scanHist.label}</button>
+      ${when(v.scanHist.loading, () => html`<div style="font-size:13px;color:#5B6B85">กำลังโหลดประวัติการสแกน…</div>`)}
+      ${when(v.scanHist.msg, () => html`<div style="font-size:13px;color:#B3261E">${v.scanHist.msg}</div>`)}
+      ${when(v.scanHist.none, () => html`<div style="font-size:13px;color:#5B6B85" data-scan-hist-none>ยังไม่เคยสแกน</div>`)}
+      ${each(v.scanHist.rows, x => html`
+        <div data-scan-hist-row=${x.id} style="background:#F7F8FB;border-left:4px solid ${x.color};border-radius:4px;padding:8px 10px;font-size:13px;color:#13233B">${x.text}${x.extra ? html`<div style="color:#B3261E;font-size:12px">${x.extra}</div>` : ''}</div>`)}
+    </div>`)}
+
   ${when(v.isGuard, () => html`
     <div style="background:#0C2340;border-left:6px solid #E8762B;border-radius:5px;padding:14px 16px;color:#fff;display:flex;flex-direction:column;gap:6px;font-size:14px;line-height:1.55">
       <div style="font-weight:800">ข้อแนะนำสำหรับ รปภ.</div>

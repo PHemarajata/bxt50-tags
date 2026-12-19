@@ -220,6 +220,7 @@ function doPost(e) {
     // Scan log (11 Dec 2026): every tag opened or not found, for the scan list and its report.
     if (b.action === 'scan') return out(queuedAction(b, s));
     if (b.action === 'scans') return out(listScans(s));
+    if (b.action === 'scanHistory') return out(scanHistory(b, s));
     if (b.action === 'scanReport') return out(scanReport(b, s));
     if (b.action === 'vioReport') return (s.role === 'office' || s.role === 'committee') ? out(vioReport(b, s)) : out({ ok: false, error: 'office only' });
     if (b.action === 'scanExport') return out(scanExport(b, s));
@@ -1630,6 +1631,30 @@ function listScans(s) {
   });
   return { ok: true, scans };
 }
+// Every scan of one ป้าย, one room or one plate, newest first, with the plate check and violations each scan led to
+// (P, 19 Dec 2026: "on the unit info, tag info, license plate info page, add option to view history of all scans").
+// Not capped at 500 like the scan list. A plate matches the plate on file at the scan, or the plate seen or read in
+// its plate check, by letters and number only (no province). Guards get no names, as with lastScans.
+const plateKey = v => { const m = String(v || '').match(/(\d?[ก-ฮ]{1,3})\s*(\d{1,4})/); return m ? m[1] + m[2] : ''; };
+function scanHistory(b, s) {
+  const serial = String(b.serial || '').trim().toUpperCase(), room = String(b.room_no || '').trim(), plate = plateKey(b.plate);
+  if (!serial && !room && !plate) return { ok: false, error: 'serial' };
+  const byScan = {}, vioBy = {}, guard = s.role === 'guard';
+  rowsOf('PlateChecks').forEach(k => { if (k.scan_id) byScan[k.scan_id] = k; });
+  rowsOf('Violations').forEach(v => { if (v.scan_id) (vioBy[v.scan_id] = vioBy[v.scan_id] || []).push(v); });
+  const hit = x => { const c = byScan[x.scan_id] || {};
+    return serial ? x.serial === serial : room ? x.room_no === room : plateKey(x.registered_plate) === plate || plateKey(c.seen_plate) === plate || plateKey(c.read_plate) === plate; };
+  const scans = rowsOf('Scans').filter(hit).reverse().map(x => {
+    const c = byScan[x.scan_id] || {}, v = vioBy[x.scan_id] || [];
+    const o = { scan_id: x.scan_id, datetime: x.datetime, serial: x.serial, room_no: x.room_no, address_no: x.address_no, registered_plate: x.registered_plate, result: x.result,
+      result_text: x.result_text, source: x.source, plate_result: c.result || '', seen_plate: c.seen_plate || '', skip_reason: c.skip_reason || '', offenses: v.length,
+      violation_types: v.map(k => k.type).filter(Boolean).join(', ') };
+    if (!guard) Object.assign(o, { scanned_by: x.scanned_by, role: x.role });
+    return o;
+  });
+  logAccess(s, 'view', serial, 'scan history ' + (serial || (room && 'room ' + room) || 'plate ' + plate) + ' · ' + scans.length);
+  return { ok: true, scans };
+}
 function photoData(url) {
   const m = String(url || '').match(/[-\w]{25,}/); if (!m) return '';
   try { const blob = DriveApp.getFileById(m[0]).getBlob(); return 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()); } catch (e) { return ''; }
@@ -2115,7 +2140,7 @@ const BACKUP_KINDS = { daily: 'รายวัน', manual: 'สั่งสำ�
 const BACKUP_KEEP_TABS = ['Users', 'Access'];          // never overwritten by a restore (unless the tab is gone)
 const BACKUP_SKIP_TABS = ['Import report'];            // scratch tabs, not worth keeping
 const CODE_REPO = 'PHemarajata/bxt50-tags';
-const SCRIPT_V = 19; // test copy: 19 = handing over a ป้าย closes the room's แจ้งมารับป้ายใหม่ follow-up (19 Dec 2026), 18 = committee plate checks saved with their photo, a committee mismatch saved as a check, last scan and its plate check result in the phone register and the office search (19 Dec 2026), 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
+const SCRIPT_V = 20; // test copy: 20 = scan history of one ป้าย, room or plate (19 Dec 2026), 19 = handing over a ป้าย closes the room's แจ้งมารับป้ายใหม่ follow-up (19 Dec 2026), 18 = committee plate checks saved with their photo, a committee mismatch saved as a check, last scan and its plate check result in the phone register and the office search (19 Dec 2026), 17 = past tenants kept in a Residents tab, labels say ป้าย, Sheet menu item that moves the old workbook tabs out (19 Dec 2026), 16 = ป้าย status list without หมดอายุ and คืนแล้ว, a separate return mark (returned_on) that closes ตามคืนป้าย, 6 follow-up types, plate states in plain words (18 Dec 2026), 15 = the person on a ป้าย comes only from its room, old ป้าย name and phone rows move to the room (18 Dec 2026), 14 = field clean-up (งานด่วนนิติฯ from open follow-ups, tenant ป้าย expiry follows the lease, reopened follow-ups lose the close date, เลขบนป้ายส้ม) (18 Dec 2026), 13 = learned plate letters go to committee sign-ins too (18 Dec 2026), 7 = per-phone sign-in pause, 8 = save now, send later, 9 = PIN to confirm a removal (14 Dec 2026), 10 = photo library (17 Dec 2026), 11 = the office list shows violations with no ป้าย number (17 Dec 2026), 12 = review follow-up type, photos on follow-ups, violation report photos (17 Dec 2026). Live is 11.
 
 function backupRoot() {
   const id = PROPS.getProperty('BACKUP_FOLDER_ID');

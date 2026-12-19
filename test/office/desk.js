@@ -164,12 +164,12 @@ function ConfirmHost() {
   if (!o) return null;
   const ready = !(o.reasons && !reason) && !(o.pin && !/^\d{4}$/.test(pin));
   const done = ok => { if (ok && !ready) return; o.res({ ok, reason, pin }); setO(null); setPin(''); };
-  return html`<div class="modal-bg" onClick=${e => e.target === e.currentTarget && done(false)}><div class="modal" role="dialog" aria-modal="true">
+  return html`<div class="modal-bg" onClick=${e => e.target === e.currentTarget && done(false)}><div class=${'modal' + (o.wide ? ' wide' : '')} role="dialog" aria-modal="true">
     <h2>${o.title}</h2>${o.body && html`<div class="modal-body">${o.body}</div>`}
     ${o.reasons && html`<label class="f" style="margin-top:10px">เหตุผล<select value=${reason} onChange=${e => setReason(e.target.value)} autofocus><option value="">— เลือกเหตุผล —</option>${o.reasons.map(r => html`<option value=${r}>${r}</option>`)}</select></label>`}
     ${o.pin && html`<label class="f" style="margin-top:10px">ใส่ PIN ของคุณเพื่อยืนยัน<input type="password" inputmode="numeric" autocomplete="off" maxlength="4" data-confirm-pin value=${pin}
       onInput=${e => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))} onKeyDown=${e => e.key === 'Enter' && done(true)} style="max-width:140px;letter-spacing:4px" /></label>`}
-    <div class="actions" style="justify-content:flex-end;margin-top:14px"><button onClick=${() => done(false)}>ยกเลิก</button>
+    <div class="actions" style="justify-content:flex-end;margin-top:14px">${o.info ? '' : html`<button onClick=${() => done(false)}>ยกเลิก</button>`}
       <button class=${o.danger ? 'danger' : 'primary'} disabled=${!ready} onClick=${() => done(true)}>${o.ok || 'ตกลง'}</button></div>
   </div></div>`;
 }
@@ -380,7 +380,7 @@ function UnitPanel({ unit, data, ro, reload, portal }) {
       <${Msg} m=${s.msg} />
     </div>
 
-    <div class="card"><h2>ป้ายและรถของห้องนี้</h2>
+    <div class="card"><div class="head"><h2>ป้ายและรถของห้องนี้</h2><span class="sp"></span><${ScanHistoryBtn} by="room_no" value=${unit.room_no} title=${'ประวัติการสแกน ' + unitLabel(unit)} label="ประวัติการสแกนของห้องนี้" /></div>
       ${tags.length ? tags.map(t => html`<${TagForm} key=${t.serial} tag=${t} data=${data} ro=${ro} reload=${reload} />`) : html`<p class="small">ยังไม่มีป้าย</p>`}
       ${!ro && html`<${IssueTag} unit=${unit} data=${data} reload=${reload} />`}
     </div>
@@ -482,7 +482,7 @@ function TagForm({ tag, data, ro, reload }) {
   return html`<div class=${'tag' + (isOR ? ' or' : '') + (held(tag) ? '' : ' off')}>
     <div class="head"><b class="mono" style="font-size:15px">${tag.serial}</b><span class="small">${TYPE_TH[ty] || ty}</span>
       <span class=${'pill ' + (held(tag) ? 'ok' : 'muted')}>${statusText(tag)}</span>${st}${tag.plate_temporary === 'ใช่' && html`<span class="pill warn">ป้ายแดง</span>`}
-      <span class="sp"></span><${LastScan} x=${lastScan(data, tag.serial)} /></div>
+      <span class="sp"></span><${LastScan} x=${lastScan(data, tag.serial)} /><${ScanHistoryBtn} by="serial" value=${tag.serial} title=${'ประวัติการสแกนป้าย ' + tag.serial} /></div>
     <div class="grid">
       ${F('สถานะป้าย', 'tag_status', { list: statusChoices(tag, data.lists.tag_status) })} ${F('หมวดอักษร', 'plate_letters', { mono: true, ph: '1กข' })} ${F('เลขทะเบียน', 'plate_number', { mono: true, ph: '1234' })}
       ${F('ป้ายแดง (ชั่วคราว)', 'plate_temporary', { list: ['ใช่', 'ไม่'] })} ${F('สี', 'colour')}
@@ -518,6 +518,25 @@ function TagForm({ tag, data, ro, reload }) {
     <${Msg} m=${s.msg} />
   </div>`;
 }
+// Every scan of one ป้าย, room or plate in a box (P, 19 Dec 2026: "on the unit info, tag info, license plate info
+// page, add option to view history of all scans"). by is serial, room_no or plate. Needs test script v20 (scanHistory).
+const SCAN_SOURCE = { 'สแกน QR': 'QR', 'พิมพ์เลขป้าย': 'พิมพ์' };
+async function showScans(by, value, title) {
+  const j = await call({ action: 'scanHistory', [by]: value });
+  const rows = (j && j.scans) || [];
+  const plateCell = r => r.plate_result ? html`<span class=${'pill ' + (r.plate_result === 'ตรง' ? 'ok' : r.plate_result === 'ไม่ตรง' ? 'bad' : 'muted')}>${PLATE_SAID[r.plate_result] || r.plate_result}</span>${r.plate_result === 'ไม่ตรง' && r.seen_plate ? html`<div class="small">เห็น ${r.seen_plate}</div>` : r.skip_reason ? html`<div class="small">${r.skip_reason}</div>` : ''}` : '—';
+  const body = !j || !j.ok ? html`<div class="msg bad">${errText(j && j.error)}</div>`
+    : !rows.length ? html`<p class="small" data-scan-history data-scan-history-none>ยังไม่เคยสแกน</p>`
+    : html`<div data-scan-history><p class="small">ทั้งหมด ${rows.length} ครั้ง ใหม่สุดอยู่บน</p><div class="list scan-history"><table>
+      <tr><th>วันเวลา</th>${by !== 'serial' ? html`<th>ป้าย</th>` : ''}${by === 'plate' ? html`<th>ห้อง</th>` : ''}<th>ผล</th><th>ทะเบียน</th><th>ความผิด</th><th>ผู้สแกน</th></tr>
+      ${rows.map(r => html`<tr key=${r.scan_id} data-scan-history-row=${r.scan_id}><td class="nowrap">${scanWhen(r)}<div class="small">${SCAN_SOURCE[r.source] || r.source || ''}</div></td>
+        ${by !== 'serial' ? html`<td class="mono">${r.serial}</td>` : ''}${by === 'plate' ? html`<td class="nowrap">${r.room_no ? 'ห้อง ' + r.room_no : '—'}</td>` : ''}
+        <td><span class=${'pill ' + (r.result === 'ผ่าน' ? 'ok' : 'bad')}>${r.result || '—'}</span></td><td>${plateCell(r)}</td>
+        <td>${+r.offenses ? html`<span class="pill bad">${r.offenses}</span> <span class="small">${r.violation_types}</span>` : '—'}</td><td class="small">${r.scanned_by || ''}</td></tr>`)}</table></div></div>`;
+  await ask({ title, body, ok: 'ปิด', info: true, wide: true });
+}
+const ScanHistoryBtn = ({ by, value, title, label }) => html`<button type="button" class="link-btn" data-scan-history-btn=${by + ':' + value}
+  onClick=${e => { e.stopPropagation(); showScans(by, value, title); }}>${label || 'ประวัติการสแกน'}</button>`;
 function LastScan({ x }) {
   return x ? html`<span class="small" data-last-scan>สแกนล่าสุด <b>${scanWhen(x)}</b> <span class=${'pill ' + scanTone(x)}>${scanResult(x) || '—'}</span>${x.by ? ' · ' + x.by : ''}</span>` : html`<span class="small" data-last-scan>ยังไม่เคยสแกน</span>`;
 }
@@ -1238,9 +1257,10 @@ function PlatesTab({ data, openUnit, unitOf }) {
       <select value=${st} onChange=${e => setSt(e.target.value)} data-plates-state><option value="">ทุกสถานะ</option><option value=${ON_TAG}>${ON_TAG}</option>${data.lists.plate_states.map(x => html`<option value=${x}>${x}</option>`)}
         ${nNow ? html`<option value="now">ในประวัติแต่ตอนนี้อยู่บนป้าย (${nNow})</option>` : ''}</select>
       <span class="small">${list.length} ทะเบียน</span></div>
-    <div class="list"><table><tr><th>ทะเบียน</th><th>ห้อง</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่</th></tr>
+    <div class="list"><table><tr><th>ทะเบียน</th><th>ห้อง</th><th>ประเภทรถ</th><th>สถานะ</th><th>ที่มา</th><th>วันที่</th><th></th></tr>
       ${list.map((r, i) => html`<tr class="row" key=${(r.t ? r.t.serial : 'p' + r.p._row) + i} data-plate-row=${r.kind} onClick=${() => openUnit(r.room_no)}><td class="mono">${plateText(r)}</td><td class="nowrap">${unitLabel(unitOf[r.room_no], r.room_no)}</td><td>${r.vehicle_class || ''}</td>
-        <td>${stateCell(r)}</td><td class="small">${r.kind === 'tag' ? 'ข้อมูลป้าย' : r.source}</td><td class="small">${r.kind === 'tag' ? (r.date ? 'แก้ไขล่าสุด ' + r.date : '') : r.p.removed_on ? 'ถอดออก ' + r.p.removed_on : r.date}</td></tr>`)}
+        <td>${stateCell(r)}</td><td class="small">${r.kind === 'tag' ? 'ข้อมูลป้าย' : r.source}</td><td class="small">${r.kind === 'tag' ? (r.date ? 'แก้ไขล่าสุด ' + r.date : '') : r.p.removed_on ? 'ถอดออก ' + r.p.removed_on : r.date}</td>
+        <td>${plateText(r) && plateText(r) !== '—' ? html`<${ScanHistoryBtn} by="plate" value=${plateText(r)} title=${'ประวัติการสแกนทะเบียน ' + plateText(r)} />` : ''}</td></tr>`)}
     </table></div><p class="small">ทะเบียนบนป้ายมาจากข้อมูลป้ายโดยตรง แก้ที่ป้ายแล้วรายการนี้เปลี่ยนตาม เมื่อเปลี่ยนทะเบียนบนป้าย ทะเบียนเดิมจะเก็บไว้ในประวัติให้เอง คลิกแถวเพื่อเปิดห้องนั้น</p></div>`;
 }
 function EndingTab({ data, openUnit, unitOf }) {

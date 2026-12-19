@@ -76,6 +76,12 @@ export function withRegistry(Base) {
       return j;
     }
 
+    async loadScanHistory(serial) {
+      this.setState({ histFor: serial, hist: null, histMsg: '' });
+      try { const j = await this.post({ action: 'scanHistory', serial }); this.setState(j && j.ok ? { hist: (j.scans || []).map(x => ({ ...x, plate: x.plate_result, by: x.scanned_by })) } : { hist: [], histMsg: 'โหลดประวัติไม่สำเร็จ' }); }
+      catch (e) { this.setState({ hist: [], histMsg: 'โหลดประวัติไม่สำเร็จ ลองอีกครั้ง' }); }
+    }
+
     // Search by unit number, house number, plate or tag number, for every role (committee, 6 Dec 2026).
     // Each ป้าย also says when it was last scanned and what came of it (P, 19 Dec 2026).
     // A number matches the unit or house number exactly, so 229 finds unit 229 and house 3/229, not every plate with 229 in it.
@@ -138,6 +144,16 @@ export function withRegistry(Base) {
         if (at < 0) rows.splice(room >= 0 ? room + 1 : rows.length, 0, { label: phoneLabel, icon: 'phone', value: 'ไม่มีเบอร์ในทะเบียน', font: 'inherit', tel: false });
       }
       const search = this.unitSearch(S.query);
+      // Every scan of this ป้าย, newest first, on a tap (P, 19 Dec 2026: "add option to view history of all scans").
+      const histOpen = !!(v.isRecord && rec.serial && S.histFor === rec.serial);
+      const scanHist = v.isRecord && rec.serial ? {
+        label: histOpen ? 'ซ่อนประวัติการสแกน' : 'ดูประวัติการสแกนป้ายนี้',
+        toggle: () => histOpen ? this.setState({ histFor: null }) : this.loadScanHistory(rec.serial),
+        open: histOpen, loading: histOpen && !S.hist, msg: histOpen ? S.histMsg || false : false,
+        none: histOpen && Array.isArray(S.hist) && !S.hist.length,
+        rows: histOpen && Array.isArray(S.hist) ? S.hist.map(x => ({ id: x.scan_id, text: scanLine(x, false, role !== 'guard').replace(/^สแกนล่าสุด /, ''),
+          color: x.result === 'ผ่าน' && x.plate_result !== 'ไม่ตรง' ? '#1B7F3B' : '#B3261E', extra: +x.offenses ? 'แจ้งความผิด ' + x.offenses + ' เรื่อง' + (x.violation_types ? ': ' + x.violation_types : '') : '' })) : [],
+      } : false;
       let feeFlag = v.feeFlag;
       if (feeFlag && !rec.second_vehicle_fee_paid_through) feeFlag = false;
       if (feeFlag) feeFlag = { ...feeFlag, text: feeFlag.text.replace('รถคันที่ 2', isOR ? 'ป้ายส้ม' : 'รถคันที่ 2').replace('ค่าธรรมเนียม', 'ค่าเช่าจอด') };
@@ -146,7 +162,7 @@ export function withRegistry(Base) {
       const photos = S.vioPhotos || [];
       const needMore = isVioNew && photos.length < MIN_PHOTOS;
       return {
-        ...v, rows, feeFlag, ...search,
+        ...v, rows, feeFlag, ...search, scanHist,
         canEditTag: false,
         canReport: role === 'office' || role === 'guard',
         deskNote: role === 'office' ? 'ออกป้ายหรือแก้ไขข้อมูลป้าย ทำได้ที่หน้าสำนักงานบนคอมพิวเตอร์ (office/)' : false,
